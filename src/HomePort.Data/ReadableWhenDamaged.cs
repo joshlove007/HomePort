@@ -68,6 +68,14 @@ public abstract class ReadableWhenDamaged : CheckedSettings
     {
     }
 
+    /// <summary>
+    /// For settings that are a list of things on their own (the docked apps): keeps those of <paramref name="stored"/> that can still be
+    /// read, when one of them can't.
+    /// </summary>
+    protected virtual void KeepEntries(JsonElement stored)
+    {
+    }
+
     internal void StandIn()
     {
         Damaged = true;
@@ -77,12 +85,13 @@ public abstract class ReadableWhenDamaged : CheckedSettings
     /// <summary>So that the ones that stand in can say it too.</summary>
     internal void NameLost(ReadableWhenDamaged left) => _lost = left._lost;
 
-    internal void PutTogether(IReadOnlySet<string> missing, HashSet<string> lost)
+    internal void PutTogether(JsonElement stored, IReadOnlySet<string> missing, HashSet<string> lost)
     {
         Damaged = true;
         _lost = lost;
         Missing = missing;
         StayStrict(missing);
+        KeepEntries(stored);
     }
 }
 

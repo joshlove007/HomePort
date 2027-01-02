@@ -52,15 +52,25 @@ internal static class DockSites
     /// </summary>
     public static Task<string?> RefusalAsync(IServiceProvider services, Uri app, Uri host, CancellationToken cancellationToken)
     {
-        var appHost = Gate.GateSettings.NormalizeHostName(app.HostName());
-        var ownNames = services.GetRequiredService<HomePortOptions>().AdditionalHosts.Select(name => Gate.GateSettings.NormalizeHostName(name ?? string.Empty).Trim('[', ']'));
-        if (appHost == Gate.GateSettings.NormalizeHostName(host.HostName()) || ownNames.Contains(appHost.Trim('[', ']')))
-        {
-            return Task.FromResult<string?>("That's HomePort's own address. A docked app must have an address of its own, such as https://ship.example.com.");
-        }
-
-        return Task.FromResult<string?>(null);
+        return Task.FromResult(IsOwn(services.GetRequiredService<HomePortOptions>(), host, app)
+            ? "That's HomePort's own address. A docked app must have an address of its own, such as https://ship.example.com." : null);
     }
+
+    /// <summary>Whether <paramref name="app"/> is on HomePort's own host (<paramref name="host"/>) or one of its other names.</summary>
+    internal static bool IsOwn(HomePortOptions options, Uri? host, Uri app)
+    {
+        var appHost = Gate.GateSettings.NormalizeHostName(app.HostName());
+        var ownNames = options.AdditionalHosts.Select(name => Gate.GateSettings.NormalizeHostName(name ?? string.Empty).Trim('[', ']'));
+        return (host is not null && appHost == Gate.GateSettings.NormalizeHostName(host.HostName())) || ownNames.Contains(appHost.Trim('[', ']'));
+    }
+
+    /// <summary>
+    /// Whether a tab that opens <paramref name="url"/> can have been docked there: never one of HomePort's own pages, or an address that
+    /// depends on who opens it.
+    /// </summary>
+    internal static bool CouldDock(HomePortOptions options, string? url) =>
+        url?.Contains('{', StringComparison.Ordinal) == false && Uri.TryCreate(url.Trim(), UriKind.Absolute, out var app) && app.Scheme is "http" or "https" &&
+        !IsOwn(options, Uri.TryCreate(options.PublicUrl, UriKind.Absolute, out var host) ? host : null, app);
 
     /// <summary>Whether browsers take the two hosts for one site, by the public suffix list. An IP address is only the same site as itself.</summary>
     public static bool SameSite(string a, string b) => PublicSuffixList.Default.SameSite(a, b);

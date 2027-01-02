@@ -49,6 +49,36 @@
     return;
 }
 
+@if (_unreadableDocks is { } left)
+{
+    <SetUpAgain TSettings="HomePort.Web.Dock.DockApps" Name="docked apps" Section="@HomePort.Web.Dock.DockApps.Section" Settings="left"
+                Why="Setting docking up again brings back the docked apps that can still be read." Done="OnDockingRepairedAsync">
+        <p>
+            The saved docked apps can't be read, so nothing is docked now. The tabs are still here, and the apps in them are
+            allowed nothing. Restore a backup from before, or set it up again.
+            @(_comeBack.Count > 0 ? $"That brings back {string.Join(", ", _comeBack)} with what an Admin allowed." : "None of them can come back as it was.")
+        </p>
+        @PairAgainText(left.PairAgainUnsure, repaired: false)
+    </SetUpAgain>
+}
+else if (_pairAgain.Count > 0)
+{
+    <MudAlert Severity="Severity.Info" Class="mb-4" id="hp-pair-again">
+        @PairAgainText(_docks.PairAgainUnsure, repaired: true)
+        @if (Caller.GroupId == GroupLevels.Admin && _pairAgain.Exists(app => !app.Gated))
+        {
+            <MudButton Variant="Variant.Text" Class="mt-2" OnClick="LeaveUnpairedAsync">Leave the rest as ordinary tabs</MudButton>
+        }
+    </MudAlert>
+}
+
+@foreach (var (origin, names) in _twice)
+{
+    <MudAlert @key="origin" Severity="Severity.Info" Class="mb-4">
+        @($"The tabs {string.Join(" and ", names)} dock the same app, {origin}. HomePort docks each app once now. Both go on working with what an Admin allowed each of them; undock the one you don't need.")
+    </MudAlert>
+}
+
 @if (_tabs is null)
 {
     <div class="hp-list" aria-busy="true" aria-label="Loading tabs">
@@ -208,7 +238,12 @@ else
     private List<Category> _categories = [];
     private List<Group> _groups = [];
     private HashSet<int> _docked = [];
+    private List<(string Origin, List<string> Tabs)> _twice = [];
     private HomePort.Web.Dock.DockApps _docks = new();
+    // What's left of them while they can't be read, and the tabs that are in it.
+    private HomePort.Web.Dock.DockApps? _unreadableDocks;
+    private List<string> _comeBack = [];
+    private List<(int TabId, string Name, bool Gated, bool Moved)> _pairAgain = [];
     private string? _query;
 
     // The editor to open, once the address is the list's own again: a dialog closes when the address changes, and the
@@ -292,8 +327,14 @@ else
             await db.Tabs.AsNoTracking().OrderBy(t => t.Order).ThenBy(t => t.Id).ToListAsync(),
             await db.Categories.AsNoTracking().OrderBy(c => c.Order).ThenBy(c => c.Id).ToListAsync(),
             await db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync()));
-        _docks = await ReadAsync(db => HomePort.Web.Dock.DockApps.LoadAsync(new SettingsStore(db, Time), CancellationToken.None));
-        _docked = [.. _tabs.Where(t => _docks.Apps.TryGetValue(t.Id, out var dock) && HomePort.Web.Dock.DockApps.Applies(t, dock)).Select(t => t.Id)];
+        _docks = await ReadAsync(db => HomePort.Web.Dock.DockApps.LoadAsync(db, new SettingsStore(db, Time), CancellationToken.None));
+        _unreadableDocks = _docks.Damaged
+            ? await ReadAsync(db => HomePort.Web.Dock.DockApps.LeftAsync(db, new SettingsStore(db, Time), Options, CancellationToken.None))
+            : null;
+        _comeBack = [.. _tabs.Where(t => _unreadableDocks?.Apps.TryGetValue(t.Id, out var dock) == true && !dock.Gated && HomePort.Web.Dock.DockApps.Applies(t, dock)).Select(t => t.Name)];
+        _pairAgain = (_unreadableDocks ?? _docks).ToPairAgain(_tabs);
+        _docked = [.. _tabs.Where(t => _docks.StateOf(t) == HomePort.Web.Dock.DockState.Docked).Select(t => t.Id)];
+        _twice = _docks.Twice(_tabs);
         await using (var scope = Scopes.CreateAsyncScope())
         {
             _connect = await HomePort.Web.Dock.DockManageLinks.FindAsync(scope.ServiceProvider, Caller, (links, _) => links.ConnectApp, "tabs", CancellationToken.None);
@@ -301,6 +342,52 @@ else
 
         _lastRead = [.. _tabs.Select(t => t.Copy())];
         _container?.Refresh();
+    }
+
+    private RenderFragment PairAgainText(bool unsure, bool repaired) => _pairAgain.Count == 0 ? @<text></text> :
+        @<div>
+            <p>@(unsure ? "HomePort can't read which of these tabs were docked. The ones that were have to pair with HomePort again:" : "These have to pair with HomePort again:")</p>
+            <ul class="my-2 pl-4">
+                @foreach (var app in _pairAgain)
+                {
+                    <li @key="app.TabId">
+                        @app.Name@(app.Gated ? (_tabs?.Find(tab => tab.Id == app.TabId)?.Type == TabType.Iframe ? ", paused and kept on the gate" : ", kept on the gate") : null)@(app.Moved ? ". It was docked through its app on the gate and opens another address now." : null)
+                        @if (app.Gated && repaired && Caller.GroupId == GroupLevels.Admin)
+                        {
+                            <MudButton Variant="Variant.Text" Size="Size.Small" aria-label="@($"Pair again {app.Name}")" OnClick="() => PairAgainAsync(app.TabId)">Pair again</MudButton>
+                            <MudButton Variant="Variant.Text" Size="Size.Small" aria-label="@($"Undock {app.Name}")" OnClick="() => UndockAsync(app.TabId)">Undock</MudButton>
+                        }
+                    </li>
+                }
+            </ul>
+            <p>
+                Open the tab here and dock it as you did the first time. Until then HomePort grants the app nothing.
+                @(_pairAgain.Exists(app => app.Gated) ? "An app that came through the gate isn't shown in HomePort and stays on the gate until you pair it again or undock it, so it's never left as an ordinary tab with the rest." : null)
+            </p>
+        </div>;
+
+    private async Task LeaveUnpairedAsync()
+    {
+        List<int> shown = [.. _pairAgain.Where(app => !app.Gated).Select(app => app.TabId)];
+        await ChangeConfirmedAsync("These apps stop waiting for their pairing and stay ordinary tabs.",
+            call => HomePort.Web.Dock.DockConnect.LeaveUnpairedAsync(call, shown, CancellationToken.None), "They stay ordinary tabs.");
+        await LoadAsync();
+    }
+
+    private Task PairAgainAsync(int tabId) => _tabs?.Find(tab => tab.Id == tabId) is { } tab ? EditAsync(tab, pairAgain: true) : Task.CompletedTask;
+
+    private async Task UndockAsync(int tabId)
+    {
+        await ChangeConfirmedAsync("HomePort stops waiting for this app. It's an ordinary tab then. The app HomePort made for it leaves the gate when the tab is saved without an address there; one added on the Gate page stays.",
+            async call => await call.ConfirmAsync(ConfirmGroup.Apps, CancellationToken.None) ?? await HomePort.Web.Dock.DockConnect.UndockAsync(call.Services, call.Caller, tabId, CancellationToken.None), "Undocked.");
+        await LoadAsync();
+    }
+
+    private async Task OnDockingRepairedAsync()
+    {
+        // The gate notes what it serves, and what's left of tabs that are gone goes.
+        await Gate.ReloadAsync(CancellationToken.None);
+        await LoadAsync();
     }
 
     private protected override void ShowLastRead()
@@ -576,6 +663,7 @@ else
         }
 
         IEnumerable<string>? changed = null;
+        TabType? was = null;
         if (isNew)
         {
             if (await TabSites.CheckAsync(db, Options, TabSites.Changed(tab), token => call.ConfirmAsync(ConfirmGroup.Apps, token), CancellationToken.None) is { } refused)
@@ -600,12 +688,13 @@ else
                 return refused;
             }
 
+            was = existing.Type;
             changed = await TabsAdmin.UpdateTabAsync(db, existing, tab, CancellationToken.None);
         }
 
         await db.SaveChangesAsync();
         var saved = isNew ? tab : await db.Tabs.FindAsync(tab.Id);
-        var (outcome, addressError) = await AppAddresses.SyncAsync(db, services, caller, Time, saved!, address.Request, (group, token) => call.ConfirmAsync(group, token));
+        var (outcome, addressError) = await AppAddresses.SyncAsync(db, services, caller, Time, saved!, address.Request, (group, token) => call.ConfirmAsync(group, token), was: was);
         if (addressError is not null)
         {
             return addressError;

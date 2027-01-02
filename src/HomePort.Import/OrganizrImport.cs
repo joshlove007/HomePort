@@ -14,10 +14,11 @@ namespace HomePort.Import;
 /// keeps a credential HomePort keeps (skipped secrets, or one read from a file) from following an address the import changes, and <paramref name="forgetProviderTrust"/>
 /// what an Admin trusted a sign-in provider with.
 /// <paramref name="serverAddresses"/> and <paramref name="secretAddresses"/> say which addresses HomePort's server calls,
-/// for the report's loopback warnings. Saved settings that <paramref name="canRead"/> turns down stay as they are.
+/// for the report's loopback warnings. Saved settings that <paramref name="canRead"/> turns down stay as they are,
+/// and so do the tabs <paramref name="dockedTabs"/> names.
 /// </summary>
 public sealed partial class OrganizrImport(
-    HomePortDb db, SecretStore secrets, TimeProvider time, KeepCredentialAddresses keepCredentialAddresses, ForgetProviderTrust forgetProviderTrust, ServerAddresses serverAddresses, SecretAddresses secretAddresses, CanReadSettings canRead)
+    HomePortDb db, SecretStore secrets, TimeProvider time, KeepCredentialAddresses keepCredentialAddresses, ForgetProviderTrust forgetProviderTrust, ServerAddresses serverAddresses, SecretAddresses secretAddresses, CanReadSettings canRead, DockedTabs dockedTabs)
 {
     /// <summary>Folder under the data path for the database snapshot and uploads; everything in it is temporary.</summary>
     public const string WorkFolderName = "import";

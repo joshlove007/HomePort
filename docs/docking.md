@@ -58,6 +58,34 @@ opening the page SHIP sends you back to changes nothing by itself.
 to the hosts it may be shown in. Then press **Dock <App>**: HomePort runs the same final check. For an app that has a
 pairing page but already allows HomePort, **<App> already allows HomePort** does that without pairing.
 
+## When the docked apps can't be read
+
+After an edit of the database by hand, say. HomePort then docks nothing. The tabs stay, and what's stored stays as it is, so you can
+still restore a backup from before. Until it's repaired:
+
+- No app can be docked or undocked. A tab that may have been docked opens in a docked tab's frame with nothing allowed.
+- A tab's app on the gate stays as it is, whatever is done with the tab. The app HomePort made for the tab only follows who sees
+  the tab, and a tab in a frame can't be changed to open another way. Neither the app nor the tab can be deleted. An app added on the
+  Gate page counts as the tab's when it's for the host the tab opens, but who may open it directly is still set there. A tab in a frame that may
+  have been docked through the gate is paused, with a link to open it in a new window.
+- A trusted token needs an approval to delete a tab or change an app on the gate. After the repair that stays so for each tab whose app
+  has to pair again.
+
+To repair it, an Admin opens **Admin > Tabs** and chooses **Set it up again**. An app comes back by itself, with what you allowed it,
+when its own entry can be read whole, is there only once and is for the address its tab opens. Every other app has to pair again, and
+so does each one that was docked through the gate, since HomePort couldn't keep track of the gate meanwhile. The page lists them all,
+by the tab's name and address when the app's own name can't be read. Pairing again is the same as the first time: the app's own
+approval, then HomePort's check that the app lets it show its pages.
+
+Until then the app is allowed nothing. Its tab keeps its place, on the front door too, and links to a page of the app
+(`/tab/SHIP?at=/people`) go on working; search, sections, cards and badges come back with the pairing. **Leave the rest as ordinary
+tabs** stops the page from naming those you don't want to dock. It never includes an app that came through the gate: its tab stays
+paused and its app stays on the gate until you pair it again, or choose **Undock** next to it. An undocked one is an ordinary tab. The
+app HomePort made for it leaves the gate the next time the tab is saved without an address there; one added on the Gate page stays.
+
+When nothing says which tabs were docked, every tab in a frame is named, except those that open HomePort's own pages. An ordinary one
+behind the gate is then paused too until you choose **Undock**, since HomePort can't tell it from a docked one.
+
 ## Later
 
 Open the tab in **Admin > Tabs** (docked tabs say **Docked** in the list):
@@ -76,7 +104,8 @@ Open the tab in **Admin > Tabs** (docked tabs say **Docked** in the list):
   same button in the tab itself and on the app's cards. Everybody else reads that an Admin has to connect it again.
 
 HomePort docks each app once: a second tab for an app that's already docked isn't offered **Docked**, and says which
-tab has it.
+tab has it. The first version with docking allowed two. Both stay docked with what an Admin allowed each of them, and the Tabs page
+names them so you can undock one.
 
 Neither app tells the other when it ends the pairing. After **Undock**, remove HomePort in the app too (in SHIP:
 **Settings, Docking**, then **Unpair**). When HomePort was removed in the app first, either pair again or undock the tab.
@@ -256,6 +285,10 @@ Rigging then shows "Docked in HomePort (proxied)".
   cookies or it breaks: Rigging needs `__Host-rigging*`, `rigging_theme` and `.AspNetCore.Antiforgery.*`. That keeps the cookies HomePort sets for other
   apps from its server, though its pages can still read the Plex and Jellyfin sign-in cookies HomePort puts on the
   shared domain; only no shared cookie domain keeps those from it entirely.
+- When a tab docked through the app HomePort made for it on the gate gets another address, it's paused and that app stays on the gate
+  until you choose **Pair again** or **Undock** on the Tabs page. The tab editor says so before you save.
+- That app only leaves the gate with its tab when you undock the tab or delete it. So to make the tab open HomePort's own page or the
+  app's direct address in a new window, undock it first.
 - Turning the gate off, or disabling or removing the app's gate entry, undocks the tab until you pair it again. So
   does HomePort finding that something other than its gate answers the app's address. HomePort proves the gate is in
   the public path at pairing and on **Check again**; a timeout or network failure pauses the tab until a later check

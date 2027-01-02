@@ -184,6 +184,11 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
             ? new("Built-in gate", "Couldn't load its settings, so nobody gets in", HealthLevel.Warn, "Save an app or the gate to try again; HomePort's log says why.", "/admin/gate", "Check")
             : new("Built-in gate", gate.ProxyEnabled ? $"On, {HumanText.Count(gatedApps, "app")}" : "Off", HealthLevel.Neutral, Href: "/admin/gate", LinkText: "Gate"));
 
+        if ((await Dock.DockApps.LoadAsync(settings, cancellationToken)).Damaged)
+        {
+            health.Add(new("Docked apps", "Can't be read, so nothing is docked", HealthLevel.Warn, "An Admin can set docking up again on the Tabs page.", "/admin/tabs", "Tabs"));
+        }
+
         if (!withActivity)
         {
             return new AdminOverview(isAdmin, setup, health, []) { HiddenSteps = choices.HiddenOptional };

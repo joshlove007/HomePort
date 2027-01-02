@@ -5,3 +5,8 @@ namespace HomePort.Import;
 /// say so. The import leaves a section that can't be read as it is.
 /// </summary>
 public delegate bool CanReadSettings(string section, string json);
+
+/// <summary>
+/// The ids of tabs that are docked, were, or may be, as HomePort.Web reads the docked apps. The import leaves those tabs as they are.
+/// </summary>
+public delegate Task<IReadOnlySet<int>> DockedTabs(HomePort.Data.HomePortDb db, CancellationToken cancellationToken);

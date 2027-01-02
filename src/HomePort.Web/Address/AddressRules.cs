@@ -213,10 +213,16 @@ internal static class AddressRules
         }
 
         var gated = await db.GatedApps.AsNoTracking().Where(app => app.PathPrefix == null).Select(app => new { Name = "a gated app", app.Host }).ToListAsync(cancellationToken);
-        var docks = await DockApps.LoadAsync(store, cancellationToken);
+        var docks = await DockApps.LoadAsync(db, store, cancellationToken);
+        if (docks.Damaged)
+        {
+            warnings.Add("The saved docked apps can't be read, so HomePort can't tell what this changes for them. Set docking up again on the Tabs page first.");
+        }
+
         var docked = (await db.Tabs.AsNoTracking().ToListAsync(cancellationToken))
-            .Where(tab => docks.Apps.TryGetValue(tab.Id, out var dock) && DockApps.Applies(tab, dock))
-            .Select(tab => (tab.Name, Host: GateSettings.NormalizeHostName(new Uri(docks.Apps[tab.Id].Origin).HostName())))
+            .Where(tab => docks.StateOf(tab) is DockState.Docked or DockState.Waits or DockState.WaitsOnGate && DockSites.CouldDock(options, tab.Url))
+            .Select(tab => (tab.Name, Host: Uri.TryCreate(tab.Url?.Trim(), UriKind.Absolute, out var opens) ? GateSettings.NormalizeHostName(opens.HostName()) : string.Empty))
+            .Where(tab => tab.Host.Length > 0)
             .ToList();
         var taken = gated.Select(app => (app.Name, Host: GateSettings.NormalizeHostName(app.Host).Split(':')[0])).Concat(docked).ToList();
 

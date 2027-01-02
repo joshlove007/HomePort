@@ -177,13 +177,18 @@ internal static class PlanSnapshots
                     // use: what the docked app may ask of HomePort.
                     var row = await db.Tabs.AsNoTracking().FirstAsync(t => t.Id == item.Id, cancellationToken);
                     var paired = names.Docks.Apps.GetValueOrDefault(item.Id);
-                    var frame = FrameInEffect(row, paired, names.Portal);
-                    var dock = paired is null ? null : new
+                    var state = names.Docks.StateOf(row);
+                    var waits = Dock.DockApps.IsForAdmin(state);
+                    // As the pane does it (PortalMenu.FrameFor): one that was docked gets a docked tab's frame with nothing allowed.
+                    var frame = state != Dock.DockState.Docked && names.LeftDocks.WasDocked(row) ? Dock.DockedTab.Nothing
+                        : FrameInEffect(row, state == Dock.DockState.Docked ? paired : null, names.Portal);
+                    object? dock = waits ? new { state } : paired is null ? null : new
                     {
                         paired.Origin, paired.Grants, paired.Permissions, paired.Sandbox, paired.ManifestBase, paired.WeakerIsolationAccepted,
                         manifest = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(paired.Manifest))),
                     };
-                    var grants = paired is null ? null : string.Join("; ", new[] { paired.Grants, Dock.DockRules.Join(Dock.DockGrants.Known(Dock.DockRules.Tokens(paired.Permissions), Dock.DockGrants.Permissions)) }.Where(g => !string.IsNullOrWhiteSpace(g)));
+                    var grants = state == Dock.DockState.Unknown ? "The saved docked apps can't be read, so this tab may be docked"
+                        : waits ? "None: its app has to pair with HomePort again" : paired is null ? null : string.Join("; ", new[] { paired.Grants, Dock.DockRules.Join(Dock.DockGrants.Known(Dock.DockRules.Tokens(paired.Permissions), Dock.DockGrants.Permissions)) }.Where(g => !string.IsNullOrWhiteSpace(g)));
                     found.Add(Read(item, "Tab", tab.Name, tab, new { tab = tab with { Id = 0, Order = 0, CategoryId = 0 }, inCategory, frame, dock }, TabLabels, names,
                         [
                             // What the app may really do in its frame: Compatible's comes from the portal-wide settings.
@@ -309,18 +314,21 @@ internal static class PlanSnapshots
     /// <summary>Group and category names, and what a gated app's view needs, for values in words.</summary>
     private sealed record Names(
         Dictionary<int, string> Groups, Dictionary<int, string> Categories, Dictionary<int, int?> CategoryRows, GateApiEndpoints.ViewContext Gate,
-        PortalSettings Portal, Dock.DockApps Docks);
+        PortalSettings Portal, Dock.DockApps Docks, Dock.DockApps LeftDocks);
 
     private static async Task<Names> NamesAsync(AdminCall call, CancellationToken cancellationToken)
     {
         var categories = await call.Db.Categories.AsNoTracking().Select(c => new { c.Id, c.CategoryId, c.Name }).ToListAsync(cancellationToken);
+        var settings = new SettingsStore(call.Db, call.Time);
+        var docks = await Dock.DockApps.LoadAsync(call.Db, settings, cancellationToken);
         return new(
             await call.Db.Groups.AsNoTracking().ToDictionaryAsync(g => g.Id, g => g.Name, cancellationToken),
             categories.ToDictionary(c => c.CategoryId, c => c.Name),
             categories.ToDictionary(c => c.CategoryId, c => (int?)c.Id),
             await GateApiEndpoints.ContextAsync(call, cancellationToken),
             await new SettingsStore(call.Db, call.Time).GetAsync<PortalSettings>(PortalSettings.Section, cancellationToken),
-            await Dock.DockApps.LoadAsync(new SettingsStore(call.Db, call.Time), cancellationToken));
+            docks,
+            docks.Damaged ? await Dock.DockApps.LeftAsync(call.Db, settings, call.Services.GetRequiredService<Hosting.HomePortOptions>(), cancellationToken) : docks);
     }
 
     private static Snapshot Read<T>(

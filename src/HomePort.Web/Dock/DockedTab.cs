@@ -31,9 +31,14 @@ internal sealed record DockedTab(DockApp App, DockManifest Manifest)
     /// The pane's <c>sandbox</c> (the base set plus the approved extras, never top navigation), <c>allow</c> (the
     /// granted features, then <c>'none'</c> for every restricted one) and <c>referrerpolicy</c> (none).
     /// </summary>
-    public FramePolicy Frame => new(
-        DockRules.Join([.. DockRules.Tokens(DockGrants.BaseSandbox), .. DockGrants.Known(DockRules.Tokens(App.Sandbox), DockGrants.Sandbox)]),
-        string.Join("; ", DockGrants.Known(DockRules.Tokens(App.Permissions), DockGrants.Permissions)),
+    public FramePolicy Frame => FrameWith(App);
+
+    /// <summary>The same with nothing approved.</summary>
+    public static FramePolicy Nothing { get; } = FrameWith(new DockApp());
+
+    private static FramePolicy FrameWith(DockApp app) => new(
+        DockRules.Join([.. DockRules.Tokens(DockGrants.BaseSandbox), .. DockGrants.Known(DockRules.Tokens(app.Sandbox), DockGrants.Sandbox)]),
+        string.Join("; ", DockGrants.Known(DockRules.Tokens(app.Permissions), DockGrants.Permissions)),
         "no-referrer");
 
     /// <summary>The search limits dock-host.js enforces: at most 20 results and 1,500 ms whatever the manifest says.</summary>
@@ -69,5 +74,11 @@ internal sealed record DockedTab(DockApp App, DockManifest Manifest)
             ? App.Origin + path : null;
 
     /// <summary>Where the pane starts: the app's page for a deep link <c>?at=</c> that passes §9, else the tab's address.</summary>
-    public string Start(string url, string? at) => DockRules.Path(at, App.Origin) is { } path ? App.Origin + path : url;
+    public string Start(string url, string? at) => Start(url, at, App.Origin);
+
+    private static string Start(string url, string? at, string origin) => DockRules.Path(at, origin) is { } path ? origin + path : url;
+
+    /// <summary>The same for a tab whose app has to pair again (<see cref="DockApps.WasDocked"/>): a page at the tab's own address.</summary>
+    public static string StartUnpaired(string url, string? at) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var address) && address.Scheme is "http" or "https" ? Start(url, at, DockRules.Origin(address)) : url;
 }

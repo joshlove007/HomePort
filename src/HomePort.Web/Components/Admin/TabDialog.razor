@@ -44,7 +44,7 @@
                         </label>
                     </MoreChoices>
                 </TabOpensChoice>
-                <DockSection @ref="_dockSection" Tab="Tab" IsAdmin="IsAdmin" Detect="true" Show="DockedAnswer" Detected="DockDetected" DockedChanged="docked => _docked = docked"
+                <DockSection @ref="_dockSection" Tab="Tab" IsAdmin="IsAdmin" Detect="true" Show="DockedAnswer" Detected="DockDetected" DockedChanged="DockedChanged"
                              Changed="StateHasChanged" Saved="DockSavedAsync" ActionChanged="action => _dockAction = action" Fixed="ChooseDocked"
                              LookChanged="look => _look = look" Returning="Returning" PairAgain="PairAgain" />
 
@@ -92,6 +92,12 @@
                                             <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Primary" OnClick="ChooseDocked">Dock it</MudButton>
                                         }
                                     </div>
+                                }
+                                @if (LeavesItsGate)
+                                {
+                                    <MudAlert Severity="Severity.Warning" Variant="Variant.Text" Dense="true" Class="mt-1" role="status">
+                                        This tab was docked through its app on the gate, at @_gatedDock!.Origin. At another address it's paused, and that app stays on the gate, until an Admin pairs it again or undocks it on the Tabs page.
+                                    </MudAlert>
                                 }
                                 @if (MixedContent)
                                 {
@@ -180,6 +186,12 @@
                         <MudItem xs="12" sm="6" Class="d-flex flex-column justify-center">
                             <MudSwitch T="bool" @bind-Value="Tab.Enabled" Label="Enabled" Color="Color.Primary" />
                         </MudItem>
+                        @if (_byHand.Find(app => AppAddresses.Serves(app, Tab)) is { } byHand)
+                        {
+                            <MudItem xs="12">
+                                <MudText Typo="Typo.caption" Class="mud-text-secondary" id="hp-tab-gate-access">This is only about the tab. Who may open @byHand.Host directly is set under Admin > Gate.</MudText>
+                            </MudItem>
+                        }
                     </MudGrid>
                 </section>
 
@@ -399,6 +411,21 @@
     // The Dock manifest found at the address (DockSection looks on its own), and whether "Docked" is the answer picked.
     private HomePort.Web.Dock.DockManifest? _dockFound;
     private bool _dockChosen;
+
+    // Its pairing through its own app on the gate, also while the tab opens another way.
+    private HomePort.Web.Dock.DockApp? _gatedDock;
+
+    // Apps that somebody added on the Gate page: those have their own rules for who gets in.
+    private List<GatedApp> _byHand = [];
+
+    private bool LeavesItsGate => _gatedDock is not null && Tab.Type == TabType.Iframe && !HomePort.Web.Dock.DockApps.Applies(Tab, _gatedDock);
+
+    private void DockedChanged(bool docked)
+    {
+        // Undocked here: nothing is left of it.
+        _gatedDock = _docked && !docked ? null : _gatedDock;
+        _docked = docked;
+    }
 
     private bool DockedAnswer => _docked || (_dockChosen && _dockFound is not null);
 
@@ -643,6 +670,12 @@
                 scope.ServiceProvider.GetRequiredService<SettingsStore>(), GroupLevels.Admin, "rigging.wire", CancellationToken.None, scope.ServiceProvider);
         }
 
+        if (IsAdmin)
+        {
+            await using var scope = Scopes.CreateAsyncScope();
+            _byHand = await scope.ServiceProvider.GetRequiredService<HomePortDb>().GatedApps.AsNoTracking().Where(app => app.TabId == null && app.PathPrefix == null).ToListAsync();
+        }
+
         if (!IsNew)
         {
             await using var scope = Scopes.CreateAsyncScope();
@@ -650,6 +683,8 @@
                 .FirstOrDefaultAsync(a => a.TabId == Tab.Id);
             if (_managed is { } app)
             {
+                var docks = await HomePort.Web.Dock.DockApps.LoadAsync(scope.ServiceProvider.GetRequiredService<SettingsStore>(), CancellationToken.None);
+                _gatedDock = docks.Apps.GetValueOrDefault(Tab.Id) is { Gated: true } gated ? gated : null;
                 // The editor starts from the app as it is, so saving without touching these changes nothing.
                 Address.Request.OwnAddress = true;
                 Address.Request.StripPrefix = app.StripPathPrefix;

@@ -1,4 +1,8 @@
+using System.Collections.Concurrent;
 using System.Globalization;
+using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization.Metadata;
@@ -13,6 +17,9 @@ namespace HomePort.Data;
 /// </summary>
 public sealed partial class SettingsStore(HomePortDb db, TimeProvider time, ILogger<SettingsStore>? logger = null) : IIdentitySettingsStore
 {
+    // What was stored in a section when each HomePort (its logger) last said it, as a hash.
+    private static readonly ConditionalWeakTable<ILogger, ConcurrentDictionary<string, string>> Said = [];
+
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     // For a CheckedSettings.
@@ -90,7 +97,10 @@ public sealed partial class SettingsStore(HomePortDb db, TimeProvider time, ILog
         }
         catch (JsonException exception) when (settings is ReadableWhenDamaged)
         {
-            if (logger is not null)
+            // Some are read for every page, and it's the same news each time.
+            var stored = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(json)));
+            if (logger is not null && Said.GetOrCreateValue(logger) is var logged &&
+                (logged.TryGetValue(section, out var said) ? said != stored && logged.TryUpdate(section, stored, said) : logged.TryAdd(section, stored)))
             {
                 LogDamaged(logger, exception, section);
             }
@@ -149,7 +159,7 @@ public sealed partial class SettingsStore(HomePortDb db, TimeProvider time, ILog
             var type = Whole.GetTypeInfo(strict.GetType());
             HashSet<string> missing = new(StringComparer.OrdinalIgnoreCase), lost = new(StringComparer.OrdinalIgnoreCase);
             var settings = (ReadableWhenDamaged)Filled(document.RootElement, JsonSerializer.SerializeToNode(strict, type)!.AsObject(), type, missing, lost).Deserialize(type)!;
-            settings.PutTogether(missing, lost);
+            settings.PutTogether(document.RootElement, missing, lost);
             return settings;
         }
         catch (Exception exception) when (exception is JsonException or InvalidOperationException)

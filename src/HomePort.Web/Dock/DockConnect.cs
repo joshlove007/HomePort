@@ -353,16 +353,65 @@ internal static class DockConnect
             return AdminsOnly;
         }
 
-        await DockApps.UpdateAsync(db, services.GetRequiredService<SettingsStore>(), apps =>
+        return await ChangeReadableAsync(services, apps =>
         {
-            if (!apps.Apps.Remove(tabId, out var dock))
+            var waited = apps.PairAgain.Remove(tabId);
+            if (apps.Apps.Remove(tabId, out var dock) || waited)
             {
-                return Task.FromResult(false);
+                Audit(services, admin, "tab.dock.remove", $"Undocked tab {DockRules.Number(tabId)}{(dock is null ? ", which had to pair again" : $" from {dock.Origin}")}");
+                return true;
             }
 
-            Audit(services, admin, "tab.dock.remove", $"Undocked tab {DockRules.Number(tabId)} from {dock.Origin}");
-            return Task.FromResult(true);
+            return false;
         }, cancellationToken);
+    }
+
+    /// <summary>
+    /// Those of <paramref name="tabIds"/> (what the Tabs page showed) that had to pair again stay ordinary tabs, so the page stops saying
+    /// it. Never one that's docked, nor one from the gate: that one stays as it is until it's paired or undocked on its own.
+    /// </summary>
+    public static async Task<AdminError?> LeaveUnpairedAsync(AdminCall call, IReadOnlyCollection<int> tabIds, CancellationToken cancellationToken)
+    {
+        var (services, caller) = (call.Services, call.Caller);
+        if (await AdminAsync(services, caller, cancellationToken) is not { } admin)
+        {
+            return AdminsOnly;
+        }
+
+        if (await call.ConfirmAsync(ConfirmGroup.Apps, cancellationToken) is { } unconfirmed)
+        {
+            return unconfirmed;
+        }
+
+        return await ChangeReadableAsync(services, apps =>
+        {
+            var left = apps.PairAgain.Where(entry => !entry.Value.Gated && !apps.Apps.ContainsKey(entry.Key) && tabIds.Contains(entry.Key)).Select(entry => entry.Key).Order().ToList();
+            if (left.Count == 0)
+            {
+                return false;
+            }
+
+            left.ForEach(id => apps.PairAgain.Remove(id));
+            Audit(services, admin, "tab.dock.remove", $"Left as ordinary tabs: {string.Join(", ", left.Select(DockRules.Number))}");
+            return true;
+        }, cancellationToken);
+    }
+
+    // Looked at in the transaction that changes them, so nothing is said to be done that isn't.
+    private static async Task<AdminError?> ChangeReadableAsync(IServiceProvider services, Func<DockApps, bool> change, CancellationToken cancellationToken)
+    {
+        var db = services.GetRequiredService<HomePortDb>();
+        var damaged = false;
+        await DockApps.UpdateAsync(db, services.GetRequiredService<SettingsStore>(), apps =>
+        {
+            damaged = apps.Damaged;
+            return Task.FromResult(!damaged && change(apps));
+        }, cancellationToken);
+        if (damaged)
+        {
+            return new AdminError(StatusCodes.Status409Conflict, DockApps.CantBeRead);
+        }
+
         await db.SaveChangesAsync(cancellationToken);
         return null;
     }

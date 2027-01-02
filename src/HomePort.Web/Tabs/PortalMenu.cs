@@ -124,14 +124,25 @@ internal sealed partial class PortalMenu
         }
     }
 
-    /// <summary>The <c>sandbox</c>, <c>allow</c> and <c>referrerpolicy</c> of an iframe tab's pane: a docked tab's own (protocol §13.4), or its preset's.</summary>
-    public FramePolicy FrameFor(MenuTab tab) => DockFor(tab)?.Frame ?? FramePolicy.For(tab.Tab, Settings);
+    /// <summary>The <c>sandbox</c>, <c>allow</c> and <c>referrerpolicy</c> of an iframe tab's pane: a docked tab's own (protocol §13.4), the least of those while its app has to pair again, or its preset's.</summary>
+    public FramePolicy FrameFor(MenuTab tab) => DockFor(tab)?.Frame ?? (WereDocked.Contains(tab.Tab.Id) ? Dock.DockedTab.Nothing : FramePolicy.For(tab.Tab, Settings));
 
     /// <summary>The caller turned off searching inside docked apps (Account › Preferences).</summary>
     public bool NoAppSearch { get; init; }
 
     /// <summary>The docked tabs (Dock/DockApps.cs).</summary>
     public Dock.DockApps Docks { get; init; } = new();
+
+    /// <summary>Tabs whose app has to pair again, or can't be told now (<see cref="Dock.DockApps.WasDocked"/>).</summary>
+    public IReadOnlySet<int> WereDocked { get; private init; } = new HashSet<int>();
+
+    /// <summary>Tabs that were docked through the gate (<see cref="Dock.DockApps.WasGated"/>).</summary>
+    public IReadOnlySet<int> WereGated { get; private init; } = new HashSet<int>();
+
+    /// <summary>Why the tab isn't shown in its frame now, for a docked app or one that was docked through the gate.</summary>
+    public string? PauseFor(MenuTab tab) => WereGated.Contains(tab.Tab.Id) && tab.Kind == TabKind.Iframe
+        ? !Caller.Meets(GroupLevels.Admin) ? Dock.DockGate.SetUpAgain : Docks.HasMoved(tab.Tab.Id) ? Dock.DockGate.Moved : Dock.DockGate.PairAgain
+        : DockFor(tab)?.Pause;
 
     private readonly Dictionary<int, Dock.DockedTab?> _docked = [];
 
@@ -205,9 +216,14 @@ internal sealed partial class PortalMenu
         var categories = await db.Categories.AsNoTracking().ToListAsync(cancellationToken);
 
         var variables = TabUrlContext.For(http, user, groupName);
-        var docks = await Dock.DockApps.LoadAsync(settingsStore, cancellationToken);
+        var docks = await Dock.DockApps.LoadAsync(db, settingsStore, cancellationToken);
 
-        var publicUrl = http.RequestServices.GetRequiredService<Hosting.HomePortOptions>().PublicUrl;
+        var options = http.RequestServices.GetRequiredService<Hosting.HomePortOptions>();
+        var leftDocks = docks.Damaged ? await Dock.DockApps.LeftAsync(db, settingsStore, options, cancellationToken) : docks;
+        var wereDocked = tabs.Where(leftDocks.WasDocked).Select(tab => tab.Id).ToHashSet();
+        var wereGated = tabs.Select(tab => tab.Id).Where(leftDocks.WasGated).ToHashSet();
+
+        var publicUrl = options.PublicUrl;
 
         var logger = http.RequestServices.GetRequiredService<ILogger<PortalMenu>>();
 
@@ -255,7 +271,7 @@ internal sealed partial class PortalMenu
             // The front door lists docked apps and the apps behind the gate; every other tab is kept, only not shown.
             var gate = http.RequestServices.GetService<Gate.Proxy.GateConfig>();
             var routes = gate?.Routes ?? [];
-            visible.RemoveAll(tab => Guarded(tab.Tab, logger, () => Dock.DockedTab.For(tab, docks)) is null && !IsGated(tab, routes, gate?.PortalHost));
+            visible.RemoveAll(tab => Guarded(tab.Tab, logger, () => Dock.DockedTab.For(tab, docks)) is null && !wereDocked.Contains(tab.Tab.Id) && !IsGated(tab, routes, gate?.PortalHost));
             navigation = PortalNavigation.Launcher;
         }
 
@@ -280,6 +296,8 @@ internal sealed partial class PortalMenu
             Avatar = await AvatarUrlAsync(settingsStore, user?.Image, cancellationToken),
             Settings = settings,
             Docks = docks,
+            WereDocked = wereDocked,
+            WereGated = wereGated,
             NoAppSearch = user is not null && (await settingsStore.GetAsync<UserPortalSettings>(PortalNavigation.UserSection(user.Id), cancellationToken)).NoAppSearch,
             Navigation = navigation,
             Tabs = visible,
