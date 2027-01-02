@@ -433,6 +433,7 @@ public sealed partial class OrganizrImport
             user.GroupId = groupId.Value;
             user.Image = run.Images.Map(Decode(Text(row, "image")), $"user '{username}'");
             user.Created = Loose.Time(row.GetValueOrDefault("register_date")) ?? run.Now;
+            NoteForAlerts(run, user);
             // The import vouches for the username and email of an account it creates (single sign-on may link by them). The same person keeps whatever trust the account has now: removing their SSO
             // link cleared it, and a re-import mustn't let the next SSO sign-in link the account again by itself.
             if (!samePerson)
@@ -754,6 +755,37 @@ public sealed partial class OrganizrImport
         var more = names.Count > Shown ? $" and {(names.Count - Shown).ToString(CultureInfo.InvariantCulture)} more" : string.Empty;
         run.Report.Warn($"{who} HomePort password after this import, because sign-in uses the directory only: {string.Join(", ", names.Take(Shown))}{more}. " +
             "Link them to the directory, or choose Make local for them, on the Users page.");
+    }
+
+    // The security alerts go by what the audit log says about an account: a new address, and leaving the Admins or Co-Admins.
+    private void NoteForAlerts(Run run, User user)
+    {
+        var entry = db.Entry(user);
+        if (entry.State is EntityState.Added or EntityState.Detached)
+        {
+            return;
+        }
+
+        var from = entry.Property(u => u.GroupId).OriginalValue;
+        List<string> changed = [];
+        if (AdminEmailChanges.IsOther(entry.Property(u => u.Email).OriginalValue, user.Email))
+        {
+            changed.Add("email");
+        }
+
+        if (from <= GroupLevels.CoAdmin && user.GroupId > GroupLevels.CoAdmin)
+        {
+            changed.Add(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"group {from} to {user.GroupId}"));
+        }
+
+        if (changed.Count > 0)
+        {
+            db.AuditLog.Add(new AuditEntry
+            {
+                Time = run.Now, UserId = run.Options.ActorUserId, Username = run.Options.ActorUsername, Action = "user.update",
+                Detail = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"User {user.Id} '{user.Username}': {string.Join(", ", changed)}, from Organizr"),
+            });
+        }
     }
 
     /// <summary>The enabled, unlocked accounts in the Admin group that can sign in while <paramref name="directory"/> is the directory in use.</summary>
