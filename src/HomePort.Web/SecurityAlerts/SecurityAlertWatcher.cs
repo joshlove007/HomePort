@@ -155,6 +155,7 @@ internal sealed partial class SecurityAlertWatcher(
                 var clock = caughtUp || lastTime is not { } last || last > now ? now : last;
                 // Whatever this look got to: alerts already through the throttle must go out, or they'd be lost.
                 AuditAlerts.RaiseFailures(scan.FailureAlerts, clock, Raise);
+                AuditAlerts.RaiseEmailChanges(scan.EmailChanges, Raise);
                 // A summary is for an event that's still switched on.
                 raised.AddRange(throttle.Due(clock, now).Where(alert => alert.Always || settings.IsOn(alert.Event)));
                 raised = [.. raised.OrderByDescending(SecurityAlertSender.IsUrgent)];

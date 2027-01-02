@@ -1,6 +1,8 @@
 using HomePort.Data;
 using HomePort.Import;
 using HomePort.Web.Hosting;
+using HomePort.Web.Mail;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace HomePort.Web.Import;
 
@@ -60,6 +62,8 @@ internal static class ImportCli
             configure?.Invoke(builder);
             var options = builder.AddHomePortHosting();
             builder.AddHomePortData(options.ResolvedDataPath, options.SecretFileFolder);
+            builder.AddHomePortMail();
+            builder.Services.TryAddSingleton<HomePort.Integrations.CustomCertificateAuthority>();
             await using var app = builder.Build();
             await app.MigrateHomePortDataAsync();
             var since = AccessGeneration.Current;
@@ -70,6 +74,8 @@ internal static class ImportCli
             if (command.Apply && exitCode == 0)
             {
                 await AccessGeneration.PublishAsync(app.Services.GetRequiredService<IAccessGenerationStore>(), since, CancellationToken.None);
+                // Nothing runs in the background here: the messages to Admins' old addresses go out now.
+                await app.Services.GetRequiredService<MailOutbox>().SendQueuedAsync(CancellationToken.None);
             }
 
             return exitCode;

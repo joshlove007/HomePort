@@ -1648,7 +1648,8 @@ trailing slash aside) and query exactly: `SecurityAlertNetwork.SameServer`).
   started in `AuditEntry.SessionId`) with that session's browser family and network (IPv4 /24, IPv6 /64) not in
   `KnownDevices` for them (the first check seeds it from their sessions started before that one, and an admin with
   nothing to go on learns the first one quietly; a sign-in whose session can't be read, from before entries named it
-  or deleted since, is skipped: no alert and nothing learned, since its browser is unknown); two-factor sign-in removed from an Admin (`user.2fa.off`, `user.2fa.reset`), their new recovery codes (`user.2fa.codes`), the built-in gate switched
+  or deleted since, is skipped: no alert and nothing learned, since its browser is unknown); two-factor sign-in removed from an Admin (`user.2fa.off`, `user.2fa.reset`), their new recovery codes (`user.2fa.codes`), a new email address of an
+  Admin or Co-Admin (`user.admin-email`, which `HomePortDb` writes with any save that changes one; those of one sync are one alert), the built-in gate switched
   from on to off, a new API key (`config.apikey`, or `organizrAPI` through the config API); an Organizr
   import (`import.organizr`); an app made public (`gate.app.public`, written next to a gated app's create or update entry
   whenever that save leaves it public and it wasn't before, by the gate page, the tab editor, the admin API, an import

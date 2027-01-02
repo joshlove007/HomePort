@@ -414,7 +414,7 @@ internal static class ShipFollower
         (user.Username, user.DisplayName) = (names.Username, names.DisplayName);
         if (names.Email != user.Email)
         {
-            await UserRules.SetEmailAsync(db, user, names.Email, cancellationToken);
+            await UserRules.SetEmailAsync(db, user, names.Email, caller: null, cancellationToken);
         }
 
         if (changed.Count > 0)

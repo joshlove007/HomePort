@@ -64,6 +64,7 @@ public sealed partial class OrganizrImport(
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         try
         {
+            db.AccountsChangedBy = new(options.ActorUserId, options.ActorUsername);
             run.SsoBefore = await ReadSsoAsync(cancellationToken);
             run.ModeBefore = (await ReadDirectoryAsync(cancellationToken)).Mode;
             var adminsBefore = await AdminsWhoCanSignInAsync(run, await ReadDirectoryAsync(cancellationToken), cancellationToken);
@@ -125,6 +126,7 @@ public sealed partial class OrganizrImport(
         {
             // Rolled-back or committed, the tracked entities must not leak into the caller's next use of the context.
             db.ChangeTracker.Clear();
+            db.AccountsChangedBy = null;
         }
 
         return report;

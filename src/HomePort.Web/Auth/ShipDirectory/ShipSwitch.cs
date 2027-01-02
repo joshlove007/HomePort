@@ -496,7 +496,7 @@ internal static partial class ShipSwitch
                     what.Add("gets the old email address back");
                     if (apply)
                     {
-                        await UserRules.SetEmailAsync(db, user, account.BeforeEmail, cancellationToken);
+                        await UserRules.SetEmailAsync(db, user, account.BeforeEmail, caller: null, cancellationToken);
                     }
                 }
             }

@@ -90,7 +90,7 @@ internal static partial class IdentitySync
                 }
                 else
                 {
-                    await UserRules.SetEmailAsync(db, user, email.Value, cancellationToken);
+                    await UserRules.SetEmailAsync(db, user, email.Value, caller: null, cancellationToken);
                     changes.Changed.Add("email");
                 }
             }

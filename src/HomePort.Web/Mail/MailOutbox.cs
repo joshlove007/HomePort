@@ -45,18 +45,35 @@ internal sealed partial class MailOutbox(IServiceScopeFactory scopes, ILogger<Ma
         {
             try
             {
-                await using var scope = scopes.CreateAsyncScope();
-                await work(scope.ServiceProvider, stoppingToken);
+                await RunAsync(work, stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
                 return;
             }
-            catch (Exception exception)
-            {
-                // The type only: messages can carry addresses or server replies.
-                LogWorkFailed(logger, exception.GetType().Name);
-            }
+        }
+    }
+
+    private async Task RunAsync(Func<IServiceProvider, CancellationToken, Task> work, CancellationToken stoppingToken)
+    {
+        try
+        {
+            await using var scope = scopes.CreateAsyncScope();
+            await work(scope.ServiceProvider, stoppingToken);
+        }
+        catch (Exception exception) when (!stoppingToken.IsCancellationRequested || exception is not OperationCanceledException)
+        {
+            // The type only: messages can carry addresses or server replies.
+            LogWorkFailed(logger, exception.GetType().Name);
+        }
+    }
+
+    /// <summary>Sends what's queued now, for a command that ends before any background work runs.</summary>
+    public async Task SendQueuedAsync(CancellationToken cancellationToken)
+    {
+        while (_queue.Reader.TryRead(out var work) || _copies.Reader.TryRead(out work))
+        {
+            await RunAsync(work, cancellationToken);
         }
     }
 

@@ -263,6 +263,49 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         }
     }
 
+    [Fact]
+    public async Task New_email_addresses_of_admins_raise_one_alert_for_each_save_or_sync_without_an_address()
+    {
+        await UseSettingsAsync(s => s.ProtectionOff = false);
+        List<int> admins = [];
+        foreach (var (name, level) in new[] { ("alerts-mail-a", GroupLevels.Admin), ("alerts-mail-b", GroupLevels.CoAdmin), ("alerts-mail-c", GroupLevels.Admin), ("alerts-mail-user", GroupLevels.User) })
+        {
+            admins.Add((await Factory.AddUserAsync(name, level)).Id);
+        }
+
+        // Other tests here gave Admins an address too: what that held back goes out first.
+        await ScanAsync();
+        _fixture.Clock.Advance(SecurityAlertThrottle.Window + TimeSpan.FromMinutes(1));
+        await ScanAsync();
+        await ChangeEmailsAsync(admins, null, "first");
+        // The same addresses in capitals.
+        await ChangeEmailsAsync(admins, null, "FIRST");
+        var sync = Assert.Single(await ScanAsync());
+        Assert.Equal(("New email addresses for 3 admins", 3), (sync.Title, sync.Count));
+        Assert.StartsWith("A sync changed the email address of alerts-mail-a, alerts-mail-b, alerts-mail-c.", sync.Text, StringComparison.Ordinal);
+
+        // What the same sync does later waits for its summary, and somebody's own change doesn't.
+        await ChangeEmailsAsync(admins[..1], null, "second");
+        Assert.Empty(await ScanAsync());
+        await ChangeEmailsAsync(admins[..1], new(7, "alerts-mover"), "third");
+        var one = Assert.Single(await ScanAsync());
+        Assert.Equal("New email address for admin alerts-mail-a", one.Title);
+        Assert.StartsWith("alerts-mover changed the email address of alerts-mail-a.", one.Text, StringComparison.Ordinal);
+        Assert.True(one.Always);
+        Assert.DoesNotContain("@", one.Text + sync.Text, StringComparison.Ordinal);
+    }
+
+    private Task ChangeEmailsAsync(List<int> ids, AdminEmailChanges.Actor? by, string at) => Factory.UpdateAsync(async db =>
+    {
+        db.AccountsChangedBy = by;
+        foreach (var user in await db.Users.Where(u => ids.Contains(u.Id)).ToListAsync(Ct))
+        {
+            user.Email = $"{user.Username}@{at}.example.test";
+        }
+
+        await db.SaveChangesAsync(Ct);
+    });
+
     private async Task ChangePasswordAsync(User user, string current, string next)
     {
         var page = new Uri("/account/security", UriKind.Relative);

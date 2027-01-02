@@ -19,6 +19,9 @@ internal sealed record ScanContext(HomePortDb Db, SecurityAlertSettings Settings
 
     public List<SecurityAlert> FailureAlerts { get; } = [];
 
+    /// <summary>New email addresses of Admins and Co-Admins, for one alert per who changed them (<see cref="AuditAlerts.RaiseEmailChanges"/>).</summary>
+    public List<AuditEntry> EmailChanges { get; } = [];
+
     /// <summary>Sections whose weaker TLS an entry already alerted on, so the watcher's comparison doesn't again.</summary>
     public HashSet<string> TlsAlerted { get; } = new(StringComparer.Ordinal);
 }
@@ -165,6 +168,9 @@ internal static partial class AuditAlerts
                 { Always = true });
                 break;
 
+            case AdminEmailChanges.Action:
+                scan.EmailChanges.Add(entry);
+                break;
             case "user.create" or "user.update" or "invite.redeem" or "user.delete":
                 AdminChange(scan, entry, notify: true);
                 break;
@@ -460,6 +466,29 @@ internal static partial class AuditAlerts
         raise(new SecurityAlert(SecurityEvent.FailedSignIns, $"Failed sign-ins for {Count(who.Count)} accounts or addresses",
             $"{Count(who.Count)} accounts or addresses went over the failed sign-in limit or were locked out: {named}. The audit log has each failure.",
             now, SecurityAlertThrottle.ManyFailuresKey) { Count = latest.Count, Subjects = who });
+    }
+
+    /// <summary>
+    /// One alert for the new email addresses (<see cref="AdminEmailChanges"/>) the same person, or HomePort itself, saved
+    /// since the last look, naming the accounts and never an address. A sync that goes on for longer shares a key, so the
+    /// rest of it follows in one summary.
+    /// </summary>
+    public static void RaiseEmailChanges(List<AuditEntry> found, Action<SecurityAlert> raise)
+    {
+        foreach (var group in found.GroupBy(entry => (entry.UserId, entry.Username, entry.Via)))
+        {
+            var last = group.Last();
+            var names = group.Select(entry => DescribedAccount(entry.Detail)).GroupBy(account => account?.Id).Select(same => Name(same.Last()?.Name)).ToList();
+            var who = names.Count == 1 ? names[0]
+                : string.Join(", ", names.Take(20)) + (names.Count > 20 ? $" and {Count(names.Count - 20)} more" : string.Empty);
+            var (bySync, one) = (last.Username is null, names.Count == 1);
+            raise(new SecurityAlert(SecurityEvent.ProtectionOff,
+                one ? $"New email address for admin {who}" : $"New email addresses for {Count(names.Count)} admins",
+                $"{(bySync ? "A sync" : By(last))} changed the email address of {who}. Their alerts and account emails go to the new {(one ? "one" : "ones")} now. " +
+                "If this wasn't planned, check Admin > Users and the audit log.",
+                last.Time, bySync ? "admin-email:sync" : "admin-email:" + last.Id.ToString(CultureInfo.InvariantCulture), last.Username)
+            { Always = true, Count = names.Count, Subjects = names, NameAgain = true });
+        }
     }
 
     /// <summary>

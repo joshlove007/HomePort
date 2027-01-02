@@ -1,6 +1,8 @@
 using HomePort.Data;
 using HomePort.Web.Import;
+using HomePort.Web.Mail;
 using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Tests;
 
@@ -82,6 +84,46 @@ public sealed class ImportCliConsoleTests
         Assert.Equal(afterApply, afterDryRun);
         Assert.NotNull(afterReapply);
         Assert.NotEqual(afterDryRun, afterReapply);
+    }
+
+    [Fact]
+    public async Task An_import_that_changes_an_admins_address_tells_the_old_one_before_it_ends()
+    {
+        await using var smtp = new SelfService.FakeSmtpServer();
+        using var data = new TempDirectory();
+        using var organizr = new OrganizrFixture();
+        string[] apply = ["import", "--db", organizr.DatabasePath, "--config", organizr.ConfigPath, "--apply"];
+        var previousDataPath = Environment.GetEnvironmentVariable("HomePort__DataPath");
+        try
+        {
+            Environment.SetEnvironmentVariable("HomePort__DataPath", data.Path);
+            Assert.Equal(0, await ImportCli.TryRunAsync(apply, TextWriter.Null));
+            await ChangeAsync(data.Path, async db =>
+            {
+                (await db.Users.FirstAsync(u => u.GroupId == GroupLevels.Admin && u.Email != null)).Email = "before-import@example.test";
+                await new SettingsStore(db, TimeProvider.System).SaveAsync(MailSettings.Section, new MailSettings
+                {
+                    Host = "127.0.0.1", Port = smtp.Port, Security = MailSettings.SecurityNone, FromAddress = "homeport@example.test",
+                }, TestContext.Current.CancellationToken);
+            });
+            Assert.Equal(0, await ImportCli.TryRunAsync(apply, TextWriter.Null));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("HomePort__DataPath", previousDataPath);
+        }
+
+        var mail = Assert.Single(smtp.Messages, m => m.To == "before-import@example.test");
+        Assert.Equal("Your HomePort email address was changed", mail.Subject);
+        await ChangeAsync(data.Path, async db => Assert.Equal("command line", (await db.AuditLog.OrderBy(a => a.Id).LastAsync(a => a.Action == AdminEmailChanges.Action)).Username));
+    }
+
+    private static async Task ChangeAsync(string dataPath, Func<HomePortDb, Task> change)
+    {
+        var path = Path.Combine(dataPath, DatabaseSetup.DatabaseFileName);
+        await using var db = new HomePortDb(new DbContextOptionsBuilder<HomePortDb>().UseSqlite($"Data Source={path};Pooling=False").Options);
+        await change(db);
+        await db.SaveChangesAsync(TestContext.Current.CancellationToken);
     }
 
     private static void BreakDatabase(string path)
