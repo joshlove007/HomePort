@@ -10,7 +10,7 @@ namespace HomePort.Web.Gate.Proxy;
 
 /// <summary>
 /// What the gate changes on the way to and from an app, for every gate route: drops HomePort's own credential cookies and any
-/// identity headers the browser sent (always), names the allowed user in <c>Remote-User</c>, <c>Remote-Email</c>,
+/// headers the browser sent that only HomePort may fill in (<see cref="GateRequestHeaders"/>, always), names the allowed user in <c>Remote-User</c>, <c>Remote-Email</c>,
 /// <c>Remote-Groups</c> and <c>Remote-Name</c> (the display name; encoded like forward auth) unless the app's "send who's
 /// signed in" switch is off, passes the real client address, keeps gated responses out of
 /// shared caches and makes caches keep a guest's open-path answers apart from signed-in browsers' (<c>Vary: Cookie,
@@ -22,16 +22,6 @@ namespace HomePort.Web.Gate.Proxy;
 /// </summary>
 internal sealed partial class GateTransforms : ITransformProvider
 {
-    // Headers apps behind proxies commonly trust for identity; whatever the browser sent is dropped.
-    private static readonly string[] IdentityHeaderPrefixes = ["Remote-", "X-Remote-", "X-HomePort-", "X-Organizr-", "X-Auth-Request-"];
-
-    private static readonly HashSet<string> DroppedHeaders = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "X-Forwarded-User", "X-Forwarded-Email", "X-Forwarded-Groups", "X-Forwarded-Preferred-Username", "X-WebAuth-User",
-        // Only HomePort decides who the client is; UseForwardedHeaders leaves the originals in X-Original-*.
-        "Forwarded", "X-Real-IP", "X-Original-For", "X-Original-Proto", "X-Original-Host",
-    };
-
     public void ValidateRoute(TransformRouteValidationContext context)
     {
     }
@@ -54,16 +44,6 @@ internal sealed partial class GateTransforms : ITransformProvider
         context.AddResponseTransform(BarInjection.TransformResponseAsync);
     }
 
-    /// <summary>
-    /// A request header the app never gets: an identity header (above), or any name with an underscore. CGI and WSGI turn
-    /// both <c>Remote-User</c> and <c>Remote_User</c> into <c>HTTP_REMOTE_USER</c>, so underscores would sneak a spoofed
-    /// identity past the hyphen names (nginx drops them by default for the same reason).
-    /// </summary>
-    internal static bool IsDropped(string name) =>
-        name.Contains('_', StringComparison.Ordinal) ||
-        DroppedHeaders.Contains(name) ||
-        IdentityHeaderPrefixes.Any(prefix => name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
-
     private static async ValueTask TransformRequestAsync(RequestTransformContext context)
     {
         GatePaths.KeepEncodedSlashes(context);
@@ -71,7 +51,7 @@ internal sealed partial class GateTransforms : ITransformProvider
         var headers = context.ProxyRequest.Headers;
         foreach (var name in http.Request.Headers.Keys)
         {
-            if (IsDropped(name))
+            if (GateRequestHeaders.IsDropped(name))
             {
                 headers.Remove(name);
             }

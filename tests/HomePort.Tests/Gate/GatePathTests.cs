@@ -29,6 +29,9 @@ public sealed class GatePathFixture : IAsyncLifetime
     /// <summary>The addresses the app got, in order.</summary>
     public ConcurrentQueue<string> Got { get; } = new();
 
+    /// <summary>The headers of the last request the app got.</summary>
+    public Dictionary<string, string?[]> Headers { get; private set; } = [];
+
     public HomePortFactory Factory { get; private set; } = null!;
 
     public Uri Http1 { get; private set; } = null!;
@@ -44,6 +47,7 @@ public sealed class GatePathFixture : IAsyncLifetime
         _backend.UseWebSockets();
         _backend.Run(async context =>
         {
+            Headers = context.Request.Headers.ToDictionary(header => header.Key, header => header.Value.ToArray(), StringComparer.OrdinalIgnoreCase);
             Got.Enqueue(context.Features.Get<IHttpRequestFeature>()!.RawTarget);
             if (context.WebSockets.IsWebSocketRequest)
             {

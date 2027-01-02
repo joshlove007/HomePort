@@ -219,8 +219,13 @@ On the way to the app HomePort:
 
 - removes identity headers the browser sent (`Remote-*`, `X-Remote-*`, `X-HomePort-*`, `X-Organizr-*`,
   `X-Auth-Request-*`, `X-Forwarded-User`, `-Email`, `-Groups`, `-Preferred-Username`, `X-WebAuth-User`) and
-  `Forwarded`, `X-Real-IP`, `X-Original-*`, and every header whose name contains an underscore (as nginx does by
+  `Forwarded`, `X-Real-IP`, `X-Original-*`, every `X-Forwarded-*` except the four below, the other names proxies use for
+  the original address (`X-Rewrite-*`, `X-Envoy-Original-*`, `X-Replaced-Path`, `X-Request-URI`, `-URL` and `-Path`,
+  `X-WAWS-Unencoded-URL`, `X-Script-Name`, `Script-Name`, `X-Ingress-Path`), and every header whose name contains an underscore (as nginx does by
   default: CGI and WSGI apps read `Remote_User` and `Remote-User` as the same `HTTP_REMOTE_USER`);
+- sets `X-Forwarded-For`, `-Proto`, `-Host` and, for an app under a path, `-Prefix` from the real request. Only the gate
+  says what the original address was. Method overrides (`X-HTTP-Method-Override` and its variants) pass through: apps
+  use them, and nothing in the gate's access rules depends on the method;
 - sets `Remote-User`, `Remote-Email`, `Remote-Groups` (the group's name) and `Remote-Name` (the display name) for an allowed, signed-in person, encoded as
   in [forward auth](forward-auth.md); guests let in by `lan` or `paths` get none, and so does everyone in `open` mode
   unless a path rule makes them sign in. **Send who's signed in to the app** (on by default; `identityHeaders` in an
@@ -319,11 +324,13 @@ worked for a while. `includeSubDomains` does the same to every name below the ho
 https until everyone has opened the app again. HomePort only sends it over https.
 
 **What a rule can't touch**, because sign-in, caching or the connection depends on it. The editor says why, and the gate
-checks again each time it loads the rules:
+checks again each time it loads the rules (a saved rule for one of these does nothing, and the app's other rules keep
+working; take it out the next time you edit the app):
 
 - who's signed in and where from: `Remote-*`, `X-Remote-*`, `X-HomePort-*` and the other identity headers above,
-  `Forwarded`, `X-Forwarded-*`, `X-Original-*`, `X-Real-IP`, `X-Rewrite-URL`, `Host`, `Dock-*`, `Sec-*`, `Proxy-*`, and any
-  name with an underscore;
+  `Forwarded`, `X-Forwarded-*`, `X-Original-*`, `X-Real-IP`, `X-Rewrite-*` and the other names for the original address, `Host`, `Dock-*`, `Sec-*`, `Proxy-*`, and any
+  name with an underscore. `X-Script-Name`, `Script-Name` and `X-Ingress-Path` are the exception: the browser's are
+  dropped, but a rule may set them for an app that needs to be told which path it's under;
 - cookies: `Cookie`, `Set-Cookie`, `Clear-Site-Data`;
 - framing: `X-Frame-Options` and `Content-Security-Policy` (use [Showing inside HomePort](#showing-inside-homeport)), and
   `Access-Control-*`, which could let other sites read the app with someone's sign-in;
