@@ -452,7 +452,7 @@ internal static class ShipFollower
         if (email != has.Email && (email is null || await IsUsableAsync(db, email, userId, cancellationToken)))
         {
             names = names with { Email = email };
-            changed.Add("email");
+            changed.Add(AdminEmailChanges.InEntry(has.Email, email));
         }
 
         return (names, changed);

@@ -252,8 +252,8 @@ internal static class UsersCompatEndpoints
             }
 
             identifierChanged |= !UserRules.SameIdentifier(email, user.Email);
+            changed.Add(AdminEmailChanges.InEntry(user.Email, email));
             await UserRules.SetEmailAsync(db, user, email, caller, cancellationToken);
-            changed.Add("email");
         }
 
         // Sending the same values back (as a profile form does) isn't a change.

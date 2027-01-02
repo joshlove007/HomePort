@@ -87,6 +87,9 @@ public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext
     /// <summary>Who changes accounts with this context, for the entry about an Admin's new email address (<see cref="AdminEmailChanges"/>).</summary>
     public AdminEmailChanges.Actor? AccountsChangedBy { get; set; }
 
+    /// <summary>How many old addresses got no message about such a change, because too many were waiting to be sent.</summary>
+    public int AddressesNotTold { get; internal set; }
+
     // The library keeps every account's identifier rows in step with it, in one transaction with the save, which a new
     // email address always is.
     public override int SaveChanges(bool acceptAllChangesOnSuccess) =>

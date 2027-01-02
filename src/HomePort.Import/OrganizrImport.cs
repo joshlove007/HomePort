@@ -105,7 +105,13 @@ public sealed partial class OrganizrImport(
                         Detail = Summary(report),
                     });
                     await db.SaveChangesAsync(cancellationToken);
+                    var before = db.AddressesNotTold;
                     await transaction.CommitAsync(cancellationToken);
+                    if (db.AddressesNotTold - before is > 0 and var untold)
+                    {
+                        report.Warn($"{untold} Admin(s) got a new email address without a message to their old one: too many changed at once. The audit log names them all (user.admin-email).");
+                    }
+
                     images.MoveStagedIntoPlace();
                 }
                 finally

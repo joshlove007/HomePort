@@ -1871,10 +1871,84 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         Assert.False(plain.Always);
         Assert.DoesNotContain("email", plain.Text, StringComparison.Ordinal);
 
-        // Again within the same ten minutes.
+        // Again with nothing new to say waits for the summary, and something new doesn't.
+        for (var i = 0; i < 5; i++)
+        {
+            await SetGroupAsync(user, GroupLevels.User, "alerts-actor");
+            await SetGroupAsync(user, GroupLevels.Admin, "alerts-actor");
+        }
+
+        Assert.DoesNotContain(await ScanAsync(), a => a.Title == alert.Title);
         await SetGroupAsync(user, GroupLevels.User, "alerts-actor");
+        await AuditAsync("oidc.link", "Linked entra", user);
         await SetGroupAsync(user, GroupLevels.Admin, "alerts-actor");
-        Assert.Contains(await ScanAsync(), a => a.Title == alert.Title);
+        Assert.Single(await ScanAsync(), a => a.Title == alert.Title);
+        _fixture.Clock.Advance(SecurityAlertThrottle.Window + TimeSpan.FromMinutes(1));
+        var summary = Assert.Single(await ScanAsync(), a => a.Title == "5 more: " + alert.Title);
+        Assert.True(summary.Always);
+    }
+
+    [Theory]
+    [InlineData("user.update", "User {0} 'x': username, email, group 3 to 4", true)]
+    [InlineData("user.attributes", "User {0} 'x': email, other emails from Keycloak", true)]
+    [InlineData("user.attributes", "User {0} 'x': display name, email from SHIP; was 'y; was 'z'", true)]
+    [InlineData("user.attributes", "User {0} 'x; was 'y': email from SHIP; was 'z'", true)]
+    [InlineData("user.admin-email", "User {0} 'x': email removed", true)]
+    [InlineData("user.update", "User {0} 'x': email (same address)", false)]
+    [InlineData("user.attributes", "User {0} 'x': other emails from Keycloak", false)]
+    [InlineData("user.attributes", "User {0} 'john': email, smith': display name from SHIP", false)]
+    [InlineData("user.attributes", "User {0} 'x': display name from SHIP; was 'john': email, smith'", false)]
+    public async Task A_new_admin_s_alert_names_only_another_email_address(string action, string detail, bool named)
+    {
+        await UseSettingsAsync();
+        var user = await Factory.AddUserAsync("alerts-named-" + Guid.NewGuid().ToString("N")[..8], GroupLevels.User);
+        await ScanAsync();
+        await AuditAsync(action, string.Format(System.Globalization.CultureInfo.InvariantCulture, detail, user.Id), null);
+        await SetGroupAsync(user, GroupLevels.Admin, "alerts-actor");
+
+        var alert = Assert.Single(await ScanAsync(), a => a.Title == $"{user.Username} is now an Admin");
+        Assert.Equal(named, alert.Text.Contains("Its email address was changed", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_deleted_account_counts_by_the_name_it_had_before()
+    {
+        await UseSettingsAsync();
+        var user = await Factory.AddUserAsync("alerts-old-name", GroupLevels.User);
+        await ScanAsync();
+        await AuditAsync("user.update", "User 99998 'Alerts-Old-Name': password", null);
+        await AuditAsync("user.update", "User 99998 'alerts-renamed': username", null);
+        await AuditAsync("user.delete", "User 99998 'alerts-renamed'", null);
+        await SetGroupAsync(user, GroupLevels.Admin, "alerts-actor");
+
+        var alert = Assert.Single(await ScanAsync(), a => a.Title == "alerts-old-name is now an Admin");
+        Assert.Contains("Another account with this user name was deleted on ", alert.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_admin_s_address_that_was_removed_is_called_that()
+    {
+        await UseSettingsAsync();
+        var first = await Factory.AddUserAsync("alerts-cleared-a", GroupLevels.Admin);
+        var second = await Factory.AddUserAsync("alerts-cleared-b", GroupLevels.Admin);
+        await ChangeEmailsAsync([first.Id, second.Id], new(7, "alerts-clearer"), "before");
+        await ScanAsync();
+        await ClearAsync(first.Id);
+
+        var alert = Assert.Single(await ScanAsync(), a => a.Title == "Email address removed for admin alerts-cleared-a");
+        Assert.StartsWith("alerts-clearer removed the email address of alerts-cleared-a. The account has no email address any more", alert.Text, StringComparison.Ordinal);
+
+        await ChangeEmailsAsync([first.Id], new(7, "alerts-clearer"), "after");
+        await ClearAsync(second.Id);
+        var both = Assert.Single(await ScanAsync(), a => a.Title == "Email addresses changed for 2 admins");
+        Assert.Contains("go to the new ones now, but alerts-cleared-b has no email address any more.", both.Text, StringComparison.Ordinal);
+
+        Task ClearAsync(int id) => Factory.UpdateAsync(async db =>
+        {
+            db.AccountsChangedBy = new(7, "alerts-clearer");
+            (await db.Users.SingleAsync(u => u.Id == id, Ct)).Email = null;
+            await db.SaveChangesAsync(Ct);
+        });
     }
 
     [Fact]

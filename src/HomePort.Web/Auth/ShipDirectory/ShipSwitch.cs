@@ -497,8 +497,9 @@ internal static partial class ShipSwitch
                     what.Add("gets the old email address back");
                     if (apply)
                     {
+                        var changed = AdminEmailChanges.InEntry(user.Email, account.BeforeEmail);
                         await UserRules.SetEmailAsync(db, user, account.BeforeEmail, by, cancellationToken);
-                        db.AuditLog.Add(new AuditEntry { Time = now, Action = "user.attributes", Detail = $"{AdminAudit.Describe("User", user.Id, user.Username, ["email"])}, as before SHIP" });
+                        db.AuditLog.Add(new AuditEntry { Time = now, Action = "user.attributes", Detail = $"{AdminAudit.Describe("User", user.Id, user.Username, [changed])}, as before SHIP" });
                     }
                 }
             }

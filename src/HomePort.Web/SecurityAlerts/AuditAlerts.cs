@@ -478,17 +478,25 @@ internal static partial class AuditAlerts
         foreach (var group in found.GroupBy(entry => (entry.UserId, entry.Username, entry.Via)))
         {
             var last = group.Last();
-            var names = group.Select(entry => DescribedAccount(entry.Detail)).GroupBy(account => account?.Id).Select(same => Name(same.Last()?.Name)).ToList();
-            var who = names.Count == 1 ? names[0]
-                : string.Join(", ", names.Take(20)) + (names.Count > 20 ? $" and {Count(names.Count - 20)} more" : string.Empty);
+            var accounts = group.Select(entry => DescribedAccount(entry.Detail)).GroupBy(account => account?.Id)
+                .Select(same => (Name: Name(same.Last()?.Name), IsGone: same.Last()?.After == ": " + AdminEmailChanges.Removed)).ToList();
+            var names = accounts.ConvertAll(account => account.Name);
+            var gone = accounts.Where(account => account.IsGone).Select(account => account.Name).ToList();
+            var who = List(names);
             var (bySync, one) = (last.Username is null, names.Count == 1);
+            var now = gone.Count == 0 ? $"Their alerts and account emails go to the new {(one ? "one" : "ones")} now."
+                : gone.Count == names.Count ? $"{(one ? "The account has" : "These accounts have")} no email address any more, so alerts and account emails only reach other addresses {(one ? "it has" : "they have")}."
+                : $"Their alerts and account emails go to the new ones now, but {List(gone)} {(gone.Count == 1 ? "has" : "have")} no email address any more.";
             raise(new SecurityAlert(SecurityEvent.ProtectionOff,
-                one ? $"New email address for admin {who}" : $"New email addresses for {Count(names.Count)} admins",
-                $"{(bySync ? "A sync" : By(last))} changed the email address of {who}. Their alerts and account emails go to the new {(one ? "one" : "ones")} now. " +
+                one ? gone.Count == 1 ? $"Email address removed for admin {who}" : $"New email address for admin {who}"
+                    : gone.Count == 0 ? $"New email addresses for {Count(names.Count)} admins" : $"Email addresses changed for {Count(names.Count)} admins",
+                $"{(bySync ? "A sync" : By(last))} {(gone.Count == names.Count ? "removed" : "changed")} the email address of {who}. {now} " +
                 "If this wasn't planned, check Admin > Users and the audit log.",
                 last.Time, bySync ? "admin-email:sync" : "admin-email:" + last.Id.ToString(CultureInfo.InvariantCulture), last.Username)
             { Always = true, Count = names.Count, Subjects = names, NameAgain = true });
         }
+
+        static string List(List<string> names) => string.Join(", ", names.Take(20)) + (names.Count > 20 ? $" and {Count(names.Count - 20)} more" : string.Empty);
     }
 
     /// <summary>
@@ -736,13 +744,13 @@ internal static partial class AuditAlerts
         var role = group == GroupLevels.Admin ? "an Admin" : "a Co-Admin";
         var name = Name(username);
         var who = by is null ? string.Empty : $" {by} made the change.";
-        // With any of it, the alert is never held back or switched off.
+        // With any of it, the alert is never switched off, and only held back when it has nothing new to say.
         var before = await AdminHistory.ReadAsync(db, id, username, time, entry, cancellationToken);
         var key = $"new-admin:{id.ToString(CultureInfo.InvariantCulture)}";
         return new SecurityAlert(SecurityEvent.NewAdmin, $"{name} is now {role}",
-            $"The account {name} is now {role}.{who}{before} If you didn't expect this, check the Users page and the audit log.",
-            time, before.Length == 0 ? key : $"{key}:{entry?.ToString(CultureInfo.InvariantCulture) ?? time.Ticks.ToString(CultureInfo.InvariantCulture)}", username)
-        { Always = before.Length > 0 };
+            $"The account {name} is now {role}.{who}{before.Text} If you didn't expect this, check the Users page and the audit log.",
+            time, before.Text.Length == 0 ? key : string.Create(CultureInfo.InvariantCulture, $"{key}:{group}:{before.Key}"), username)
+        { Always = before.Text.Length > 0 };
     }
 
     private static int? Level(string digits) =>

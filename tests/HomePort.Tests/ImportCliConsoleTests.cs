@@ -178,6 +178,34 @@ public sealed class ImportCliConsoleTests
         });
     }
 
+    [Fact]
+    public async Task An_import_says_how_many_old_addresses_got_no_message()
+    {
+        using var data = new TempDirectory();
+        using var organizr = new OrganizrFixture();
+        organizr.Execute($"""
+            WITH RECURSIVE n(i) AS (SELECT 100 UNION ALL SELECT i + 1 FROM n WHERE i < {100 + MailOutbox.Capacity + 2})
+            INSERT INTO users SELECT i, 'co' || i, NULL, 'co' || i || '@old.example.test', NULL, 'Co-Admin', 1, 0, NULL, NULL, 'internal' FROM n
+            """);
+        string[] apply = ["import", "--db", organizr.DatabasePath, "--config", organizr.ConfigPath, "--apply"];
+        var previousDataPath = Environment.GetEnvironmentVariable("HomePort__DataPath");
+        using var output = new StringWriter();
+        try
+        {
+            Environment.SetEnvironmentVariable("HomePort__DataPath", data.Path);
+            Assert.Equal(0, await ImportCli.TryRunAsync(apply, TextWriter.Null));
+            organizr.Execute("UPDATE users SET email = 'co' || id || '@new.example.test' WHERE id >= 100");
+            Assert.Equal(0, await ImportCli.TryRunAsync(apply, output));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("HomePort__DataPath", previousDataPath);
+        }
+
+        Assert.Contains("3 Admin(s) got a new email address without a message to their old one", output.ToString(), StringComparison.Ordinal);
+        await ChangeAsync(data.Path, async db => Assert.Equal(MailOutbox.Capacity + 3, await db.AuditLog.CountAsync(a => a.Action == AdminEmailChanges.Action)));
+    }
+
     private static async Task ChangeAsync(string dataPath, Func<HomePortDb, Task> change)
     {
         var path = Path.Combine(dataPath, DatabaseSetup.DatabaseFileName);

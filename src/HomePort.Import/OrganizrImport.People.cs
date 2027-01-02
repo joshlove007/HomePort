@@ -768,7 +768,7 @@ public sealed partial class OrganizrImport
 
         var from = entry.Property(u => u.GroupId).OriginalValue;
         List<string> changed = [];
-        if (!string.Equals(entry.Property(u => u.Email).OriginalValue, user.Email, StringComparison.OrdinalIgnoreCase))
+        if (AdminEmailChanges.IsOther(entry.Property(u => u.Email).OriginalValue, user.Email))
         {
             changed.Add("email");
         }
