@@ -1583,7 +1583,7 @@ Record who did what in `AuditLog` (`AuditEntry`), in the same `SaveChanges` (and
   secrets, but that is only a safety net.
 
 The audit log is at `/admin/audit` (Admin and Co-Admin; only admins export CSV or change retention). The `audit`
-settings section holds `retentionDays` (default 365, 0 keeps everything); a background job deletes older entries daily
+settings section holds `retentionDays` (default 365, 0 keeps everything; alerts about a new Admin look back 30 days, as far as the log goes); a background job deletes older entries daily
 in small batches and leaves an `audit.prune` entry. It and the other jobs that delete by age (the Logbook,
 the chat, HealthChecks results, the list of sent alerts) first ask `Hosting/CleanUpGuard.cs`, so
 a server whose clock is wrong doesn't take new entries for old: nothing is deleted in the first hour after a start, and
@@ -1646,7 +1646,7 @@ trailing slash aside) and query exactly: `SecurityAlertNetwork.SameServer`).
   only dropped once the backlog is read; at a start, every one before the cursor still within the window is counted
   again (read in pages), so failures either side of a restart add up. While it works through a backlog (batches of 500), the
   throttle's windows end by the time of the entries read so far, and by the clock once caught up.
-- **Events**: a new Admin or Co-Admin (naming a new email address, a linked sign-in or a deleted account of the same name from the last 30 days: `AdminHistory`); N failed sign-ins (`signin.failed`) for one account or from one address within
+- **Events**: a new Admin or Co-Admin (naming a new email address, a linked sign-in, a password or second-step reset, or a deleted account of the same name from the last 30 days: `AdminHistory`); N failed sign-ins (`signin.failed`) for one account or from one address within
   a window, and every lockout (`signin.blocked`, written by the sign-in for the key the failure locked: an account's
   entry names it and says `locked=account`, an address's names no account and says `locked=address`, and is alerted
   and throttled by the address); an Admin's sign-in (`signin.ok`, `signin.oidc`, whose entry names the session it

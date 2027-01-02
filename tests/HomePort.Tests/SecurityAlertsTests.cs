@@ -1910,6 +1910,49 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         Assert.Equal(named, alert.Text.Contains("Its email address was changed", StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData("user.password-reset", "User {0} 'x'", "password was reset")]
+    [InlineData("user.password_reset", "User {0} 'x': password; reset with an emailed link; 1 session(s) signed out; ip=192.0.2.1", "password was reset")]
+    [InlineData("user.update", "User {0} 'x': group 3 to 4, password", "password was reset")]
+    [InlineData("user.2fa.reset", "two-factor sign-in turned off for user {0}", "two-factor sign-in was turned off")]
+    [InlineData("user.2fa.off", "User {0} 'x' through the API", "two-factor sign-in was turned off")]
+    [InlineData("user.password_change", "User {0} 'x': password; 1 other session(s) signed out", null)]
+    [InlineData("user.password_reset.rejected", "User {0} 'x': password", null)]
+    [InlineData("user.update", "User {0} 'password': locked", null)]
+    [InlineData("user.update", "User {0} 'x': password', 'y': locked", null)]
+    [InlineData("user.password-reset", "User {0}9 'x'", null)]
+    [InlineData("user.2fa.reset", "two-factor sign-in turned off for user {0}9", null)]
+    public async Task A_new_admin_s_alert_names_a_recent_reset(string action, string detail, string? named)
+    {
+        await UseSettingsAsync();
+        var user = await Factory.AddUserAsync("alerts-reset-" + Guid.NewGuid().ToString("N")[..8], GroupLevels.User);
+        await ScanAsync();
+        // The account itself did it, or nobody: only who it was done to counts.
+        await AuditAsync(action, string.Format(System.Globalization.CultureInfo.InvariantCulture, detail, user.Id), user);
+        await SetGroupAsync(user, GroupLevels.Admin, "alerts-actor");
+
+        var alert = Assert.Single(await ScanAsync(), a => a.Title == $"{user.Username} is now an Admin");
+        Assert.Equal(named is not null, alert.Always);
+        foreach (var words in new[] { "password was reset", "two-factor sign-in was turned off" })
+        {
+            Assert.Equal(words == named, alert.Text.Contains($" Its {words} on ", StringComparison.Ordinal));
+        }
+
+        if (named is null)
+        {
+            return;
+        }
+
+        // The same reset again waits for the summary, and another one doesn't.
+        await SetGroupAsync(user, GroupLevels.User, "alerts-actor");
+        await SetGroupAsync(user, GroupLevels.Admin, "alerts-actor");
+        Assert.DoesNotContain(await ScanAsync(), a => a.Title == alert.Title);
+        await SetGroupAsync(user, GroupLevels.User, "alerts-actor");
+        await AuditAsync(action, string.Format(System.Globalization.CultureInfo.InvariantCulture, detail, user.Id), null);
+        await SetGroupAsync(user, GroupLevels.Admin, "alerts-actor");
+        Assert.Single(await ScanAsync(), a => a.Title == alert.Title);
+    }
+
     [Fact]
     public async Task A_deleted_account_counts_by_the_name_it_had_before()
     {
