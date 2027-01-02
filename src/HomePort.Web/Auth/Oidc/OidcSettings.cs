@@ -96,6 +96,12 @@ internal sealed class OidcProviderSettings
     /// </summary>
     public string? HeldFor { get; set; }
 
+    /// <summary>
+    /// HomePort's own: the SHIP that Connect SHIP set this provider up for, so it's known as SHIP without a docked tab or a name that
+    /// says so (<see cref="ShipSignIn.Find"/>). It says nothing once <see cref="DiscoveryUrl"/> is somewhere else.
+    /// </summary>
+    public string? ConnectedShip { get; set; }
+
     /// <summary><see cref="UpdateGlobal"/>, <see cref="UpdateOn"/> or <see cref="UpdateOff"/>.</summary>
     public string UpdateGroupsOnLogin { get; set; } = UpdateGlobal;
 

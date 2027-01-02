@@ -277,6 +277,8 @@ internal static class OidcAdminActions
         var letGo = hold is null ? after.LetGo : [];
         submitted.HeldGroups = [.. (hold is null ? after.Groups : [.. stored.HeldGroups ?? [], .. hold, .. after.Too]).Distinct(StringComparer.OrdinalIgnoreCase)];
         submitted.HeldFor = submitted.HeldGroups.Count == 0 ? null : hold is null ? after.For : OidcAdminRights.AddressText(preset, submitted);
+        // Only Connect gives what to hold, and there it's SHIP. A form can't say so.
+        submitted.ConnectedShip = hold is null ? stored.ConnectedShip : ShipSignIn.Origin(submitted.DiscoveryUrl);
         var off = OidcAdminRights.ForgetTrust(OidcPresets.Find(providerId)!, stored, submitted,
             await ProviderConnection.ChangedAtAsync(call.Db, section, call.Time.GetUtcNow().UtcDateTime, cancellationToken), loaded);
         var on = shared;

@@ -181,7 +181,7 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
             }
 
             var isShip = preset.Id == OidcPresets.Ship || preset.Id == providerId ||
-                         (!preset.IsEntra && preset.Id != "google" && ShipSignIn.PointsAtShip(provider.Name, discovery, addresses));
+                         (!preset.IsEntra && preset.Id != "google" && ShipSignIn.PointsAtShip(provider, discovery, addresses));
             if (isShip && ShipSignIn.Origin(discovery) is { } origin && origin != ship)
             {
                 return origin;

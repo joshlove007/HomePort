@@ -81,7 +81,7 @@ internal static class ShipSignIn
             .Select(preset => (Preset: preset, Settings: config.GetProvider(preset.Id)))
             .Where(p => !string.IsNullOrWhiteSpace(p.Settings.ClientId) && p.Preset.DiscoveryUrlFor(p.Settings) is not null)
             .Where(p => p.Preset.Id == OidcPresets.Ship ||
-                        (!p.Preset.IsEntra && p.Preset.Id != "google" && PointsAtShip(p.Settings.Name, p.Preset.DiscoveryUrlFor(p.Settings), addresses)))
+                        (!p.Preset.IsEntra && p.Preset.Id != "google" && PointsAtShip(p.Settings, p.Preset.DiscoveryUrlFor(p.Settings), addresses)))
             .OrderByDescending(p => p.Settings.Enabled)
             .Select(p => p.Preset)
             .FirstOrDefault();
@@ -108,6 +108,10 @@ internal static class ShipSignIn
             ? Origin(discovery)
             : null;
     }
+
+    /// <summary>As below, or one that Connect SHIP set up for the SHIP it still points at.</summary>
+    internal static bool PointsAtShip(OidcProviderSettings provider, string? discoveryUrl, IEnumerable<string> addresses) =>
+        (provider.ConnectedShip is { } ship && Origin(discoveryUrl) == ship) || PointsAtShip(provider.Name, discoveryUrl, addresses);
 
     /// <summary>
     /// A provider that's called SHIP, or whose discovery document is where SHIP serves it on one of SHIP's addresses (the

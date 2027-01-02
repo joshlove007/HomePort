@@ -1242,6 +1242,8 @@ an ordinary Dock pairing, and one call from server to server for the sign-in reg
   The list of people uses the same matching as sign-in (`GroupMapper.Find`).
 - Taking a held mapping away, or giving it another group, asks when other mappings give admin rights: they count again for
   whoever it held back (`OidcAdminRights.RaisesNobody`).
+- The provider's `connectedShip` is the SHIP Connect set it up for, so a provider with another name is known as SHIP without
+  the docked tab (`ShipSignIn.Find`). It counts only while the provider still points there.
 - `tests/HomePort.Tests/Connect/FakeShip.cs` is SHIP's half for tests.
 
 ### Using HomePort counts as using SHIP
