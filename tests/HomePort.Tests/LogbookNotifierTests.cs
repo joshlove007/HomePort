@@ -160,6 +160,13 @@ public sealed class LogbookNotifierTests : IClassFixture<SecurityAlertsFixture>
     [Fact]
     public void Shown_data_masks_secrets_value_by_value()
     {
+        // A name with characters that could disguise it isn't shown; an ordinary one and the fixed words are.
+        var weakened = LogbookPage.Data(Encoding.UTF8.GetBytes(
+            "{\"data\":{\"setting\":\"confirm-its-you\",\"by\":\"al\\u202Eex\",\"before\":\"second-step\",\"after\":\"password-only\"}}"));
+        Assert.Contains($"\"by\": \"{LogbookText.Unusual}\"", weakened, StringComparison.Ordinal);
+        Assert.Contains("\"setting\": \"confirm-its-you\"", weakened, StringComparison.Ordinal);
+        Assert.Contains("\"after\": \"password-only\"", weakened, StringComparison.Ordinal);
+
         var shown = LogbookPage.Data("""{"data":{"password":{"was":"household-password"},"note":"token=abc123","url":"/r?to%6ben=hunter22","app":"a+b","Abcdef0123456789Abcdef0123456789":1}}"""u8.ToArray());
 
         Assert.DoesNotContain("hunter22", shown, StringComparison.Ordinal);

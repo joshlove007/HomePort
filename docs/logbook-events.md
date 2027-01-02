@@ -3,7 +3,7 @@
 | | |
 | --- | --- |
 | Contract | 1.1 ([what changed](#changes-in-11)) |
-| Status | Built in HomePort, with the shared vectors. Not yet: HomePort still takes the type 1.1 adds ([8.3](#83-iologbooksecurityweakenedv1)) as one it doesn't know, so it stores it and raises its alert, but doesn't check its `data`. |
+| Status | Built in HomePort, with the shared vectors. |
 | Owner | HomePort, which owns intake, the Logbook and alerts |
 | Senders | Rigging first (its types: [Rigging #39](https://github.com/joshlove007/Rigging/pull/39), `docs/design-events.md`), SHIP's events-out next, later any docked app |
 | Files | This page, [`vectors/pairing-words.txt`](vectors/pairing-words.txt), and `vectors/events-v1.json` ([section 11](#11-test-vectors), added with intake) |

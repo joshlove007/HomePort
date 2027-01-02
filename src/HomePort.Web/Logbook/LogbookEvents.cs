@@ -10,6 +10,7 @@ internal sealed record LogbookEvent(
 {
     public const string HeartbeatType = "io.logbook.source.heartbeat.v1";
     public const string DroppedType = "io.logbook.events.dropped.v1";
+    public const string WeakenedType = "io.logbook.security.weakened.v1";
     public const string TimeFormat = "yyyy-MM-dd'T'HH:mm:ss.fff'Z'";
 
     public bool IsHeartbeat => Type == HeartbeatType;
@@ -21,7 +22,7 @@ internal sealed record LogbookEvent(
 internal static partial class LogbookEvents
 {
     /// <summary>Whether HomePort checks this type's data exactly (§2.4); others are kept as they are.</summary>
-    public static bool IsKnown(string type) => type is LogbookEvent.HeartbeatType or LogbookEvent.DroppedType;
+    public static bool IsKnown(string type) => type is LogbookEvent.HeartbeatType or LogbookEvent.DroppedType or LogbookEvent.WeakenedType;
 
     /// <summary>The event, when the body passes every rule for a sender of <paramref name="kind"/>; else null.</summary>
     public static LogbookEvent? Parse(ReadOnlyMemory<byte> body, string kind)
@@ -76,6 +77,7 @@ internal static partial class LogbookEvents
         {
             LogbookEvent.HeartbeatType => Heartbeat(parsed, members["data"]),
             LogbookEvent.DroppedType => Dropped(parsed, members["data"]),
+            LogbookEvent.WeakenedType => Weakened(parsed, members["data"]),
             // A type HomePort doesn't know yet is kept as it is.
             _ => parsed,
         };
@@ -103,6 +105,20 @@ internal static partial class LogbookEvents
 
         return parsed;
     }
+
+    // Fixed words only, so there's nowhere for free text or an address. A name's characters are checked when it's shown (§2.5).
+    private static LogbookEvent? Weakened(LogbookEvent parsed, JsonElement data) =>
+        parsed is { Severity: "alert", Subject: null, Critical: null } &&
+        LogbookJson.Members(data, ["setting", "before", "after"], "by") is { } members &&
+        IsWord(members["setting"]) && IsWord(members["before"]) && IsWord(members["after"]) &&
+        (!members.TryGetValue("by", out var by) || LogbookJson.Text(by) is { Length: > 0 } name && name.EnumerateRunes().Count() <= 64)
+            ? parsed
+            : null;
+
+    private static bool IsWord(JsonElement value) => LogbookJson.Text(value) is { Length: <= 64 } word && WordForm().IsMatch(word);
+
+    [GeneratedRegex("^[a-z]+(-[a-z]+)*\\z", RegexOptions.CultureInvariant)]
+    private static partial Regex WordForm();
 
     [GeneratedRegex("^[0-9a-f]{32}\\z", RegexOptions.CultureInvariant)]
     private static partial Regex IdForm();

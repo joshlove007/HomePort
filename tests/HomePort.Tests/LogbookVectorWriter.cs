@@ -45,6 +45,7 @@ public sealed class LogbookVectorWriter
         Assert.SkipUnless(Environment.GetEnvironmentVariable("HOMEPORT_WRITE_VECTORS") is { Length: > 0 }, "Set HOMEPORT_WRITE_VECTORS to write the vectors.");
         LoadKeys();
         Valid();
+        Weakened();
         UnknownTypes();
         Signatures();
         Binding();
@@ -56,7 +57,7 @@ public sealed class LogbookVectorWriter
 
         var file = new JsonObject
         {
-            ["contract"] = "logbook-events 1.0",
+            ["contract"] = "logbook-events 1.1",
             ["warning"] = "TEST KEYS ONLY. These private keys are public. Never use them anywhere but tests.",
             ["words"] = new JsonObject
             {
@@ -167,6 +168,62 @@ public sealed class LogbookVectorWriter
         Case("link-into-the-source", "data.link is added to the approved sourceUrl; one that breaks the rules is dropped, not the event.", ["rigging-a"]);
         Accept(Body(Unknown, "info", new JsonObject { ["link"] = "/hosts/9a1c3e5f7b2d4a6c8e0f" }), link: "https://rigging.example.com/hosts/9a1c3e5f7b2d4a6c8e0f");
         Accept(Body(Unknown, "info", new JsonObject { ["link"] = "//elsewhere.example.com" }));
+    }
+
+    private void Weakened()
+    {
+        var body = (JsonObject? data, string severity, string? subject, string? critical, bool delivered) =>
+            Body(LogbookEvent.WeakenedType, severity, data ?? Change(), subject, critical, delivered);
+
+        Case("valid-security-weakened", "A weakened security setting is an alert; by is left out when no person changed it.", ["rigging-a"]);
+        Accept(body(Change(), "alert", null, null, false), notified: true, known: true);
+
+        Case("security-weakened-without-by", "The same word before and after, and nobody to name.", ["rigging-a"]);
+        Accept(body(Change(by: null, before: "listed", after: "listed"), "alert", null, null, false), notified: true, known: true);
+
+        Case("security-weakened-delivered", "The source already delivered it.", ["rigging-a"]);
+        Accept(body(null, "alert", null, null, true), notified: false, known: true);
+
+        Case("security-weakened-longest", "Words of 64 characters and a name of 64 code points.", ["rigging-a"]);
+        var longest = new string('a', 64);
+        Accept(body(Change(longest, string.Concat(Enumerable.Repeat("\U0001F600", 64)), longest, longest), "alert", null, null, false), notified: true, known: true);
+
+        Case("strict-security-weakened", "An alert with no subject or critical, and just its members.", ["rigging-a"]);
+        Invalid(body(null, "warning", null, null, false), "logbook");
+        Invalid(body(null, "alert", "rigging", null, false), "logbook");
+        Invalid(body(null, "alert", null, "tier0", false), "logbook");
+        foreach (var missing in new[] { "setting", "before", "after" })
+        {
+            var data = Change();
+            data.Remove(missing);
+            Invalid(body(data, "alert", null, null, false), "logbook");
+        }
+
+        var extra = Change();
+        extra["link"] = "/settings";
+        Invalid(body(extra, "alert", null, null, false), "logbook");
+
+        Case("strict-security-weakened-words", "Fixed words: letters joined by single hyphens, 64 at most. A name of 1 to 64 code points.", ["rigging-a"]);
+        foreach (var word in new[] { "", new string('a', 65), "proxy2", "a.b", "a b", "Any", "-any", "any-", "a--b", "any\n" })
+        {
+            Invalid(body(Change(after: word), "alert", null, null, false), "logbook");
+        }
+
+        Invalid(body(Change(setting: "192.0.2.1"), "alert", null, null, false), "logbook");
+        Invalid(body(Change(before: "192.0.2.1"), "alert", null, null, false), "logbook");
+        Invalid(body(Change(by: string.Empty), "alert", null, null, false), "logbook");
+        Invalid(body(Change(by: new string('n', 65)), "alert", null, null, false), "logbook");
+    }
+
+    private static JsonObject Change(string setting = "trusted-proxies", string? by = "alex", string before = "none", string after = "any")
+    {
+        var data = new JsonObject { ["setting"] = setting, ["before"] = before, ["after"] = after };
+        if (by is not null)
+        {
+            data["by"] = by;
+        }
+
+        return data;
     }
 
     private void UnknownTypes()
