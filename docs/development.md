@@ -613,6 +613,8 @@ refused; old tickets are never renewed as they are and expire within the 7-day i
   ring in the primary colour (`#1d4ed8` light, `#60a5fa` dark), field outlines `--hp-input-border` (3:1), corners 12px
   on cards and 8px on buttons and fields, monospace text in `--hp-font-mono`. The font is
   Inter, self-hosted by the library (SIL OFL 1.1, license beside it); there is no second heading font.
+  Until it has arrived, `app.css` draws text in Segoe UI or Arial scaled to Inter's width and height ("Inter from ..."), so
+  lines break in the same places and the page doesn't jump. Put those names after "Inter" wherever you name it.
   `.hp-stack` spaces its direct children evenly (`--hp-stack-space`, default 1rem).
 - **Empty states** look the same everywhere: `<EmptyState Icon="@Icons.Material.Outlined.Bookmarks" Text="No bookmarks
   yet. …" />` (the shared library's, plain HTML so static and MudBlazor pages can both use it) draws a

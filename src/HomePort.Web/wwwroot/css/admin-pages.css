@@ -38,6 +38,16 @@
   white-space: nowrap;
 }
 
+/* On a phone the link has a line of its own, so it doesn't jump across the page when Inter arrives and the text wraps
+   differently. */
+@media (max-width: 700px) {
+  .hp-page-docs {
+    display: block;
+    width: fit-content;
+    margin-left: 0;
+  }
+}
+
 .hp-page-actions {
   display: flex;
   flex-wrap: wrap;
