@@ -181,19 +181,24 @@ public sealed class SecondStepNotNowTests : IDisposable
         var user = await AtOtherAddressesAsync(providers);
         var session = await SessionAsync(user);
         _test.Idp.DiscoveryHangs = true;
-        var clock = System.Diagnostics.Stopwatch.StartNew();
         Assert.All(await OffersAsync(user, session), offer => Assert.True(offer is { Password: false, Providers.Count: 0, NotNow.Count: 3 }, $"{offer}"));
 
-        // All of that is one wait: one after the other would be three, and another three for each look.
-        Assert.InRange(clock.Elapsed, StepUp.AskLimit - TimeSpan.FromSeconds(0.5), 2 * StepUp.AskLimit);
+        // Each was asked once, by the first look only.
         Assert.Equal(3, _test.Idp.DiscoveryRequests);
+        Assert.Equal(3, NotedAsSilent());
 
-        // A save asks again at once. Here every section is saved again with it.
+        // A save asks again at once. Here every section is saved again with it. All three are asked before any of them answers:
+        // one after the other, the first would be noted as silent again.
         _test.Idp.DiscoveryHangs = false;
+        _test.Idp.AnswerDiscoveryTogether(3);
         await SaveAsync("generic", p => p.DiscoveryUrl = "https://generic.example.com/.well-known/openid-configuration", DateTime.UtcNow.AddMinutes(-30));
         await OffersAsync(user, session);
         Assert.Equal(6, _test.Idp.DiscoveryRequests);
+        Assert.Equal(3, NotedAsSilent());
     }
+
+    // How many providers the cache has as not having answered in time.
+    private int NotedAsSilent() => ((MemoryCache)_test.App.Services.GetRequiredService<IMemoryCache>()).Keys.OfType<(string, string, DateTime)>().Count();
 
     /// <summary>Both answer after the limit, while the first is still being decided about.</summary>
     [Fact]
@@ -207,7 +212,7 @@ public sealed class SecondStepNotNowTests : IDisposable
         _test.Reads.Before = _ =>
         {
             // Only once both are noted as silent, which is right after the answers were taken: other reads go on during the wait.
-            var late = ((MemoryCache)cache).Keys.OfType<(string, string, DateTime)>().Count() == providers.Length;
+            var late = NotedAsSilent() == providers.Length;
             foreach (var provider in late ? providers : [])
             {
                 cache.Set(OidcHttp.DiscoveryKey($"https://{provider}.example.com/.well-known/openid-configuration"), JsonSerializer.Deserialize<OidcDiscovery>(Whole.Replace("ISSUER", $"https://{provider}.example.com/realm", StringComparison.Ordinal))!);
@@ -297,14 +302,13 @@ public sealed class SecondStepNotNowTests : IDisposable
         await using var scope = _test.App.Services.CreateAsyncScope();
         var caller = new CurrentUser(user.Id, user.Username, user.GroupId, session);
 
-        _test.Idp.DiscoveryHangs = true;
-        var clock = System.Diagnostics.Stopwatch.StartNew();
+        // Neither answers before both are asked: with a wait for each, the first would be noted as silent.
+        _test.Idp.AnswerDiscoveryTogether(2);
         await SignInProof.OfferAsync(scope.ServiceProvider, caller, Ct);
-        Assert.InRange(clock.Elapsed, StepUp.AskLimit - TimeSpan.FromSeconds(0.5), 1.8 * StepUp.AskLimit);
         Assert.Equal(2, _test.Idp.DiscoveryRequests);
+        Assert.Equal(0, NotedAsSilent());
 
-        // Once they answer, the one without a second step still isn't one.
-        _test.Idp.DiscoveryHangs = false;
+        // Now that they answer, the one without a second step still isn't one.
         foreach (var provider in providers)
         {
             scope.ServiceProvider.GetRequiredService<IMemoryCache>().Set(OidcHttp.DiscoveryKey($"https://{provider}.example.com/.well-known/openid-configuration"),

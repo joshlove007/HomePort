@@ -109,6 +109,11 @@ internal sealed class FakeIdp : HttpMessageHandler
     /// <summary>The discovery document never answers.</summary>
     public bool DiscoveryHangs { get; set; }
 
+    /// <summary>From now on no discovery document is answered before this many were asked for: asked one after the other, the first never is.</summary>
+    public void AnswerDiscoveryTogether(int requests) => _together = (requests, new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously), _discoveryRequests);
+
+    private (int Requests, TaskCompletionSource All, int Earlier)? _together;
+
     /// <summary>How often a discovery document was asked for.</summary>
     public int DiscoveryRequests => _discoveryRequests;
 
@@ -174,7 +179,17 @@ internal sealed class FakeIdp : HttpMessageHandler
 
         if (url.AbsolutePath.EndsWith("/.well-known/openid-configuration", StringComparison.Ordinal))
         {
-            Interlocked.Increment(ref _discoveryRequests);
+            var asked = Interlocked.Increment(ref _discoveryRequests);
+            if (_together is var (requests, all, earlier))
+            {
+                if (asked - earlier >= requests)
+                {
+                    all.TrySetResult();
+                }
+
+                await all.Task.WaitAsync(cancellationToken);
+            }
+
             if (DiscoveryHangs)
             {
                 await Task.Delay(Timeout.Infinite, cancellationToken);
