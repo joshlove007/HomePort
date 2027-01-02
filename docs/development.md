@@ -1272,6 +1272,12 @@ open its tab. Otherwise `ShipManifests` gives what it knows at once and asks SHI
 10 minutes. It keeps the last good answer when SHIP doesn't give a new one. A page SHIP doesn't offer is null, so leave its
 button out.
 
+Read a docked app's links through `DockHeldLinks.Shown`, never straight from the snapshot. A `user` or `group` link that
+arrives in the same update as its card (`admin.user`, `admin.group`) waits there until the card is allowed or no longer offered;
+every other link shows at once. `DockApp.HeldLinks` keeps which ones wait and `ShownLinks` which ever showed (those never wait
+again). Both are worked out with every manifest HomePort takes. Whether a card is offered is `DockGrants.OfferedSurfaces`, never
+the manifest's entries alone: they don't count without the `surfaces` capability.
+
 Admin pages that aren't about SHIP's directory use `DockManageLinks.FindAsync`: one link for each docked app that has the
 page, so nothing there is about SHIP alone. The user editor has "Manage in <tab>" (`user`) and Admin › Tabs has "Connect
 an app to <tab>" (`apps/connect`). A manifest whose `manage` isn't an object or has more than 8 entries is refused; a bad
@@ -1285,6 +1291,9 @@ entry is only left out. A stored snapshot with a wrong `manage` still counts, si
 - `dock:changed` (§8.2, the `changes` capability) makes the same request: `js/dock-host.js` checks the message and posts
   only the app's origin to `DockChanged.Path`. The kind and id never leave the browser, since a read covers everybody. The
   server checks again that the tab has `changes` and that the caller can open it and sees SHIP's buttons.
+- `dock:dialog` (§8.2) dims HomePort's buttons under a card while the card asks something. Put `data-dock-actions` on the
+  element with those buttons, beside the `DockSurfaceFrame` and after it, and never around a title or a Close. Only the
+  look changes, until the frame loads a page or says hello again, and for 5 minutes a document at most.
 - `ShipRoles` remembers who the followed SHIP called an admin (`ship_roles`) at their latest sign-in. Ask
   `ShipRoles.AccessAsync` before you read SHIP's people or groups for a page: `SeesDirectory` is for Admins and for
   Co-Admins whom SHIP calls an admin, `SeesButtons` for SHIP's admins. Never use it to allow a change. A role that can't be
@@ -1622,7 +1631,8 @@ trailing slash aside) and query exactly: `SecurityAlertNetwork.SameServer`).
 
 - **Logbook alerts** (`Logbook/LogbookNotifier.cs`) from Rigging and SHIP go through the same delivery, with their own
   limits and switches ([section 9 of the contract](logbook-events.md)). Their state is on the entry, and
-  `/admin/logbook` lists them.
+  `/admin/logbook` lists them. "Rigging disconnected itself" isn't one of them: it comes from the audit entry
+  `logbook.source.disconnect`, written with the revocation, so no limit or switch holds it back.
 - **Watcher** (`SecurityAlertWatcher`, a hosted service): every 5 seconds it reads the audit entries after its cursor
   in order (`AuditAlerts` turns them into alerts, and follows `user.create`/`user.update`/`invite.redeem`/`user.delete`
   group changes, `gate.proxy` switches and `config.tls-weakened`, so a change undone before the next look still
@@ -1675,7 +1685,7 @@ trailing slash aside) and query exactly: `SecurityAlertNetwork.SameServer`).
   first, so decoys can't hide an attack on an admin; a look where every one is about an admin raises no merged alert. A summary only goes out while its event is still switched on.
   In memory.
 - **Delivery** (`SecurityAlertSender`): a bounded queue of 100 with 20 places only urgent alerts (new admin,
-  protection off, an app made public, a backup restore, an admin's failed sign-ins or lockout) may take, started before everything else, new or due for a retry (new urgent ones, then urgent retries, then the rest; what has waited longest is passed over at most 8 times in a row). Each channel has its own line and four workers, so one that hangs doesn't hold up the others; an alert keeps its place until every channel is done with it. What doesn't fit is
+  protection off, an app made public, a backup restore, an admin's failed sign-ins or lockout) may take, started before everything else, new or due for a retry (new urgent ones, then urgent retries, then the rest; what has waited longest is passed over at most 8 times in a row). Each channel has its own line and four workers, so one that hangs doesn't hold up the others; an alert keeps its place until every channel is done with it. Alerts no switch turns off (`Always`), protection off and backup restores have 50 more places of their own, 20 of them only for urgent ones, and new admins have 20 that nothing else takes, so a full queue doesn't keep them out of any channel's line. An app made public has none of its own: one import can make any number of them. What doesn't fit is
   counted into one "held back" summary sent as soon as there's room (also when deliveries finish), never silently
   dropped. The bound counts every alert not finished: queued, being sent or waiting to retry. A few at a time, each delivery
   with one snapshot of the settings and secrets (`SecurityAlertConfig`) that every retry reuses, so a retry never

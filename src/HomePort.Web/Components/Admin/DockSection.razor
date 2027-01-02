@@ -189,7 +189,7 @@
                     </MudCheckBox>
                 }
                 @* Surfaces are granted one by one (protocol §8.3); the surfaces capability goes with any of them. *@
-                @foreach (var choice in OfferedSurfaces(manifest))
+                @foreach (var choice in DockGrants.OfferedSurfaces(manifest))
                 {
                     <MudCheckBox T="bool" Value="_surfaces.Contains(choice.Token)" ValueChanged="on => Toggle(_surfaces, choice.Token, on)" Dense="true" Color="Color.Primary">
                         <span class="hp-choice-name">@choice.Label</span>
@@ -505,9 +505,6 @@
     private readonly HashSet<string> _sandbox = [];
     private readonly HashSet<string> _surfaces = [];
 
-    // The surfaces the app offers that HomePort has a place for; none without the surfaces capability.
-    private static IEnumerable<DockChoice> OfferedSurfaces(DockManifest manifest) =>
-        manifest.Capabilities.Contains("surfaces") ? DockGrants.Surfaces.Where(c => manifest.Surfaces.Any(s => s.Name == c.Token)) : [];
     private IReadOnlyList<ReachingCookie> _cookies = [];
     private DockSite _site;
     private bool _otherSiteAccepted;
@@ -843,7 +840,7 @@
             // Search starts unticked: it sends what people type to the app (protocol §12.4).
             _capabilities.UnionWith(DockGrants.Known(manifest.Capabilities, DockGrants.Capabilities).Where(token => token != "search"));
             _surfaces.Clear();
-            _surfaces.UnionWith(OfferedSurfaces(manifest).Select(c => c.Token));
+            _surfaces.UnionWith(DockGrants.OfferedSurfaces(manifest).Select(c => c.Token));
             _permissions.Clear();
             _permissions.UnionWith(DockGrants.Known(manifest.Permissions, DockGrants.Permissions));
             _sandbox.Clear();
@@ -936,8 +933,8 @@
             Reset(_capabilities, DockRules.Tokens(dock.Grants), manifest.Capabilities, before?.Capabilities, DockGrants.Capabilities, token => token != "search");
             Reset(_permissions, DockRules.Tokens(dock.Permissions), manifest.Permissions, before?.Permissions, DockGrants.Permissions, _ => true);
             Reset(_sandbox, DockRules.Tokens(dock.Sandbox), manifest.Sandbox, before?.Sandbox, DockGrants.Sandbox, _ => true);
-            Reset(_surfaces, DockRules.Tokens(dock.Surfaces), [.. OfferedSurfaces(manifest).Select(c => c.Token)], before?.Surfaces.Select(s => s.Name).ToList(),
-                DockGrants.Surfaces, _ => true);
+            _surfaces.Clear();
+            _surfaces.UnionWith(SurfacesToTick(dock, before, manifest));
             _otherSiteAccepted = true;
             _acceptCookies = dock.WeakerIsolationAccepted;
             _gatedAcknowledged = false;
@@ -949,6 +946,9 @@
             _busy = false;
         }
     }
+
+    internal static IEnumerable<string> SurfacesToTick(DockApp dock, DockManifest? before, DockManifest manifest) =>
+        DockGrants.OfferedSurfaces(manifest).Select(c => c.Token).Where(DockRules.Tokens(dock.Surfaces).Contains).Union(DockGrants.NewSurfaces(before, manifest));
 
     // What the tab has, plus what the app newly asks for (ticked as at a first docking), all limited to what HomePort grants.
     private static void Reset(HashSet<string> ticked, IEnumerable<string> granted, IReadOnlyList<string> offered, IReadOnlyList<string>? offeredBefore,

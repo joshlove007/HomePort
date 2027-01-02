@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using HomePort.Web.Admin.Audit;
 
 namespace HomePort.Web.Logbook;
 
@@ -7,6 +8,21 @@ namespace HomePort.Web.Logbook;
 internal static class LogbookText
 {
     public const string Unusual = "(hidden: unusual characters)";
+    public const string Credential = "(hidden: looks like a credential)";
+
+    /// <summary>
+    /// A name or untrusted text as HomePort shows it (docs/logbook-events.md §2.5): hidden whole when it holds characters or
+    /// spaces the rules don't allow, shows nothing at all, or looks like a credential, also once percent-decoded.
+    /// </summary>
+    public static string Name(string text) =>
+        !IsPlain(text) || text.EnumerateRunes().All(IsBlank) ? Unusual
+        : AuditRedaction.LooksSecret(text) || AuditRedaction.LooksSecret(Uri.UnescapeDataString(text)) ? Credential
+        : text;
+
+    // Letters and symbols that are drawn as nothing (Hangul fillers, the empty Braille pattern, the null notehead), and marks
+    // and unassigned characters, which show nothing on their own.
+    private static bool IsBlank(Rune rune) => rune.Value is ' ' or 0x115F or 0x1160 or 0x3164 or 0xFFA0 or 0x2800 or 0x1D159 ||
+        Rune.GetUnicodeCategory(rune) is UnicodeCategory.NonSpacingMark or UnicodeCategory.EnclosingMark or UnicodeCategory.OtherNotAssigned;
 
     /// <summary>
     /// No control, format, private-use or surrogate characters, no line or paragraph separators, and no space but U+0020,
