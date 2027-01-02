@@ -1,3 +1,4 @@
+using System.Net.Http.Json;
 using System.Text.Json.Nodes;
 using HomePort.Data;
 using HomePort.Integrations.Ship;
@@ -6,9 +7,13 @@ using HomePort.Web.Admin;
 using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Auth.ShipDirectory;
+using HomePort.Web.Backups;
 using HomePort.Web.Components.Admin;
 using HomePort.Web.Connect;
 using HomePort.Web.Dock;
+using HomePort.Web.Gate;
+using HomePort.Web.SelfService;
+using HomePort.Web.Tabs;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -43,7 +48,92 @@ public sealed partial class ShipConnectTests
         { DockApps.Section, "{\"apps\":null}", "which apps are docked" },
         { DockApps.Section, "{\"apps\":{\"1\":null}}", "which apps are docked" },
         { ShipSettings.Section, "{", "where SHIP is" },
+        { SelfServiceSettings.Section, "{\"passwordPortal\":{\"url\":5}}", "recovery and sign-up" },
+        { GateSettings.Section, "{", "the gate" },
+        { TabFrameHints.Section, "{", "which tabs can't be shown" },
+        { TabFrameHints.Section, "{\"blocked\":null}", "which tabs can't be shown" },
     };
+
+    public static TheoryData<string> EverySection => [.. SettingsCheck.KnownSections.Select(s => s.Key).Append(TabFrameHints.Section).Append(OidcProviderSettings.SectionFor("generic")).Distinct()];
+
+    /// <summary>For every section there is, so a new one that connecting reads is noticed: either it stops before it starts and the code goes out, or it doesn't matter.</summary>
+    [Theory]
+    [MemberData(nameof(EverySection))]
+    public async Task Any_section_that_cant_be_read_stops_it_in_time_or_doesnt_matter(string section)
+    {
+        const string Json = "[[[]]]";
+        var admin = await SignInAsync();
+        var good = await RowAsync(section);
+        await StoreAsync(section, Json);
+        var problem = (await Connect.LookAsync(FakeShip.Origin, Current, Ct)).Problem;
+        var refused = await TryStartAsync(admin);
+        Assert.Equal(problem, refused.Error?.Message);
+
+        await StoreAsync(section, good);
+        var back = _ship.Allow(await StartAsync(admin));
+        await StoreAsync(section, Json);
+        var attempt = await FinishAsync(admin, back);
+
+        Assert.Equal(problem is null ? 1 : 0, _ship.Exchanges.Count);
+        Assert.Equal(problem is null, attempt[ConnectPart.Docking].State == ConnectState.Done);
+        Assert.Equal(problem is null, attempt[ConnectPart.SignIn].State == ConnectState.Done);
+        if (problem is not null)
+        {
+            Assert.Equal(problem, attempt[ConnectPart.Docking].Message);
+        }
+
+        Assert.Equal(Json, await RowAsync(section));
+    }
+
+    /// <summary>Only the password portal says that the other provider is a SHIP.</summary>
+    [Theory]
+    [InlineData("\"https://old.example.test\"", "5")]
+    [InlineData("5", "\"SHIP\"")]
+    public async Task Another_ship_that_only_the_password_portal_knows_isnt_missed(string url, string name)
+    {
+        var admin = await SignInAsync();
+        await StoreAsync(OidcProviderSettings.SectionFor("generic"), """{"enabled":true,"name":"Login","clientId":"homeport","discoveryUrl":"https://old.example.test/.well-known/openid-configuration"}""");
+        await StoreAsync(SelfServiceSettings.Section, $$$"""{"passwordPortal":{"url":{{{url}}},"name":{{{name}}}}}""");
+
+        var start = await TryStartAsync(admin);
+
+        Assert.Null(start.Url);
+        Assert.Contains("recovery and sign-up", start.Error?.Message, StringComparison.Ordinal);
+        Assert.Empty(_ship.Exchanges);
+    }
+
+    [Theory]
+    [InlineData(DockApps.Section, "{", "which apps are docked")]
+    [InlineData(TabFrameHints.Section, "{", "which tabs can't be shown")]
+    [InlineData(TabFrameHints.Section, "{\"blocked\":null}", "which tabs can't be shown")]
+    public async Task Removing_the_tab_says_what_it_cant_read(string section, string json, string says)
+    {
+        var admin = await SignInAsync();
+        var attempt = await KeptAsync(admin);
+        var good = await RowAsync(section);
+        await StoreAsync(section, json);
+
+        Assert.False(await Connect.CanRemoveTabAsync(attempt));
+        Assert.Contains(says, (await Connect.RemoveTabAsync(admin.User, attempt.Id))?.Message, StringComparison.Ordinal);
+        Assert.Equal(json, await RowAsync(section));
+        Assert.Equal(0, await DeletedAsync());
+
+        await StoreAsync(section, good);
+        Assert.Null(await Connect.RemoveTabAsync(admin.User, attempt.Id));
+        Assert.Equal(1, await DeletedAsync());
+    }
+
+    /// <summary>The tab is gone then, and the gate only reads its settings again.</summary>
+    [Fact]
+    public async Task The_tab_can_go_while_the_gates_settings_cant_be_read()
+    {
+        var admin = await SignInAsync();
+        var attempt = await KeptAsync(admin);
+        await StoreAsync(GateSettings.Section, "{");
+
+        Assert.Null(await Connect.RemoveTabAsync(admin.User, attempt.Id));
+        Assert.Equal(1, await DeletedAsync());
+    }
 
     [Theory]
     [MemberData(nameof(Unreadable))]
@@ -122,6 +212,9 @@ public sealed partial class ShipConnectTests
         Assert.Equal(0, await DeletedAsync());
     }
 
+    private Task<int> CanSignInAsync(Admin admin) =>
+        _app.WithDbAsync(db => db.Users.Where(u => u.Id == admin.User.Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.PasswordHash, LocalPasswords.Hash(new User { Username = "x" }, "Correct-horse-1")), Ct));
+
     /// <summary>The provider with a field of somebody's that can't be read, and its held-back mapping still there.</summary>
     private async Task<string> DamageProviderAsync(string field = "scopes")
     {
@@ -156,7 +249,7 @@ public sealed partial class ShipConnectTests
     {
         var admin = await ConnectedWithLeftoversAsync();
         // Somebody has to be able to sign in after a repair.
-        await _app.WithDbAsync(db => db.Users.Where(u => u.Id == admin.User.Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.PasswordHash, LocalPasswords.Hash(new User { Username = "x" }, "Correct-horse-1")), Ct));
+        await CanSignInAsync(admin);
         var address = (await ProviderAsync()).DiscoveryUrl;
         await DamageProviderAsync(lost);
         Assert.Equal(["Crew"], (await ProviderAsync()).HeldGroups!);
@@ -195,6 +288,64 @@ public sealed partial class ShipConnectTests
         Assert.Contains("\"Crew\"", question?.Text, StringComparison.Ordinal);
     }
 
+    /// <summary>The config route: shared mappings that wait for a provider too are saved there, but not over one that can't be read.</summary>
+    [Theory]
+    [InlineData("scopes")]
+    [InlineData("pinnedKeys")]
+    public async Task The_config_route_doesnt_write_a_stand_in_over_the_provider(string field)
+    {
+        var admin = await ConnectedWithLeftoversAsync();
+        await CanSignInAsync(admin);
+        Assert.Empty((await ProviderAsync()).GroupMappings!);
+        var shared = (await ConfigAsync()).Global.GroupMappings!;
+        var json = await DamageProviderAsync(field);
+        var before = await RowAsync(OidcSettings.Section);
+        var root = await _app.WithDbAsync(db => db.Users.AsNoTracking().SingleAsync(u => u.Id == admin.User.Id, Ct));
+        using var client = await Confirmed.ClientAsync(_app.App, root);
+        var mappings = new Dictionary<string, int>(shared) { ["/Crew"] = GroupLevels.Admin };
+
+        using var response = await client.PutAsJsonAsync(new Uri("/api/v2/config", UriKind.Relative), new { oidcGroupMappings = System.Text.Json.JsonSerializer.Serialize(mappings), giveAdminRights = true }, Ct);
+
+        Assert.Equal(System.Net.HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Contains(AdminWrite.Damaged.Message, JsonNode.Parse(await response.Content.ReadAsStringAsync(Ct))!.ToJsonString(new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }), StringComparison.Ordinal);
+        Assert.Equal((json, before), (await RowAsync(ShipSection), await RowAsync(OidcSettings.Section)));
+    }
+
+    /// <summary>That page doesn't show everything a repair decides.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Setting_ship_up_by_hand_doesnt_write_over_settings_that_cant_be_read(bool shared)
+    {
+        var admin = await ConnectedWithLeftoversAsync();
+        await CanSignInAsync(admin);
+        var (section, json) = shared ? (OidcSettings.Section, "{") : (ShipSection, await DamageProviderAsync());
+        await StoreAsync(section, json);
+
+        var refused = await ShipSignIn.SaveAsync(_app.Scopes, admin.User, new(FakeShip.Origin, "homeport", "secret", true, false, true), Ct, Confirmed.Passed);
+
+        Assert.Contains("can't be read", refused, StringComparison.Ordinal);
+        Assert.Equal(json, await RowAsync(section));
+    }
+
+    [Theory]
+    [InlineData("{")]
+    [InlineData("{\"on\":true}")]
+    public async Task Letting_a_mapping_go_and_stopping_to_follow_leave_ships_damaged_settings_alone(string json)
+    {
+        var admin = await ConnectedWithLeftoversAsync();
+        var held = await HeldAsync(admin);
+        await StoreAsync(ShipDirectorySettings.Section, json);
+
+        // Whether that's allowed or refused: these settings stay, for the backup.
+        await Record.ExceptionAsync(() => HeldMappings.AllowAsync(_app.Scopes, admin.User, held, Confirmed.Passed, Ct));
+        await using var scope = _app.App.Services.CreateAsyncScope();
+        await Record.ExceptionAsync(() => AdminWrite.RunAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), () => ShipSwitch.TurnOffAsync(
+            scope.ServiceProvider, admin.User, _app.Time, null, new HashSet<int>(), null, Ct), Ct));
+
+        Assert.Equal(json, await RowAsync(ShipDirectorySettings.Section));
+    }
+
     [Fact]
     public async Task Turning_single_sign_on_on_with_a_provider_doesnt_write_over_shared_settings_that_cant_be_read()
     {
@@ -213,14 +364,14 @@ public sealed partial class ShipConnectTests
     public async Task Shared_mappings_that_would_wait_too_dont_write_over_a_provider_that_cant_be_read()
     {
         var admin = await ConnectedWithLeftoversAsync();
+        await CanSignInAsync(admin);
         var json = await DamageProviderAsync();
         var shared = (await ConfigAsync()).Global;
         shared.GroupMappings = new(shared.GroupMappings!) { ["/Crew"] = GroupLevels.User };
 
         var refused = await OidcAdminActions.SaveGlobalAsync(_app.Scopes, admin.User, shared, Confirmed.Passed, Ct);
 
-        // Its own mappings may be used instead of these, and then nothing of it changes.
+        Assert.Equal(AdminWrite.Damaged.Message, refused);
         Assert.Equal(json, await RowAsync(ShipSection));
-        Assert.True(refused is null || refused == AdminWrite.Damaged.Message, refused);
     }
 }

@@ -303,6 +303,24 @@ public sealed partial class ShipConnectTests : IAsyncDisposable
         Assert.Contains("connect_challenge", await StartAsync(await SignInAsync()), StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Another_app_isnt_connected_even_when_it_says_it_can_be(bool dockOnly)
+    {
+        var admin = await SignInAsync();
+        _ship.App.Manifest = _ship.App.Manifest.Replace(ShipConnect.ShipAppId, "com.example.other", StringComparison.Ordinal);
+
+        var start = await Connect.StartAsync(admin.User, Current, new(FakeShip.Origin, true, true, CookiesAccepted: true, DockOnly: dockOnly), Confirmed.Passed, Ct);
+
+        Assert.Equal((null, false), (start.Url, start.CanDock));
+        Assert.Contains("isn't a SHIP", start.Error?.Message, StringComparison.Ordinal);
+        Assert.Empty(await AuditAsync());
+        Assert.Equal(0, _ship.Calls);
+        await NothingSavedAsync();
+        Assert.False(await DockedAsync());
+    }
+
     [Fact]
     public async Task Without_the_flag_only_docking_is_left_and_without_a_good_manifest_nothing()
     {
@@ -789,12 +807,63 @@ public sealed partial class ShipConnectTests : IAsyncDisposable
             default: _app.Idp.Others.Clear(); break;
         }
 
-        await BreakAuditAsync(what switch { "used before" => ShipConnect.ReusedAction, "another ship" => ShipConnect.OtherShipAction, _ => ShipConnect.MismatchAction });
+        var action = what switch { "used before" => ShipConnect.ReusedAction, "another ship" => ShipConnect.OtherShipAction, _ => ShipConnect.MismatchAction };
+        await BreakAuditAsync(action);
+        var before = _app.Time.GetUtcNow().UtcDateTime;
         var attempt = await FinishAsync(admin, back);
+        var (after, calls) = (_app.Time.GetUtcNow().UtcDateTime, _ship.Calls);
+        Assert.DoesNotContain(await AuditAsync(), a => a.Action == action);
         await MendAsync();
 
         Assert.DoesNotContain("went wrong in HomePort", attempt.Ended, StringComparison.Ordinal);
         await NothingDockedAsync(attempt);
+
+        // What raises the alert comes by itself, once, with the time it happened, and nothing else is done again for it.
+        await Task.WhenAll(_app.App.Services.GetRequiredService<ShipConnectAttempts>().Later.Waiting).WaitAsync(TimeSpan.FromSeconds(60), Ct);
+        var entry = Assert.Single(await AuditAsync(), a => a.Action == action);
+        Assert.Equal(admin.User.Id, entry.UserId);
+        Assert.InRange(entry.Time, before, after);
+        Assert.Equal(calls, _ship.Calls);
+        await NothingDockedAsync(attempt);
+    }
+
+    [Fact]
+    public async Task An_audit_entry_that_never_gets_written_is_given_up_within_the_hour()
+    {
+        var time = new AtOnceTime();
+        var later = new AuditLater(time);
+        var (tries, givenUp) = (0, 0);
+        later.Add(() => ++tries < 0 ? Task.CompletedTask : throw new TimeoutException("Made up."), () => givenUp++);
+        await Task.WhenAll(later.Waiting).WaitAsync(TimeSpan.FromSeconds(30), Ct);
+
+        Assert.Equal(1, givenUp);
+        Assert.Equal(time.Waits.Count, tries);
+        Assert.InRange(time.Waits.Aggregate(TimeSpan.Zero, (sum, wait) => sum + wait), TimeSpan.FromMinutes(30), ShipConnectAttempts.KeptFor);
+    }
+
+    [Fact]
+    public void Only_so_many_audit_entries_wait_at_once()
+    {
+        var later = new AuditLater(new TimerTime());
+        var givenUp = 0;
+        for (var i = 0; i < AuditLater.Max + 3; i++)
+        {
+            later.Add(() => Task.CompletedTask, () => givenUp++);
+        }
+
+        Assert.Equal((AuditLater.Max, 3), (later.Waiting.Count, givenUp));
+    }
+
+    /// <summary>Every wait is over right away.</summary>
+    private sealed class AtOnceTime : TimeProvider
+    {
+        public List<TimeSpan> Waits { get; } = [];
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            Waits.Add(dueTime);
+            return System.CreateTimer(callback, state, TimeSpan.Zero, period);
+        }
     }
 
     [Theory]

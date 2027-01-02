@@ -619,6 +619,51 @@ public sealed partial class OidcAssuranceTests : IDisposable
         Assert.False(await _test.WithDbAsync(d => d.Users.AnyAsync(u => u.Username == "newcomer", Ct)));
     }
 
+    /// <summary>"Crew" has no mapping when the provider answers, and gets one while the code is typed.</summary>
+    [Theory]
+    [InlineData("waits", GroupLevels.Admin)]
+    [InlineData("counts", GroupLevels.PowerUser)]
+    [InlineData("none", GroupLevels.PowerUser)]
+    public async Task A_mapping_that_waits_by_the_time_the_code_is_typed_keeps_the_level(string crew, int level)
+    {
+        void Rules(OidcProviderSettings p)
+        {
+            (p.LinkAdmins, p.UpdateGroupsOnLogin) = (true, OidcProviderSettings.UpdateOn);
+            p.GroupMappings = new() { ["Power"] = GroupLevels.PowerUser };
+        }
+
+        await _test.ConfigureAsync(provider: Rules);
+        var alice = await _test.AddUserAsync("alice", GroupLevels.Admin, "alice@example.test");
+        // Not the last Admin, who'd stay one anyway.
+        await _test.AddUserAsync("root", GroupLevels.Admin, change: u => u.PasswordHash = "x");
+        await AddTotpAsync(alice);
+        _test.Idp.Claims["groups"] = new[] { "Crew", "Power" };
+        using var client = _test.Client();
+        using var start = await client.GetAsync(new Uri("/api/v2/oidc/keycloak/authorize", UriKind.Relative), Ct);
+        using var callback = await CallbackAsync(client, start.Headers.Location!);
+        var page = new Uri(callback.Headers.Location!.OriginalString, UriKind.Relative);
+        var html = await client.GetStringAsync(page, Ct);
+        Assert.DoesNotContain("Crew", html, StringComparison.Ordinal);
+
+        if (crew != "none")
+        {
+            await _test.ConfigureAsync(provider: p =>
+            {
+                Rules(p);
+                p.GroupMappings!["Crew"] = GroupLevels.Admin;
+                p.HeldGroups = crew == "waits" ? ["Crew"] : [];
+            });
+        }
+
+        var code = Totp.Code("JBSWY3DPEHPK3PXP", Totp.StepAt(_test.Time.GetUtcNow()));
+        using var done = await SigninFixture.PostFormAsync(client, "203.0.113.7", page, html, "signin-2fa", ("PendingKey", PendingKey().Match(html).Groups[1].Value), ("Code", code));
+
+        Assert.Equal(HttpStatusCode.Redirect, done.StatusCode);
+        Assert.Equal(1, await _test.WithDbAsync(db => db.ExternalLogins.CountAsync(Ct)));
+        Assert.Equal(level, await _test.WithDbAsync(db => db.Users.Where(u => u.Id == alice.Id).Select(u => u.GroupId).SingleAsync(Ct)));
+        Assert.DoesNotContain(await _test.WithDbAsync(db => db.AuditLog.Select(a => a.Detail).ToListAsync(Ct)), detail => detail?.Contains("Crew", StringComparison.Ordinal) == true);
+    }
+
     [Fact]
     public async Task An_admin_is_linked_only_once_their_HomePort_code_checks_out()
     {

@@ -9,9 +9,11 @@ using HomePort.Web.Auth.ShipDirectory;
 using HomePort.Web.Components.Admin;
 using HomePort.Web.Components.Portal;
 using HomePort.Web.Dock;
+using HomePort.Web.Gate;
 using HomePort.Web.Gate.Proxy;
 using HomePort.Web.Hosting;
 using HomePort.Web.Icons;
+using HomePort.Web.SelfService;
 using HomePort.Web.Tabs;
 using Microsoft.EntityFrameworkCore;
 
@@ -194,27 +196,45 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
             return Words("what's saved about following SHIP", Restore);
         }
 
-        if (!await ReadsAsync(() => DockApps.LoadAsync(store, cancellationToken), docked => docked.Apps is { } apps && apps.Values.All(a => a?.Origin is not null)))
+        if (await TabsUnreadableAsync(store, cancellationToken) is { } tabs)
         {
-            return Words("which apps are docked", Restore);
+            return Words(tabs, Restore);
+        }
+
+        if (!await ReadsAsync(() => store.GetAsync<GateSettings>(GateSettings.Section, cancellationToken)))
+        {
+            return Words("the gate's settings", Restore);
+        }
+
+        // These don't throw: what stands in for them has no password portal, and that may be the one place that says a provider is a SHIP.
+        if ((await store.GetAsync<SelfServiceSettings>(SelfServiceSettings.Section, cancellationToken)).Damaged)
+        {
+            return Words("the settings for recovery and sign-up",
+                "Open Admin > Recovery & sign-up, check everything on the page that says so and save it, or restore a backup from before. Then connect SHIP.");
         }
 
         return await ReadsAsync(() => ShipSignIn.AddressesAsync(services.GetRequiredService<HomePortDb>(), store, cancellationToken)) ? null
             : Words("the settings that say where SHIP is", Restore);
 
         static string Words(string what, string next) => $"HomePort can't read {what} right now, so it doesn't change anything. {next}";
+    }
 
-        static async Task<bool> ReadsAsync<T>(Func<Task<T>> read, Func<T, bool>? whole = null)
+    /// <summary>Which of the settings that docking and removing a tab write to can't be read, or null.</summary>
+    private static async Task<string?> TabsUnreadableAsync(SettingsStore store, CancellationToken cancellationToken) =>
+        !await ReadsAsync(() => DockApps.LoadAsync(store, cancellationToken), docked => docked.Apps is { } apps && apps.Values.All(a => a?.Origin is not null)) ? "which apps are docked"
+        : !await ReadsAsync(() => TabFrameHints.LoadAsync(store, cancellationToken), hints => hints.Blocked is not null) ? "which tabs can't be shown inside HomePort"
+        : null;
+
+    private static async Task<bool> ReadsAsync<T>(Func<Task<T>> read, Func<T, bool>? whole = null)
+    {
+        try
         {
-            try
-            {
-                var settings = await read();
-                return whole?.Invoke(settings) != false;
-            }
-            catch (JsonException)
-            {
-                return false;
-            }
+            var settings = await read();
+            return whole?.Invoke(settings) != false;
+        }
+        catch (JsonException)
+        {
+            return false;
         }
     }
 
@@ -325,6 +345,13 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
         if (manifest.Value is not { } app)
         {
             return Refused(manifest.Error!);
+        }
+
+        // The page can be opened with any address, and the manifest only says what the app at it is (Dock's id). Everything after this
+        // goes by this manifest, so nothing else is asked or docked from here.
+        if (app.Id != ShipAppId)
+        {
+            return Refused($"The app at {ship} isn't a SHIP, so HomePort can't connect it here. Check the address. Any other app is docked under Tabs.");
         }
 
         // The manifest says whether this SHIP has the exchange (C29 §2), and nothing else does.
@@ -829,7 +856,7 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
             attempt.RemovableTab = attempt.AddedTab;
         }
 
-        // Over first: what comes after may fail, and then nobody may go on with it.
+        // Over first: what comes after may fail, and then nobody may go on with it, but AuditAsync goes on trying.
         await EndAsync(attempt, text);
         await AuditAsync(attempt, action, audit);
 
@@ -847,20 +874,17 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
         }
 
         await using var scope = scopes.CreateAsyncScope();
-        return await IsAsAddedAsync(scope.ServiceProvider, tab);
+        return await NotRemovableAsync(scope.ServiceProvider, tab) is null;
     }
 
-    private static async Task<bool> IsAsAddedAsync(IServiceProvider services, (int Id, string Version) tab)
+    private static async Task<AdminError?> NotRemovableAsync(IServiceProvider services, (int Id, string Version) tab)
     {
-        try
-        {
-            return await DockConnect.VersionAsync(services.GetRequiredService<HomePortDb>(), services.GetRequiredService<SettingsStore>(), tab.Id, CancellationToken.None) == tab.Version;
-        }
-        catch (JsonException)
-        {
-            // Nobody can tell what it is now, and removing it would have to write there.
-            return false;
-        }
+        var store = services.GetRequiredService<SettingsStore>();
+        // Nobody can tell what the tab is now, or removing it would have to write there.
+        return await TabsUnreadableAsync(store, CancellationToken.None) is { } unreadable
+                ? new(StatusCodes.Status409Conflict, $"HomePort can't read {unreadable} right now, so the tab wasn't removed. Restore a backup from before.")
+            : await DockConnect.VersionAsync(services.GetRequiredService<HomePortDb>(), store, tab.Id, CancellationToken.None) == tab.Version ? null
+            : TabChanged;
     }
 
     /// <summary>Removes the tab this attempt added, as <b>Delete</b> under Tabs does, and no other.</summary>
@@ -873,7 +897,7 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
 
         var error = await AdminPage.RunAsCallerAsync(scopes, caller, time, async (services, current) =>
             current.GroupId != GroupLevels.Admin ? AdminsOnly
-            : !await IsAsAddedAsync(services, tab) ? TabChanged
+            : await NotRemovableAsync(services, tab) is { } not ? not
             : await TabsAdmin.DeleteForPageAsync(services, current, time, tab.Id));
         if (error is null)
         {
@@ -1408,12 +1432,31 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
 
     private static string Count(int number, string one, string many) => $"{number.ToString("N0", CultureInfo.InvariantCulture)} {(number == 1 ? one : many)}";
 
+    /// <summary>
+    /// Writes the entry. Once the attempt has ended nobody can try again, so then an entry that can't be written is tried again by
+    /// itself: it may be what raises the security alert.
+    /// </summary>
     private async Task AuditAsync(ShipConnectAttempt attempt, string action, string detail)
     {
-        await using var scope = scopes.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
-        Audit(db, attempt.Admin, action, detail);
-        await db.SaveChangesAsync(CancellationToken.None);
+        var (admin, at) = (attempt.Admin, time.GetUtcNow().UtcDateTime);
+        try
+        {
+            await WriteAsync();
+        }
+        catch (Exception exception) when (attempt.Ended is not null)
+        {
+            LogNotWritten(logger, action, exception.GetType().Name);
+            attempts.Later.Add(WriteAsync, () => LogGivenUp(logger, action));
+        }
+
+        // Only who, when and these words: nothing of the attempt is kept for it.
+        async Task WriteAsync()
+        {
+            await using var scope = scopes.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+            AdminAudit.Add(db, admin, at, action, detail);
+            await db.SaveChangesAsync(CancellationToken.None);
+        }
     }
 
     private void Audit(HomePortDb db, CurrentUser caller, string action, string detail) => AdminAudit.Add(db, caller, time, action, detail);
@@ -1429,4 +1472,10 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
 
     [LoggerMessage(EventId = 1460, Level = LogLevel.Error, Message = "Connecting SHIP stopped with an error in HomePort ({Error})")]
     private static partial void LogFailed(ILogger logger, string error);
+
+    [LoggerMessage(EventId = 1462, Level = LogLevel.Warning, Message = "HomePort couldn't write '{Action}' to the audit log ({Error}), and tries again")]
+    private static partial void LogNotWritten(ILogger logger, string action, string error);
+
+    [LoggerMessage(EventId = 1463, Level = LogLevel.Error, Message = "HomePort gave up writing '{Action}' to the audit log, so no alert comes for it. Look at SHIP's audit log too")]
+    private static partial void LogGivenUp(ILogger logger, string action);
 }

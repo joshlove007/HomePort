@@ -15,7 +15,7 @@ namespace HomePort.Tests;
 /// <summary>Old entries are only deleted when the clock can be believed (<see cref="CleanUpGuard"/>).</summary>
 public sealed class CleanUpGuardTests : IDisposable
 {
-    private static readonly DateTime Start = new(2026, 12, 1, 12, 0, 0, DateTimeKind.Utc);
+    private static readonly DateTime Start = new(2028, 12, 1, 12, 0, 0, DateTimeKind.Utc);
 
     private readonly HomePortFactory _factory = new();
     private readonly Clock _clock = new(Start);
@@ -44,6 +44,26 @@ public sealed class CleanUpGuardTests : IDisposable
 
         Assert.Equal(["new"], await LeftAsync());
         Assert.Empty(_log.Written);
+    }
+
+    /// <summary>However long it runs like that: what's old by it can be a real date, such as an imported chat message's.</summary>
+    [Theory]
+    [InlineData(1970)]
+    [InlineData(2025)]
+    public async Task Nothing_goes_while_the_clock_is_steady_but_before_HomePort(int year)
+    {
+        _clock.Now = new DateTime(year, 6, 1, 0, 0, 0, DateTimeKind.Utc);
+        for (var day = 0; day < 10; day++)
+        {
+            Assert.Null(await _guard.CountFromAsync(Ct));
+            _clock.Run(TimeSpan.FromDays(1));
+        }
+
+        // Put right: a day later it's as usual.
+        _clock.Now = Start;
+        Assert.Null(await _guard.CountFromAsync(Ct));
+        _clock.Run(TimeSpan.FromDays(1));
+        Assert.Equal(_clock.Now, await _guard.CountFromAsync(Ct));
     }
 
     [Fact]
@@ -458,8 +478,8 @@ public sealed class CleanUpGuardTests : IDisposable
             await db.SaveChangesAsync(Ct);
         });
 
-        Assert.Equal(1, await _factory.QueryAsync(db => SecurityAlertSender.PruneAsync(db, Start, Ct)));
-        Assert.Equal(1, await _factory.QueryAsync(db => HealthChecksRunner.PruneAsync(db, Start, Ct)));
+        Assert.Equal(1, await _factory.QueryAsync(db => SecurityAlertSender.PruneAsync(db, _clock, Start, Ct)));
+        Assert.Equal(1, await _factory.QueryAsync(db => HealthChecksRunner.PruneAsync(db, _clock, Start, Ct)));
         Assert.Equal("-29", await _factory.QueryAsync(db => db.SecurityAlertDeliveries.Select(d => d.Detail).SingleAsync(Ct)));
         Assert.Equal("-29", await _factory.QueryAsync(db => db.HealthCheckResults.Select(r => r.Detail).SingleAsync(Ct)));
     }

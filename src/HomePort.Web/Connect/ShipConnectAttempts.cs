@@ -335,6 +335,9 @@ internal sealed class ShipConnectAttempts(TimeProvider time)
     /// <summary>Held from the "is another SHIP connected?" look until the answer is saved, so two attempts can't both get past it.</summary>
     public SemaphoreSlim OneAtATime { get; } = new(1, 1);
 
+    /// <summary>What ended attempts still have to say in the audit log.</summary>
+    public AuditLater Later { get; } = new(time);
+
     public static string NewId() => Random(16);
 
     /// <summary>A verifier: 256 random bits as 43 characters (C10 §3).</summary>
