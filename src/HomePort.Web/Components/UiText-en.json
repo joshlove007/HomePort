@@ -13,6 +13,7 @@
   "NoResults": "No results",
   "OneResult": "1 result",
   "ManyResults": "{0} results",
+  "AllSettings": "Show all {0} settings",
   "ToMove": "to move",
   "ToOpen": "to open",
   "ToClose": "to close",

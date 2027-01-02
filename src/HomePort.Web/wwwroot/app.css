@@ -2354,6 +2354,12 @@ html[data-hp-install-hint] .hp-usermenu-hint {
   white-space: nowrap;
 }
 
+/* A setting's name can be a whole sentence, and its end often says which one it is. */
+.hp-palette-setting .hp-palette-name {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
 .hp-palette-name + .hp-newwindow {
   margin-left: auto;
 }
@@ -2423,6 +2429,22 @@ html[data-hp-install-hint] .hp-usermenu-hint {
 
 /* Phones: the switcher fills the screen, the search box at the top with Cancel beside it, results below. */
 @media (max-width: 700px) {
+  /* A setting's page and card go under its name. */
+  .hp-palette-setting {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 0 12px;
+  }
+
+  .hp-palette-setting .hp-palette-glyph {
+    grid-row: span 2;
+  }
+
+  .hp-palette-setting .hp-palette-detail {
+    max-width: none;
+    margin-left: 0;
+  }
+
   .hp-palette-box {
     width: 100%;
     height: 100vh;
