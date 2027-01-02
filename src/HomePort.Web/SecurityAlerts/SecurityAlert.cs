@@ -59,6 +59,9 @@ internal sealed record SecurityAlert(
     /// <summary>The summary of those held back names their <see cref="Subjects"/> even if the first alert had the same.</summary>
     public bool NameAgain { get; init; }
 
+    /// <summary>Which way it came, such as "by an import from Organizr", for the summary of those held back: they have it in common.</summary>
+    public string? How { get; init; }
+
     public static string Key(SecurityEvent kind) => kind switch
     {
         SecurityEvent.NewAdmin => "new-admin",

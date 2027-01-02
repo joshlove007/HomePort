@@ -553,7 +553,7 @@ internal static partial class AuditAlerts
     /// </summary>
     private static async Task TwoFactorOffAsync(ScanContext scan, AuditEntry entry, int? userId, CancellationToken cancellationToken)
     {
-        if (userId is not { } id || !scan.State.Admins.TryGetValue(id, out var group) || group != GroupLevels.Admin)
+        if (userId is not { } id || !scan.State.Admins.TryGetValue(id, out var group) || group != GroupLevels.Admin || scan.State.ToldResets.Contains(entry.Id))
         {
             return;
         }
@@ -751,7 +751,7 @@ internal static partial class AuditAlerts
         scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, $"Password {set} for admin {Name(account.Name)}",
             $"The password of {Name(account.Name)} was {set} {how} on {entry.Time.ToString("d MMMM yyyy, HH:mm", CultureInfo.InvariantCulture)} (UTC). " +
             "If nobody expected that, give the account a new password and end its sessions on Admin > Users.",
-            entry.Time, string.Create(CultureInfo.InvariantCulture, $"protection-off:password:{account.Id}:{way}:{entry.UserId}:{(entry.UserId is null ? entry.Username : null)}:{entry.Via}"), account.Name));
+            entry.Time, string.Create(CultureInfo.InvariantCulture, $"protection-off:password:{account.Id}:{way}:{entry.UserId}:{(entry.UserId is null ? entry.Username : null)}:{entry.Via}"), account.Name) { How = how });
     }
 
     /// <summary>The built-in gate switched by an admin, in order: off after on alerts, even when it's back on by the next look.</summary>
@@ -776,8 +776,8 @@ internal static partial class AuditAlerts
 
     /// <summary>An account that is now an Admin or Co-Admin; <paramref name="by"/> who did it, when known.</summary>
     /// <param name="entry">The audit entry that says so, if one does: what happened after it has alerts of its own.</param>
-    /// <returns>The alert, and the entry of the password reset it names.</returns>
-    public static async Task<(SecurityAlert Alert, long? Reset)> NewAdminAsync(
+    /// <returns>The alert, and the entries of the resets it names.</returns>
+    public static async Task<(SecurityAlert Alert, IReadOnlyList<long> Resets)> NewAdminAsync(
         HomePortDb db, int id, string? username, int group, string? by, DateTime time, long? entry, CancellationToken cancellationToken)
     {
         var role = group == GroupLevels.Admin ? "an Admin" : "a Co-Admin";
@@ -789,7 +789,7 @@ internal static partial class AuditAlerts
         return (new SecurityAlert(SecurityEvent.NewAdmin, $"{name} is now {role}",
             $"The account {name} is now {role}.{who}{before.Text} If you didn't expect this, check the Users page and the audit log.",
             time, before.Text.Length == 0 ? key : string.Create(CultureInfo.InvariantCulture, $"{key}:{group}:{before.Key}"), username)
-        { Always = before.Text.Length > 0 }, before.Reset);
+        { Always = before.Text.Length > 0 }, before.Resets);
     }
 
     private static int? Level(string digits) =>

@@ -17,8 +17,8 @@ internal static partial class AdminHistory
 {
     /// <param name="Text">Sentences that each start with a space, or nothing.</param>
     /// <param name="Key">Which entries it's from: the same while there's nothing new to say.</param>
-    /// <param name="Reset">The entry of the password reset it names.</param>
-    public sealed record News(string Text, string Key, long? Reset);
+    /// <param name="Resets">The entries of the password and second-step resets it names.</param>
+    public sealed record News(string Text, string Key, IReadOnlyList<long> Resets);
 
     /// <param name="upTo">The entry that made it one; null when none says so.</param>
     public static async Task<News> ReadAsync(HomePortDb db, int id, string? username, DateTime at, long? upTo, CancellationToken cancellationToken)
@@ -77,7 +77,8 @@ internal static partial class AdminHistory
             (secondStep is null ? string.Empty : $" Its two-factor sign-in was reset on {Day(secondStep.Time)}{(offLast ? string.Empty : onAgain)}: check that they know about it.") +
             (secondStepOff is null ? string.Empty : $" They turned off their two-factor sign-in themselves on {Day(secondStepOff.Time)}{(offLast ? onAgain : string.Empty)}: check that it was really them.") +
             (deleted is { } before ? $" Another account with this user name was deleted on {Day(before.Time)}, so this may not be the person you know." : string.Empty),
-            string.Create(CultureInfo.InvariantCulture, $"{email?.Id}:{link?.Id}:{deleted?.Id}:{password?.Id}:{secondStep?.Id}:{secondStepOff?.Id}"), password?.Id);
+            string.Create(CultureInfo.InvariantCulture, $"{email?.Id}:{link?.Id}:{deleted?.Id}:{password?.Id}:{secondStep?.Id}:{secondStepOff?.Id}"),
+            [.. new[] { password?.Id, secondStep?.Id, secondStepOff?.Id }.OfType<long>()]);
     }
 
     /// <summary>

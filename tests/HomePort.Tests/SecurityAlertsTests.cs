@@ -1963,14 +1963,99 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         Assert.DoesNotContain("was deleted", Assert.Single(await ScanAsync(), a => a.Title == "alerts-reads-like is now an Admin").Text, StringComparison.Ordinal);
     }
 
-    /// <summary>The account is found to be an Admin before its entries are read, and then they come.</summary>
+    /// <summary>
+    /// The account is found to be an Admin before its entries are read, and then they come. What the first alert named isn't
+    /// told again, and what it didn't name is told by itself.
+    /// </summary>
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task A_reset_that_waits_in_the_next_batch_is_told_once(bool anotherBefore)
+    [InlineData("user.password-reset", "User {0} '{1}'", "Its password was reset on ", false)]
+    [InlineData("user.password-reset", "User {0} '{1}'", "Its password was reset on ", true)]
+    [InlineData("user.2fa.reset", "two-factor sign-in turned off for user {0}", "Its two-factor sign-in was reset on ", false)]
+    [InlineData("user.2fa.reset", "two-factor sign-in turned off for user {0}", "Its two-factor sign-in was reset on ", true)]
+    [InlineData("user.2fa.off", "User {0} '{1}' through the API", "They turned off their two-factor sign-in themselves on ", true)]
+    [InlineData("user.attributes", "User {0} '{1}': email from Keycloak", "Its email address was changed on ", false)]
+    [InlineData("user.attributes", "User {0} '{1}': email from Keycloak", "Its email address was changed on ", true)]
+    [InlineData("user.sso-link", "User {0} '{1}' linked to keycloak", "A sign-in was linked to it on ", false)]
+    [InlineData("user.sso-link", "User {0} '{1}' linked to keycloak", "A sign-in was linked to it on ", true)]
+    [InlineData("user.delete", "User 99998 '{1}'", "Another account with this user name was deleted on ", false)]
+    [InlineData("user.delete", "User 99998 '{1}'", "Another account with this user name was deleted on ", true)]
+    public async Task What_waits_in_the_next_batch_is_told_once_with_the_new_admin(string action, string detail, string says, bool restart)
     {
         await UseSettingsAsync();
-        var user = await Factory.AddUserAsync(anotherBefore ? "alerts-next-two" : "alerts-next-one", GroupLevels.CoAdmin);
+        var user = await AddAheadOfItsEntriesAsync();
+        await AuditAsync(action, string.Format(System.Globalization.CultureInfo.InvariantCulture, detail, user.Id, user.Username), action == "user.2fa.off" ? user : null);
+        await AuditAsync("user.update", $"User {user.Id} '{user.Username}': password, group 1 to 0, from Organizr", null);
+
+        var first = Assert.Single(await ScanAsync(), a => a.Account == user.Username);
+        Assert.Equal($"{user.Username} is now an Admin", first.Title);
+        Assert.Contains(says.StartsWith("Its password", StringComparison.Ordinal) ? "Its password was set again by an import on " : says, first.Text, StringComparison.Ordinal);
+        Assert.Contains("Its password was set again by an import on ", first.Text, StringComparison.Ordinal);
+
+        // Killed: only what the look saved survives.
+        using var sender = ActivatorUtilities.CreateInstance<SecurityAlertSender>(Factory.Services);
+        using var restarted = ActivatorUtilities.CreateInstance<SecurityAlertWatcher>(Factory.Services, new SecurityAlertThrottle(), sender);
+        var next = await (restart ? restarted : Watcher).ScanAsync(Ct);
+        // The alert named the import's reset, the last one, so the one before it is still to be told.
+        Assert.Equal(action == "user.password-reset" ? [$"Password reset for admin {user.Username}"] : [], next.Where(a => a.Account == user.Username).Select(a => a.Title));
+
+        // A later one is news.
+        await AuditAsync("user.update", $"User {user.Id} '{user.Username}': password, from Organizr", null);
+        Assert.Single(await (restart ? restarted : Watcher).ScanAsync(Ct), a => a.Title == $"Password set again for admin {user.Username}");
+        if (restart)
+        {
+            // The watcher the other tests share reads on from where it was.
+            await ScanAsync();
+        }
+    }
+
+    [Fact]
+    public async Task A_reset_is_told_by_itself_when_the_alert_that_named_it_had_no_place()
+    {
+        await UseWebhookAsync();
+        var user = await AddAheadOfItsEntriesAsync();
+        await AuditAsync("user.update", $"User {user.Id} '{user.Username}': password, group 1 to 0, from Organizr", null);
+
+        // Never started, so nothing leaves it.
+        using var sender = ActivatorUtilities.CreateInstance<SecurityAlertSender>(Factory.Services);
+        for (var i = 0; sender.TryQueue(new SecurityAlert(SecurityEvent.NewAdmin, "Filler", "Filler", Now, "filler") { Always = true }); i++)
+        {
+            Assert.True(i < 10_000);
+        }
+
+        using var watcher = ActivatorUtilities.CreateInstance<SecurityAlertWatcher>(Factory.Services, new SecurityAlertThrottle(), sender);
+        Assert.Single(await watcher.ScanAsync(Ct), a => a.Title == $"{user.Username} is now an Admin");
+        Assert.Single(await watcher.ScanAsync(Ct), a => a.Title == $"Password set again for admin {user.Username}");
+        await ScanAsync();
+        await ScanAsync();
+    }
+
+    [Fact]
+    public async Task The_summary_of_resets_says_which_way_they_came()
+    {
+        await UseSettingsAsync();
+        var admin = await Factory.AddUserAsync("alerts-which-way", GroupLevels.Admin);
+        var actor = await Factory.AddUserAsync("alerts-way-actor", GroupLevels.Admin);
+        _fixture.Clock.Advance(TimeSpan.FromHours(1));
+        await ScanAsync();
+        for (var i = 0; i < 3; i++)
+        {
+            await Factory.UpdateAsync(async db =>
+            {
+                db.AuditLog.Add(new AuditEntry { Time = Now, UserId = actor.Id, Username = actor.Username, Action = "user.password-reset", Detail = $"User {admin.Id} '{admin.Username}'", Via = "api:12" });
+                await db.SaveChangesAsync(Ct);
+            });
+        }
+
+        Assert.Single(await ScanAsync(), a => a.Account == admin.Username);
+        _fixture.Clock.Advance(SecurityAlertThrottle.Window + TimeSpan.FromMinutes(1));
+        Assert.Contains("like \"Password reset for admin alerts-which-way\", by a script (API token 12 of alerts-way-actor), were held back",
+            Assert.Single(await ScanAsync(), a => a.Title.StartsWith("2 more: Password reset", StringComparison.Ordinal)).Text, StringComparison.Ordinal);
+    }
+
+    // A Co-Admin who is an Admin in the database, with a whole batch of entries before the ones that say so.
+    private async Task<User> AddAheadOfItsEntriesAsync()
+    {
+        var user = await Factory.AddUserAsync($"alerts-ahead-{Random.Shared.Next(1_000_000)}", GroupLevels.CoAdmin);
         _fixture.Clock.Advance(SecurityAlertThrottle.Window + TimeSpan.FromMinutes(1));
         await ScanAsync();
         await Factory.UpdateAsync(async db =>
@@ -1983,21 +2068,7 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
 
             await db.SaveChangesAsync(Ct);
         });
-        if (anotherBefore)
-        {
-            await AuditAsync("user.password-reset", $"User {user.Id} '{user.Username}'", null);
-        }
-
-        await AuditAsync("user.update", $"User {user.Id} '{user.Username}': password, group 1 to 0, from Organizr", null);
-
-        var first = Assert.Single(await ScanAsync(), a => a.Account == user.Username);
-        Assert.Equal($"{user.Username} is now an Admin", first.Title);
-        Assert.Contains("Its password was set again by an import", first.Text, StringComparison.Ordinal);
-        // The one the alert doesn't say is told by itself.
-        Assert.Equal(anotherBefore ? [$"Password reset for admin {user.Username}"] : [], (await ScanAsync()).Where(a => a.Account == user.Username).Select(a => a.Title));
-
-        await AuditAsync("user.update", $"User {user.Id} '{user.Username}': password, from Organizr", null);
-        Assert.Single(await ScanAsync(), a => a.Title == $"Password set again for admin {user.Username}");
+        return user;
     }
 
     [Theory]

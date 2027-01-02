@@ -102,6 +102,8 @@ internal sealed partial class SecurityAlertWatcher(
             }
 
             var scan = new ScanContext(db, settings, _failures, Raise, state);
+            // The resets that an alert about a new Admin names, by that alert.
+            var named = new Dictionary<Guid, IReadOnlyList<long>>();
             var cursor = state.AuditCursor;
             var caughtUp = false;
             DateTime? lastTime = null;
@@ -139,7 +141,7 @@ internal sealed partial class SecurityAlertWatcher(
                 // While working through a backlog the state follows the entries as they happened: the fallbacks still
                 // alert at once (a flood of entries mustn't hold back a new admin), but only once caught up may the
                 // database as it is now take a role or the gate back, which the next batch may still be judged by.
-                scan.StateChanged |= await CheckAdminsAsync(db, state, admins, entries, cursor, now, caughtUp, Raise, cancellationToken);
+                scan.StateChanged |= await CheckAdminsAsync(db, state, admins, entries, named, now, caughtUp, Raise, cancellationToken);
                 scan.StateChanged |= CheckGate(state, gateOn, entries, now, caughtUp, Raise);
                 scan.StateChanged |= CheckTls(state, tls, scan.TlsAlerted, now, Raise);
                 // Only once caught up: failures are counted by their own times, and the wall clock would drop the ones
@@ -160,11 +162,12 @@ internal sealed partial class SecurityAlertWatcher(
                 // A summary is for an event that's still switched on.
                 raised.AddRange(throttle.Due(clock, now).Where(alert => alert.Always || settings.IsOn(alert.Event)));
                 raised = [.. raised.OrderByDescending(SecurityAlertSender.IsUrgent)];
-                if (settings.AnyChannel)
+                foreach (var alert in raised)
                 {
-                    foreach (var alert in raised)
+                    // One the throttle held back or that found no place hasn't told anybody: its resets then alert by themselves.
+                    if ((!settings.AnyChannel || sender.TryQueue(alert)) && named.TryGetValue(alert.Id, out var resets))
                     {
-                        sender.TryQueue(alert);
+                        state.ToldResets.AddRange(resets);
                     }
                 }
 
@@ -345,20 +348,17 @@ internal sealed partial class SecurityAlertWatcher(
     /// before entries named it. Returns whether the set changed. Until <paramref name="caughtUp"/> it only adds (or
     /// raises) roles: one taken away since may still be what a later entry of the backlog is judged by.
     /// </summary>
-    /// <param name="read">The last entry read so far.</param>
+    /// <param name="named">Gets the resets that each alert names.</param>
     private static async Task<bool> CheckAdminsAsync(
-        HomePortDb db, SecurityAlertState state, List<AdminRow> current, List<AuditEntry> entries, long read, DateTime now, bool caughtUp, Action<SecurityAlert> raise, CancellationToken cancellationToken)
+        HomePortDb db, SecurityAlertState state, List<AdminRow> current, List<AuditEntry> entries, Dictionary<Guid, IReadOnlyList<long>> named, DateTime now, bool caughtUp, Action<SecurityAlert> raise, CancellationToken cancellationToken)
     {
         var added = current.Where(u => !state.Admins.TryGetValue(u.Id, out var before) || before > u.GroupId).ToList();
         foreach (var user in added)
         {
-            var (alert, reset) = await AuditAlerts.NewAdminAsync(db, user.Id, user.Username, user.GroupId, ChangedBy(entries, user.Id), now, entry: null, cancellationToken);
-            raise(alert);
+            var (alert, resets) = await AuditAlerts.NewAdminAsync(db, user.Id, user.Username, user.GroupId, ChangedBy(entries, user.Id), now, entry: null, cancellationToken);
             // It reads the whole log, so it can name a reset that the next look comes to.
-            if (reset is { } id && id > read && !state.ToldResets.Contains(id))
-            {
-                state.ToldResets.Add(id);
-            }
+            named[alert.Id] = resets;
+            raise(alert);
         }
 
         if (!caughtUp)
