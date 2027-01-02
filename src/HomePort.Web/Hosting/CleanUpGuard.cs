@@ -3,11 +3,12 @@ using HomePort.Data;
 namespace HomePort.Web.Hosting;
 
 /// <summary>
-/// Asked before old audit entries, Logbook entries and chat messages are deleted, because a server whose clock is wrong (often
+/// Asked before anything is deleted for its age (audit and Logbook entries, chat messages, HealthChecks results, sent alerts), because a server whose clock is wrong (often
 /// just after it starts) would take new ones for old, and deleting can't be undone. It keeps the time it was last asked: when
 /// the clock is more than <see cref="MaxGap"/> away from that, either way, nothing is deleted for <see cref="Wait"/>. A server
-/// that was really off for a week only cleans up a day later. The callers ask daily, and not in the <see cref="FirstRun"/>
-/// after a start.
+/// that was really off for a week only cleans up a day later. One that's never on for that long, and off for days in between,
+/// cleans up as of an earlier start: a clock that was later again at the next start, by more than a day, was right enough then.
+/// The callers ask daily, and not in the <see cref="FirstRun"/> after a start.
 /// </summary>
 internal sealed partial class CleanUpGuard(IServiceScopeFactory scopes, TimeProvider time, ILogger<CleanUpGuard> logger) : IDisposable
 {
@@ -20,8 +21,11 @@ internal sealed partial class CleanUpGuard(IServiceScopeFactory scopes, TimeProv
 
     private readonly SemaphoreSlim _one = new(1, 1);
 
-    /// <summary>Whether the clock can be trusted enough to delete by it now. When not, ask again in a day.</summary>
-    public async Task<bool> MayDeleteAsync(CancellationToken cancellationToken)
+    /// <summary>
+    /// The time to count ages from: now when the clock can be trusted, or an earlier time. Null when nothing may be deleted;
+    /// ask again in a day.
+    /// </summary>
+    public async Task<DateTime?> CountFromAsync(CancellationToken cancellationToken)
     {
         await _one.WaitAsync(cancellationToken);
         try
@@ -35,20 +39,25 @@ internal sealed partial class CleanUpGuard(IServiceScopeFactory scopes, TimeProv
                 // Never asked before: nothing to compare the clock with yet.
                 state.WaitingSince = now;
             }
+            else if (now - looked > MaxGap && state.WaitingSince is { } start && looked - start >= -ClockAhead.Slack)
+            {
+                // Off for days again before the wait was over, and the clock only went on since it began.
+                (state.CountFrom, state.WaitingSince) = (start, now);
+            }
             else if ((now - looked).Duration() > MaxGap)
             {
-                state.WaitingSince = now;
+                (state.CountFrom, state.WaitingSince) = (null, now);
                 LogWaiting(logger, looked, now);
             }
             // A little early counts: the callers' day can be a moment shorter than the clock's.
             else if (state.WaitingSince is { } since && now - since >= Wait - ClockAhead.Slack)
             {
-                state.WaitingSince = null;
+                (state.CountFrom, state.WaitingSince) = (null, null);
             }
 
             state.Looked = now;
             await settings.SaveAsync(CleanUpClock.Section, state, cancellationToken);
-            return state.WaitingSince is null;
+            return state.WaitingSince is null ? now : state.CountFrom;
         }
         finally
         {
@@ -58,7 +67,7 @@ internal sealed partial class CleanUpGuard(IServiceScopeFactory scopes, TimeProv
 
     public void Dispose() => _one.Dispose();
 
-    [LoggerMessage(EventId = 5330, Level = LogLevel.Warning, Message = "Old audit entries, Logbook entries and chat messages stay for another day: the clock was at {Before:u} when HomePort last looked and is at {Now:u} now. The server was off for a while, or its clock is or was wrong")]
+    [LoggerMessage(EventId = 5330, Level = LogLevel.Warning, Message = "Old entries (audit log, Logbook, chat, HealthChecks, sent alerts) stay for another day: the clock was at {Before:u} when HomePort last looked and is at {Now:u} now. The server was off for a while, or its clock is or was wrong")]
     private static partial void LogWaiting(ILogger logger, DateTime before, DateTime now);
 }
 
@@ -70,6 +79,9 @@ internal sealed class CleanUpClock
     /// <summary>The clock when it was last asked.</summary>
     public DateTime? Looked { get; set; }
 
-    /// <summary>Set while nothing may be deleted.</summary>
+    /// <summary>Set while nothing may be deleted by the clock as it is now.</summary>
     public DateTime? WaitingSince { get; set; }
+
+    /// <summary>While waiting: an earlier time that ages may be counted from.</summary>
+    public DateTime? CountFrom { get; set; }
 }

@@ -276,7 +276,7 @@ public sealed class AuditTests
         await SaveRetentionAsync(factory, 30);
         await SeedAsync(factory, [.. Enumerable.Range(0, AuditRetention.BatchSize * 2 + 500).Select(_ => Entry(-31, null, null, "test.old")), Entry(-29, null, null, "test.recent")]);
 
-        var deleted = await factory.QueryAsync(db => AuditRetention.PruneAsync(db, new FixedClock(Now), Cancel));
+        var deleted = await factory.QueryAsync(db => AuditRetention.PruneAsync(db, new FixedClock(Now), Now, Cancel));
 
         Assert.Equal(AuditRetention.BatchSize * 2 + 500, deleted);
         var left = await factory.QueryAsync(db => db.AuditLog.OrderBy(a => a.Id).ToListAsync(Cancel));
@@ -284,8 +284,8 @@ public sealed class AuditTests
         Assert.Equal(["1000 entry(ies) older than 30 day(s)", "1000 entry(ies) older than 30 day(s)", "500 entry(ies) older than 30 day(s)"], left.Skip(1).Select(a => a.Detail));
 
         // The 29-day-old entry goes once it passes 30 days.
-        Assert.Equal(0, await factory.QueryAsync(db => AuditRetention.PruneAsync(db, new FixedClock(Now.AddHours(12)), Cancel)));
-        Assert.Equal(1, await factory.QueryAsync(db => AuditRetention.PruneAsync(db, new FixedClock(Now.AddDays(2)), Cancel)));
+        Assert.Equal(0, await factory.QueryAsync(db => AuditRetention.PruneAsync(db, new FixedClock(Now.AddHours(12)), Now.AddHours(12), Cancel)));
+        Assert.Equal(1, await factory.QueryAsync(db => AuditRetention.PruneAsync(db, new FixedClock(Now.AddDays(2)), Now.AddDays(2), Cancel)));
     }
 
     [Fact]
@@ -302,7 +302,7 @@ public sealed class AuditTests
 
         await using (var db = new HomePortDb(options))
         {
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => AuditRetention.PruneAsync(db, new FixedClock(Now), stop.Token));
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => AuditRetention.PruneAsync(db, new FixedClock(Now), Now, stop.Token));
         }
 
         var left = await factory.QueryAsync(db => db.AuditLog.ToListAsync(Cancel));
@@ -322,10 +322,10 @@ public sealed class AuditTests
         using var factory = new HomePortFactory();
         await SeedAsync(factory, Entry(-366, null, null, "test.year"), Entry(-364, null, null, "test.kept"));
 
-        Assert.Equal(1, await factory.QueryAsync(db => AuditRetention.PruneAsync(db, new FixedClock(Now), Cancel)));
+        Assert.Equal(1, await factory.QueryAsync(db => AuditRetention.PruneAsync(db, new FixedClock(Now), Now, Cancel)));
 
         await SaveRetentionAsync(factory, 0);
-        Assert.Equal(0, await factory.QueryAsync(db => AuditRetention.PruneAsync(db, new FixedClock(Now.AddYears(5)), Cancel)));
+        Assert.Equal(0, await factory.QueryAsync(db => AuditRetention.PruneAsync(db, new FixedClock(Now.AddYears(5)), Now.AddYears(5), Cancel)));
     }
 
     [Fact]
