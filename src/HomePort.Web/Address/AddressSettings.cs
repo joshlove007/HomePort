@@ -163,6 +163,8 @@ internal sealed class AddressSettings
 
     public const int MaxFormerCookieDomains = 5;
 
+    public const int MaxKept = 10;
+
     public AddressValues Saved { get; set; } = new();
 
     public PendingAddress? Pending { get; set; }
@@ -176,8 +178,11 @@ internal sealed class AddressSettings
     /// <summary>When the last change that a token started by itself ended without being kept, for <see cref="TokenPause"/>.</summary>
     public DateTime? TokenTrialEnded { get; set; }
 
-    /// <summary>The last change somebody kept (<see cref="PendingAddress.Id"/>), so one that ended in any other way is known from one that was kept.</summary>
-    public string? Kept { get; set; }
+    /// <summary>
+    /// The last changes somebody kept (<see cref="PendingAddress.Id"/>), newest first, so one that ended in any other way is known
+    /// from one that was kept. More than one: another HomePort on this database can miss a few between two looks.
+    /// </summary>
+    public List<string> Kept { get; set; } = [];
 
     /// <summary>The saved values without a waiting change.</summary>
     [JsonIgnore]
@@ -283,6 +288,7 @@ internal sealed class AddressSettings
             settings.Saved.DropNulls();
             settings.FormerCookieDomains = [.. (settings.FormerCookieDomains ?? []).Where(domain => domain is not null)];
             settings.FormerHttp = [.. (settings.FormerHttp ?? []).Where(former => former?.Host is not null)];
+            settings.Kept = [.. (settings.Kept ?? []).Where(id => id is not null)];
             if (settings.Pending is { } pending)
             {
                 pending.Previous ??= new AddressValues();
@@ -299,8 +305,11 @@ internal sealed class AddressSettings
         }
     }
 
-    // A change that waits only ends with a whole row that says so. HomePort itself always writes Saved, and an id for Pending.
-    private static bool EndsNoWait(string json) =>
+    /// <summary>
+    /// Whether a change that waits goes on all the same: it only ends with a whole row that says so. HomePort itself always writes
+    /// Saved, and an id for Pending.
+    /// </summary>
+    internal static bool EndsNoWait(string json) =>
         !SettingsCheck.CanBeRead(Section, json) || SettingsJson.ParseObject(json)?.Any(field => field.Key.Equals(nameof(Saved), StringComparison.OrdinalIgnoreCase)) != true ||
         Parse(json).Settings.Pending is { Id.Length: 0 };
 

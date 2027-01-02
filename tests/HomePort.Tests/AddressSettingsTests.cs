@@ -587,22 +587,27 @@ public sealed class AddressSettingsTests : IDisposable
         }
     }
 
+    private static readonly string[] ResetOrders =
+        ["DTRTE", "DTRE", "DRTE", "DRE", "TRDTE", "RDTE", "RTDTE", "DTER", "DTFRTE", "DTRTFETTWT", "DRTFETTWT", "DRFETTWT", "DTFETRTWT", "DTFEWRT", "DTRTTE", "RTE", "RE", "ER"];
+
+    public static MatrixTheoryData<string, string> ResetsOverDamage => new(
+        ["reset-https, On, Testing", "reset-https, On, Off", "reset-https, Off, On", "reset-address, On, Off", "reset-address, Off, On"],
+        ["not json", "{}", """{"other":1}""", """{"formerCookieDomains":[]}""", """{"saved":{}}""", """{"saved":null}""", """{"pending":{}}"""]);
+
     /// <summary>
     /// Every order of a damaged row (D), the command (R), a look (T), the end of the time and a look (E), writes that fail from
     /// here (F) and work again (W). From the command on, https is as the command leaves it: off after <c>reset-https</c>, and
-    /// as it was before the change, which nobody kept, from the first look after <c>reset-address</c>.
+    /// as it was before the change, which nobody kept, from the first look after <c>reset-address</c>. A row that says nothing
+    /// about the change, or only half of it, reads like one with nothing to reset.
     /// </summary>
     [Theory]
-    [InlineData("reset-https", "On", "Testing")]
-    [InlineData("reset-https", "On", "Off")]
-    [InlineData("reset-https", "Off", "On")]
-    [InlineData("reset-address", "On", "Off")]
-    [InlineData("reset-address", "Off", "On")]
-    public async Task A_reset_holds_in_every_order_of_damage_looks_failing_writes_and_the_end(string command, string stateBefore, string tried)
+    [MemberData(nameof(ResetsOverDamage))]
+    public async Task A_reset_holds_in_every_order_of_damage_looks_failing_writes_and_the_end(string what, string damaged)
     {
+        var (command, stateBefore, tried) = what.Split(", ") is [var one, var two, var three] ? (one, two, three) : default;
         var (was, trying) = (Enum.Parse<HttpsState>(stateBefore), Enum.Parse<HttpsState>(tried));
         var wrong = new List<string>();
-        foreach (var order in new[] { "DTRTE", "DTRE", "DRTE", "DRE", "TRDTE", "RDTE", "RTDTE", "DTER", "DTFRTE", "DTRTFETTWT", "DRTFETTWT", "DRFETTWT", "DTFETRTWT", "DTFEWRT", "DTRTTE", "RTE", "RE", "ER" })
+        foreach (var order in ResetOrders.Where(order => damaged == "not json" || order.Contains('D')))
         {
             using var data = new TempDirectory();
             using var factory = new HomePortFactory
@@ -634,7 +639,7 @@ public sealed class AddressSettingsTests : IDisposable
                 switch (step)
                 {
                     case 'D':
-                        await DamageAsync(factory, "not json");
+                        await DamageAsync(factory, damaged);
                         break;
                     case 'R':
                         try
@@ -685,9 +690,82 @@ public sealed class AddressSettingsTests : IDisposable
             {
                 wrong.Add($"{order}: in use {inUse}, saved {saved}");
             }
+
+            // The addresses: gone after their reset (unless the row was damaged again before HomePort saw it), and what they were
+            // before the change after the other one.
+            var frames = string.Join(" ", (await RowAsync(factory)).Saved.FrameAncestors ?? []);
+            if (reset && (command == "reset-address" ? frames.Length > 0 && !order.Contains("RD", StringComparison.Ordinal) : order[0] == 'D' && !damaged.Contains("saved", StringComparison.Ordinal) && frames != "https://dash.example.com"))
+            {
+                wrong.Add($"{order}: frame sites {frames}");
+            }
         }
 
         Assert.Empty(wrong);
+    }
+
+    /// <summary>Both commands write even then, and that shows nowhere: not in the audit log, and not in a change that waits.</summary>
+    [Fact]
+    public async Task A_reset_with_nothing_to_reset_says_so_and_leaves_a_waiting_change_alone()
+    {
+        using var factory = Factory();
+        var admin = await AdminAsync(factory);
+        foreach (var command in new[] { "reset-address", "reset-https", "reset-https", "reset-address" })
+        {
+            using var output = new StringWriter();
+            Assert.Equal(0, await AdminCommands.RunAsync(AdminCommands.Parse([command])!, factory.Services, TextReader.Null, output));
+            Assert.Contains("already", output.ToString(), StringComparison.Ordinal);
+            await TickAsync(factory);
+        }
+
+        Assert.Equal(Old, Options(factory).PublicUrl);
+        Assert.Null((await SaveAsync(factory, admin, Set(new AddressValues { PublicUrl = New }))).Error);
+        var id = (await RowAsync(factory)).Pending!.Id;
+        Assert.Equal(0, await AdminCommands.RunAsync(AdminCommands.Parse(["reset-https"])!, factory.Services, TextReader.Null, TextWriter.Null));
+        await TickAsync(factory);
+        Assert.Equal((id, New), ((await RowAsync(factory)).Pending?.Id, Options(factory).PublicUrl));
+        Assert.Null(await ConfirmAsync(factory, admin, id));
+        await TickAsync(factory);
+
+        Assert.Equal(New, Options(factory).PublicUrl);
+        Assert.Empty(await factory.AuditAsync(AddressChanges.ResetAction));
+        Assert.Empty(await factory.AuditAsync(HttpsAdmin.ResetAction));
+    }
+
+    /// <summary>A second HomePort on the same data (an update that overlaps) last saw the first change waiting.</summary>
+    [Fact]
+    public async Task A_kept_change_stays_when_another_homeport_missed_that_one_and_the_next()
+    {
+        HomePortFactory Create() => new()
+        {
+            DataFolder = _data.Path,
+            Settings = Compose,
+            TestServices = services => services.AddSingleton<TimeProvider>(new ManualTimers { StoppedAt = Start })
+                .RemoveAll<ITriedSetting>().AddSingleton<RecordedHttps>().AddSingleton<ITriedSetting>(provider => provider.GetRequiredService<RecordedHttps>()),
+        };
+        using var factory = Create();
+        var admin = await AdminAsync(factory);
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            Assert.Null(await AdminWrite.RunAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), () => factory.Services.GetRequiredService<AddressChanges>().TryAsync(
+                AdminCall.ForPage(scope.ServiceProvider, admin), HttpsSettings.Section, new HttpsSettings { State = HttpsState.Testing, Port = 5862 }, "https.update", "try", "old.example.com", null, checksConnection: false, Ct), Ct));
+        }
+
+        await TickAsync(factory);
+        using var other = Create();
+        await TickAsync(other);
+        Assert.Null(await ConfirmAsync(factory, admin, (await RowAsync(factory)).Pending!.Id));
+        Confirmed.Again(factory.Services, admin);
+        Assert.Null((await SaveAsync(factory, admin, Set(new AddressValues { FrameAncestors = ["https://dash.example.com"] }))).Error);
+        Assert.Null(await ConfirmAsync(factory, admin, (await RowAsync(factory)).Pending!.Id));
+
+        Clock(other).Advance(AddressSettings.ConfirmWithin);
+        for (var look = 0; look < 3; look++)
+        {
+            await TickAsync(other);
+        }
+
+        Assert.DoesNotContain(HttpsState.Off, other.Services.GetRequiredService<RecordedHttps>().Taken.SkipWhile(state => state == HttpsState.Off));
+        Assert.Equal(HttpsState.Testing, HttpsSettings.Parse(await factory.QueryAsync(db => db.Settings.Where(s => s.Name == HttpsSettings.Section).Select(s => s.Json).SingleAsync(Ct)))!.State);
     }
 
     /// <summary>What's in use all along, not only what's saved in the end: https mustn't come back for a moment either.</summary>

@@ -300,7 +300,7 @@ internal sealed partial class AddressChanges(
         }
 
         NoteFormerHttp(settings, pending.OldPublicUrl, PublicUrlOf(options, settings), call.Now);
-        (settings.Pending, settings.Kept) = (null, pending.Id);
+        (settings.Pending, settings.Kept) = (null, [.. settings.Kept.Prepend(pending.Id).Take(AddressSettings.MaxKept)]);
         AdminAudit.Add(call, ConfirmAction, "The new address settings are kept");
         await call.Services.GetRequiredService<SettingsStore>().SaveAsync(AddressSettings.Section, settings, cancellationToken);
         return null;
@@ -338,15 +338,14 @@ internal sealed partial class AddressChanges(
         return null;
     }
 
-    /// <summary>For the <c>admin</c> command: every setting back to its Compose value, whatever is waiting. False when all were.</summary>
+    /// <summary>
+    /// For the <c>admin</c> command: every setting back to its Compose value, whatever is waiting. False when all were. It writes
+    /// the row even then: a running HomePort can know of a change that the row doesn't show any more, and only a whole row ends it.
+    /// </summary>
     public static async Task<bool> ResetAsync(AdminCall call, CancellationToken cancellationToken)
     {
         var (settings, json, state) = await AddressSettings.ReadAsync(call.Db, cancellationToken);
-        if (json is null || (state == AddressRowState.Readable && settings.Pending is null && settings.Saved.IsEmpty))
-        {
-            return false;
-        }
-
+        var already = json is null || (state == AddressRowState.Readable && !AddressSettings.EndsNoWait(json) && settings.Pending is null && settings.Saved.IsEmpty);
         // Only the five Compose settings: former cookie domains stay, since browsers still hold cookies there.
         await settings.UndoAsync(call.Db, call.Now, cancellationToken);
         var options = call.Services.GetRequiredService<HomePortOptions>();
@@ -354,9 +353,13 @@ internal sealed partial class AddressChanges(
         settings.Saved = new AddressValues();
         NoteFormerHttp(settings, before, PublicUrlOf(options, settings), call.Now);
         await call.Services.GetRequiredService<SettingsStore>().SaveAsync(AddressSettings.Section, settings, cancellationToken);
-        AdminAudit.Add(call, ResetAction, "Address and network settings back to the Compose values");
-        await call.Db.SaveChangesAsync(cancellationToken);
-        return true;
+        if (!already)
+        {
+            AdminAudit.Add(call, ResetAction, "Address and network settings back to the Compose values");
+            await call.Db.SaveChangesAsync(cancellationToken);
+        }
+
+        return !already;
     }
 
     /// <summary>Brings the values in use in line with the saved row.</summary>
@@ -383,7 +386,7 @@ internal sealed partial class AddressChanges(
             }
             else if (waiting is not null)
             {
-                _left = settings.Kept == waiting.Change.Id ? []
+                _left = settings.Kept.Contains(waiting.Change.Id) ? []
                     : [.. waiting.Change.Sections.Where(before => waiting.Known.Tried.ContainsKey(before.Section)).Select(before => (before, waiting.Known.Tried[before.Section]))];
             }
 
