@@ -182,7 +182,7 @@ public sealed class DockUnreadableGateTests : IDisposable
     [InlineData("gate")]
     public async Task Nothing_saved_after_a_repair_is_damage(string next)
     {
-        var admin = await SeedAsync($$"""{"apps":{"1":{{WholeGated()}},"2":7}}""");
+        var admin = await SeedAsync("""{"apps":{"1":""" + WholeGated() + ""","2":7}}""");
         Assert.Null(await RepairAsync(admin));
         Assert.True((await AppsAsync()) is { Damaged: false } repaired && repaired.Apps.ContainsKey(TabId) && repaired.PairAgain.ContainsKey(TabId));
         if (next == "leave")
