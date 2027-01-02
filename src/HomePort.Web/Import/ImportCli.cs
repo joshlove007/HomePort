@@ -1,5 +1,7 @@
 using HomePort.Data;
 using HomePort.Import;
+using HomePort.Integrations;
+using HomePort.Web.Homepage;
 using HomePort.Web.Hosting;
 using HomePort.Web.Mail;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -63,7 +65,9 @@ internal static class ImportCli
             var options = builder.AddHomePortHosting();
             builder.AddHomePortData(options.ResolvedDataPath, options.SecretFileFolder);
             builder.AddHomePortMail();
-            builder.Services.TryAddSingleton<HomePort.Integrations.CustomCertificateAuthority>();
+            // A mail server can be checked against the uploaded CA, as in the web app.
+            builder.Services.TryAddSingleton<CustomCertificateAuthority>();
+            builder.Services.Configure<IntegrationHttpOptions>(http => http.CustomCaPath = HomepageSetup.CustomCaPath(options));
             await using var app = builder.Build();
             await app.MigrateHomePortDataAsync();
             var since = AccessGeneration.Current;

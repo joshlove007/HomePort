@@ -86,11 +86,23 @@ public sealed class ImportCliConsoleTests
         Assert.NotEqual(afterDryRun, afterReapply);
     }
 
-    [Fact]
-    public async Task An_import_that_changes_an_admins_address_tells_the_old_one_before_it_ends()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_import_that_changes_an_admins_address_tells_the_old_one_before_it_ends(bool uploadedCa)
     {
-        await using var smtp = new SelfService.FakeSmtpServer();
+        var (authority, certificate) = SelfService.FakeSmtpServer.MakeCertificates();
+        using var disposeAuthority = authority;
+        using var disposeCertificate = certificate;
+        await using var smtp = new SelfService.FakeSmtpServer(uploadedCa ? certificate : null);
         using var data = new TempDirectory();
+        if (uploadedCa)
+        {
+            var path = Path.Combine(data.Path, "certs", "custom-ca.pem");
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            await File.WriteAllTextAsync(path, authority.ExportCertificatePem(), TestContext.Current.CancellationToken);
+        }
+
         using var organizr = new OrganizrFixture();
         string[] apply = ["import", "--db", organizr.DatabasePath, "--config", organizr.ConfigPath, "--apply"];
         var previousDataPath = Environment.GetEnvironmentVariable("HomePort__DataPath");
@@ -103,7 +115,8 @@ public sealed class ImportCliConsoleTests
                 (await db.Users.FirstAsync(u => u.GroupId == GroupLevels.Admin && u.Email != null)).Email = "before-import@example.test";
                 await new SettingsStore(db, TimeProvider.System).SaveAsync(MailSettings.Section, new MailSettings
                 {
-                    Host = "127.0.0.1", Port = smtp.Port, Security = MailSettings.SecurityNone, FromAddress = "homeport@example.test",
+                    Host = "127.0.0.1", Port = smtp.Port, FromAddress = "homeport@example.test",
+                    Security = uploadedCa ? MailSettings.SecurityStartTls : MailSettings.SecurityNone, UseCustomCertificate = uploadedCa,
                 }, TestContext.Current.CancellationToken);
             });
             Assert.Equal(0, await ImportCli.TryRunAsync(apply, TextWriter.Null));

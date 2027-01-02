@@ -1649,6 +1649,21 @@ public sealed class ShipFollowerTests : IDisposable
     }
 
     [Fact]
+    public async Task An_admins_address_is_put_back_by_who_asked_for_it_and_not_by_a_sync()
+    {
+        var boss = await AccountAsync("boss", GroupLevels.Admin, _bossId, "old.boss@example.com");
+        Assert.Null(await TurnOnAsync(boss));
+        await ReadAsync();
+        Assert.Equal("boss@example.com", (await UserAsync(boss.Id)).Email);
+
+        Assert.Null(await TurnOffAsync(boss, await UndoRowsAsync()));
+
+        Assert.Equal("old.boss@example.com", (await UserAsync(boss.Id)).Email);
+        var who = await _test.WithDbAsync(db => db.AuditLog.Where(a => a.Action == AdminEmailChanges.Action).OrderBy(a => a.Id).Select(a => a.Username).ToListAsync(Ct));
+        Assert.Equal([null, "boss"], who);
+    }
+
+    [Fact]
     public async Task Put_back_as_before_does_that_and_leaves_who_ship_blocked_disabled()
     {
         var alex = Family("alexandra", "new@example.com");
@@ -1891,7 +1906,7 @@ public sealed class ShipFollowerTests : IDisposable
     }
 
     private Task<List<ShipUndoRow>> UndoRowsAsync() => _test.WithDbAsync(async db =>
-        await ShipSwitch.UndoAsync(db, await db.Groups.AsNoTracking().ToListAsync(Ct), new HashSet<int>(), Now, false, Ct));
+        await ShipSwitch.UndoAsync(db, await db.Groups.AsNoTracking().ToListAsync(Ct), new HashSet<int>(), Now, by: null, Ct));
 
     private async Task<AdminError?> TurnOffAsync(User user, List<ShipUndoRow>? rows)
     {
