@@ -794,6 +794,14 @@ internal static class AppAddresses
         Uri.TryCreate(url, UriKind.Absolute, out var uri) && GateSettings.NormalizeHostName(uri.HostName()) == app.Host &&
         (app.PathPrefix is null || GatePathPrefix.IsUnder(uri.AbsolutePath, app.PathPrefix));
 
+    /// <summary>
+    /// Whether <paramref name="app"/> is what the gate has for <paramref name="tab"/>: the app made for it, or one for the host its address
+    /// opens, whoever added that and on any port. One that's switched off counts too, since it's there again once it's on. For everything
+    /// that asks whose app on the gate a tab goes through.
+    /// </summary>
+    internal static bool Serves(GatedApp app, Tab tab) => app.TabId == tab.Id ||
+        (app.PathPrefix is null && Uri.TryCreate(tab.Url?.Trim(), UriKind.Absolute, out var uri) && GateSettings.NormalizeHostName(uri.HostName()) == GateSettings.NormalizeHostName(app.Host));
+
     private static string Describe(GatedApp app, Tab tab, IEnumerable<string>? changed) =>
         AdminAudit.Describe("Gated app", app.Id, Shown(app), changed) + $" (for tab \"{tab.Name}\")";
 

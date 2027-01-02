@@ -157,7 +157,7 @@ Still refused for High-risk changes, so use a plan:
 - tab and category order, homepage, announcements, and every other area, which keep needing their scopes.
 
 Trust only waives approval. What `gate:write` already allows without it (turning an app off or deleting it, TLS
-verification, maintenance) works as before, except that turning off or deleting the gate app of a docked tab needs approval, as
+verification) works as before, except that turning off or deleting the gate app of a docked tab needs approval, as
 switching off its Dock pairing does. A tab whose app has to [pair again](docking.md#when-the-docked-apps-cant-be-read) counts as
 docked in all of this, and so does every one that may be docked while that can't be read. Turning trust off also stops requests already on their way.
 

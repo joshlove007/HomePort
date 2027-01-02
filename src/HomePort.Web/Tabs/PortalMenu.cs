@@ -141,7 +141,7 @@ internal sealed partial class PortalMenu
 
     /// <summary>Why the tab isn't shown in its frame now, for a docked app or one that was docked through the gate.</summary>
     public string? PauseFor(MenuTab tab) => WereGated.Contains(tab.Tab.Id) && tab.Kind == TabKind.Iframe
-        ? Caller.Meets(GroupLevels.Admin) ? Dock.DockGate.PairAgain : Dock.DockGate.SetUpAgain
+        ? !Caller.Meets(GroupLevels.Admin) ? Dock.DockGate.SetUpAgain : Docks.HasMoved(tab.Tab.Id) ? Dock.DockGate.Moved : Dock.DockGate.PairAgain
         : DockFor(tab)?.Pause;
 
     private readonly Dictionary<int, Dock.DockedTab?> _docked = [];
@@ -218,11 +218,12 @@ internal sealed partial class PortalMenu
         var variables = TabUrlContext.For(http, user, groupName);
         var docks = await Dock.DockApps.LoadAsync(db, settingsStore, cancellationToken);
 
-        var leftDocks = docks.Damaged ? await Dock.DockApps.LeftAsync(db, settingsStore, cancellationToken) : docks;
+        var options = http.RequestServices.GetRequiredService<Hosting.HomePortOptions>();
+        var leftDocks = docks.Damaged ? await Dock.DockApps.LeftAsync(db, settingsStore, options, cancellationToken) : docks;
         var wereDocked = tabs.Where(leftDocks.WasDocked).Select(tab => tab.Id).ToHashSet();
         var wereGated = tabs.Select(tab => tab.Id).Where(leftDocks.WasGated).ToHashSet();
 
-        var publicUrl = http.RequestServices.GetRequiredService<Hosting.HomePortOptions>().PublicUrl;
+        var publicUrl = options.PublicUrl;
 
         var logger = http.RequestServices.GetRequiredService<ILogger<PortalMenu>>();
 

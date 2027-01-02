@@ -65,7 +65,8 @@ still restore a backup from before. Until it's repaired:
 
 - No app can be docked or undocked. A tab that may have been docked opens in a docked tab's frame with nothing allowed.
 - A tab's app on the gate stays as it is, whatever is done with the tab. It only follows who sees the tab, and neither it nor the tab
-  can be deleted. A tab in a frame with an app of its own there is paused, with a link to open it in a new window.
+  can be deleted. An app added on the Gate page counts as the tab's when it's for the host the tab opens. A tab in a frame that may
+  have been docked through the gate is paused, with a link to open it in a new window.
 - A trusted token needs an approval to delete a tab or change an app on the gate. After the repair that stays so for each tab whose app
   has to pair again.
 
@@ -78,8 +79,11 @@ approval, then HomePort's check that the app lets it show its pages.
 Until then the app is allowed nothing. Its tab keeps its place, on the front door too, and links to a page of the app
 (`/tab/SHIP?at=/people`) go on working; search, sections, cards and badges come back with the pairing. **Leave the rest as ordinary
 tabs** stops the page from naming those you don't want to dock. It never includes an app that came through the gate: its tab stays
-paused and its app stays on the gate until you pair it again, or choose **Undock** next to it. An undocked one is an ordinary tab, and
-its app leaves the gate the next time the tab is saved without an address there.
+paused and its app stays on the gate until you pair it again, or choose **Undock** next to it. An undocked one is an ordinary tab. The
+app HomePort made for it leaves the gate the next time the tab is saved without an address there; one added on the Gate page stays.
+
+When nothing says which tabs were docked, every tab in a frame is named, except those that open HomePort's own pages. An ordinary one
+behind the gate is then paused too until you choose **Undock**, since HomePort can't tell it from a docked one.
 
 ## Later
 
@@ -280,6 +284,8 @@ Rigging then shows "Docked in HomePort (proxied)".
   cookies or it breaks: Rigging needs `__Host-rigging*`, `rigging_theme` and `.AspNetCore.Antiforgery.*`. That keeps the cookies HomePort sets for other
   apps from its server, though its pages can still read the Plex and Jellyfin sign-in cookies HomePort puts on the
   shared domain; only no shared cookie domain keeps those from it entirely.
+- When a tab docked through the app HomePort made for it on the gate gets another address, it's paused and that app stays on the gate
+  until you choose **Pair again** or **Undock** on the Tabs page. The tab editor says so before you save.
 - Turning the gate off, or disabling or removing the app's gate entry, undocks the tab until you pair it again. So
   does HomePort finding that something other than its gate answers the app's address. HomePort proves the gate is in
   the public path at pairing and on **Check again**; a timeout or network failure pauses the tab until a later check

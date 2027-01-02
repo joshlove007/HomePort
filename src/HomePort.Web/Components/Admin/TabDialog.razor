@@ -44,7 +44,7 @@
                         </label>
                     </MoreChoices>
                 </TabOpensChoice>
-                <DockSection @ref="_dockSection" Tab="Tab" IsAdmin="IsAdmin" Detect="true" Show="DockedAnswer" Detected="DockDetected" DockedChanged="docked => _docked = docked"
+                <DockSection @ref="_dockSection" Tab="Tab" IsAdmin="IsAdmin" Detect="true" Show="DockedAnswer" Detected="DockDetected" DockedChanged="DockedChanged"
                              Changed="StateHasChanged" Saved="DockSavedAsync" ActionChanged="action => _dockAction = action" Fixed="ChooseDocked"
                              LookChanged="look => _look = look" Returning="Returning" PairAgain="PairAgain" />
 
@@ -92,6 +92,12 @@
                                             <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Primary" OnClick="ChooseDocked">Dock it</MudButton>
                                         }
                                     </div>
+                                }
+                                @if (LeavesItsGate)
+                                {
+                                    <MudAlert Severity="Severity.Warning" Variant="Variant.Text" Dense="true" Class="mt-1" role="status">
+                                        This tab was docked through its app on the gate, at @_gatedDock!.Origin. At another address it's paused, and that app stays on the gate, until an Admin pairs it again or undocks it on the Tabs page.
+                                    </MudAlert>
                                 }
                                 @if (MixedContent)
                                 {
@@ -400,6 +406,18 @@
     private HomePort.Web.Dock.DockManifest? _dockFound;
     private bool _dockChosen;
 
+    // Its pairing through its own app on the gate, also while the tab opens another way.
+    private HomePort.Web.Dock.DockApp? _gatedDock;
+
+    private bool LeavesItsGate => _gatedDock is not null && Tab.Type == TabType.Iframe && !HomePort.Web.Dock.DockApps.Applies(Tab, _gatedDock);
+
+    private void DockedChanged(bool docked)
+    {
+        // Undocked here: nothing is left of it.
+        _gatedDock = _docked && !docked ? null : _gatedDock;
+        _docked = docked;
+    }
+
     private bool DockedAnswer => _docked || (_dockChosen && _dockFound is not null);
 
     // "Docked" is picked but not paired: saving would make an ordinary tab with frame settings the editor isn't showing.
@@ -650,6 +668,8 @@
                 .FirstOrDefaultAsync(a => a.TabId == Tab.Id);
             if (_managed is { } app)
             {
+                var docks = await HomePort.Web.Dock.DockApps.LoadAsync(scope.ServiceProvider.GetRequiredService<SettingsStore>(), CancellationToken.None);
+                _gatedDock = docks.Apps.GetValueOrDefault(Tab.Id) is { Gated: true } gated ? gated : null;
                 // The editor starts from the app as it is, so saving without touching these changes nothing.
                 Address.Request.OwnAddress = true;
                 Address.Request.StripPrefix = app.StripPathPrefix;

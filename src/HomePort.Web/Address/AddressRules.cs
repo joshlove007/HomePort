@@ -220,7 +220,7 @@ internal static class AddressRules
         }
 
         var docked = (await db.Tabs.AsNoTracking().ToListAsync(cancellationToken))
-            .Where(tab => docks.StateOf(tab) is DockState.Docked or DockState.Waits or DockState.WaitsOnGate)
+            .Where(tab => docks.StateOf(tab) is DockState.Docked or DockState.Waits or DockState.WaitsOnGate && DockSites.CouldDock(options, tab.Url))
             .Select(tab => (tab.Name, Host: Uri.TryCreate(tab.Url?.Trim(), UriKind.Absolute, out var opens) ? GateSettings.NormalizeHostName(opens.HostName()) : string.Empty))
             .Where(tab => tab.Host.Length > 0)
             .ToList();

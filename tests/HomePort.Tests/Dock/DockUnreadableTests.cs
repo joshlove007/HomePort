@@ -201,7 +201,7 @@ public sealed class DockUnreadableTests : IDisposable
         page = await PageAsync("/admin/tabs");
         Assert.DoesNotContain("hp-unreadable-tabs-dock", page, StringComparison.Ordinal);
         Assert.Contains("These have to pair with HomePort again:", page, StringComparison.Ordinal);
-        names[1] += " Undock";
+        names[1] += " Pair again Undock";
         Assert.Equal(names, Waiting(page));
 
         // One that's undocked, or whose tab goes, isn't named any more.
@@ -220,7 +220,7 @@ public sealed class DockUnreadableTests : IDisposable
         Assert.Null(await InScopeAsync(services => DockConnect.LeaveUnpairedAsync(Confirmed.Call(services, admin), [1, 3], Ct)));
         Assert.Equal([1, 3], (await AppsAsync()).Apps.Keys.Order());
         page = await PageAsync("/admin/tabs");
-        Assert.Equal(["Three, paused and kept on the gate Undock"], Waiting(page));
+        Assert.Equal(["Three, paused and kept on the gate Pair again Undock"], Waiting(page));
         Assert.DoesNotContain("Leave the rest", page, StringComparison.Ordinal);
         // One is docked, and the one that waits isn't said to be.
         Assert.Single(System.Text.RegularExpressions.Regex.Matches(page, ">Docked<"));

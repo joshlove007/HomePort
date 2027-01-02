@@ -82,7 +82,7 @@ public sealed class DockApp
     public bool LastCheckLeftOut { get; set; }
 }
 
-/// <summary>Whether a tab is docked, was, or nobody can tell (<see cref="DockApps.StateOf"/>).</summary>
+/// <summary>Whether a tab is docked, was, or nobody can tell (<see cref="DockApps.StateOf"/>), the strictest last.</summary>
 internal enum DockState
 {
     /// <summary>An ordinary tab.</summary>
@@ -111,6 +111,10 @@ public sealed class DockPairAgain
 
     /// <summary>It was docked through the gate.</summary>
     public bool Gated { get; set; }
+
+    /// <summary>It was docked through its own app on the gate, and the tab opens another address now. Never saved: it goes by the tab.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool Moved { get; set; }
 }
 
 /// <summary>
@@ -150,8 +154,8 @@ public sealed class DockApps : ReadableWhenDamaged
     // Apps that don't say whether they came through the gate.
     private readonly HashSet<int> _gateUnknown = [];
 
-    // While they can't be read: the tabs with an app of their own on the gate. Null when that wasn't looked up.
-    private HashSet<int>? _ownApps;
+    // While they can't be read: the apps on the gate. Null when that wasn't looked up.
+    private List<GatedApp>? _gate;
 
     /// <summary>While they can't be read: nobody can tell which tabs were docked.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
@@ -281,24 +285,23 @@ public sealed class DockApps : ReadableWhenDamaged
     }
 
     /// <summary>
-    /// The docked apps, and in <see cref="PairAgain"/> also a tab in a frame that has an app of its own on the gate while its entry is for
-    /// another address. Not for saving: <see cref="UpdateAsync"/> reads its own.
+    /// The docked apps, and in <see cref="PairAgain"/> also a tab in a frame that was docked through its own app on the gate and opens
+    /// another address now: that app stays there until an Admin pairs or undocks the tab. Not for saving: <see cref="UpdateAsync"/> reads its own.
     /// </summary>
     internal static async Task<DockApps> LoadAsync(HomePortDb db, SettingsStore settings, CancellationToken cancellationToken)
     {
         var apps = await LoadAsync(settings, cancellationToken);
         if (apps.Damaged)
         {
-            apps._ownApps = await db.GatedApps.Where(app => app.TabId != null).Select(app => app.TabId!.Value).ToHashSetAsync(cancellationToken);
+            apps._gate = await db.GatedApps.AsNoTracking().ToListAsync(cancellationToken);
         }
 
-        if (apps.Apps.Count > 0)
+        if (apps.Apps.Where(entry => entry.Value.Gated).Select(entry => entry.Key).ToList() is { Count: > 0 } ids)
         {
-            var ids = apps.Apps.Keys.ToList();
             var tabs = await db.Tabs.AsNoTracking().Where(tab => ids.Contains(tab.Id) && tab.Type == Data.TabType.Iframe && db.GatedApps.Any(app => app.TabId == tab.Id)).ToListAsync(cancellationToken);
             foreach (var tab in tabs.Where(tab => !Applies(tab, apps.Apps[tab.Id])))
             {
-                apps.PairAgain[tab.Id] = new() { Gated = true };
+                apps.PairAgain[tab.Id] = new() { Gated = true, Moved = true };
             }
         }
 
@@ -313,7 +316,7 @@ public sealed class DockApps : ReadableWhenDamaged
     {
         if (Damaged)
         {
-            return tab.Type == Data.TabType.Iframe || _ownApps?.Contains(tab.Id) != false ? DockState.Unknown : DockState.Kept;
+            return tab.Type == Data.TabType.Iframe || _gate?.Exists(app => Gate.Proxy.AppAddresses.Serves(app, tab)) != false ? DockState.Unknown : DockState.Kept;
         }
 
         if (PairAgain.TryGetValue(tab.Id, out var again))
@@ -322,6 +325,13 @@ public sealed class DockApps : ReadableWhenDamaged
         }
 
         return !Apps.TryGetValue(tab.Id, out var app) ? DockState.None : Applies(tab, app) ? DockState.Docked : DockState.Kept;
+    }
+
+    /// <summary>The same for <paramref name="app"/> on the gate: the strictest of the tabs it serves, <see cref="DockState.None"/> without any.</summary>
+    internal static async Task<DockState> StateBehindAsync(HomePortDb db, SettingsStore settings, GatedApp app, CancellationToken cancellationToken)
+    {
+        var served = (await db.Tabs.AsNoTracking().ToListAsync(cancellationToken)).FindAll(tab => Gate.Proxy.AppAddresses.Serves(app, tab));
+        return served.Count == 0 ? DockState.None : served.Max((await LoadAsync(db, settings, cancellationToken)).StateOf);
     }
 
     /// <summary>It's for an Admin to pair it again or not, so until then nothing about it changes without one.</summary>
@@ -347,7 +357,7 @@ public sealed class DockApps : ReadableWhenDamaged
             .Select(same => (same.Key, same.Select(tab => tab.Name).ToList()))];
 
     /// <summary>The docked apps, and while they can't be read, what's left of them for saying what happens to each tab.</summary>
-    internal static async Task<DockApps> LeftAsync(HomePortDb db, SettingsStore settings, CancellationToken cancellationToken)
+    internal static async Task<DockApps> LeftAsync(HomePortDb db, SettingsStore settings, Hosting.HomePortOptions options, CancellationToken cancellationToken)
     {
         var apps = await LoadAsync(db, settings, cancellationToken);
         if (!apps.Damaged)
@@ -356,20 +366,20 @@ public sealed class DockApps : ReadableWhenDamaged
         }
 
         var left = await settings.GetToRepairAsync<DockApps>(Section, cancellationToken);
-        await left.SettleAsync(db, cancellationToken);
+        await left.SettleAsync(db, options, cancellationToken);
         return left;
     }
 
     /// <summary>
     /// Goes by the tabs and the gate for what the stored ones don't say: every tab in a frame may have been docked when nobody can
-    /// tell, and one in a frame with an app of its own on the gate was docked through it, since nothing else makes one.
+    /// tell, and one in a frame with an app of its own on the gate was docked through it, since nothing else makes one. Behind an app
+    /// that somebody added on the Gate page, it counts as docked through that when nobody can tell whether it was.
     /// </summary>
-    internal async Task SettleAsync(HomePortDb db, CancellationToken cancellationToken)
+    internal async Task SettleAsync(HomePortDb db, Hosting.HomePortOptions options, CancellationToken cancellationToken)
     {
         var tabs = await db.Tabs.AsNoTracking().ToListAsync(cancellationToken);
-        var gate = await db.GatedApps.AsNoTracking().Select(app => new { app.TabId, app.Host, app.PathPrefix }).ToListAsync(cancellationToken);
+        var gate = await db.GatedApps.AsNoTracking().ToListAsync(cancellationToken);
         var own = gate.Where(app => app.TabId is not null).Select(app => app.TabId!.Value).ToHashSet();
-        var hosts = gate.Where(app => app.PathPrefix is null).Select(app => app.Host).ToHashSet(StringComparer.OrdinalIgnoreCase);
         PairAgain = PairAgain.Where(entry => tabs.Exists(tab => tab.Id == entry.Key)).ToDictionary();
         foreach (var tab in tabs)
         {
@@ -381,7 +391,7 @@ public sealed class DockApps : ReadableWhenDamaged
                 PairAgain[tab.Id] = new() { Gated = other.Gated };
             }
 
-            if (TabsUnknown && frame && !Apps.ContainsKey(tab.Id))
+            if (TabsUnknown && frame && !Apps.ContainsKey(tab.Id) && DockSites.CouldDock(options, tab.Url))
             {
                 PairAgain.TryAdd(tab.Id, new());
             }
@@ -393,8 +403,7 @@ public sealed class DockApps : ReadableWhenDamaged
 
             if (PairAgain.TryGetValue(tab.Id, out var again))
             {
-                again.Gated |= own.Contains(tab.Id) || (_gateUnknown.Contains(tab.Id) && Uri.TryCreate(tab.Url?.Trim(), UriKind.Absolute, out var address) &&
-                    hosts.Contains(Gate.GateSettings.NormalizeHostName(address.HostName())));
+                again.Gated |= own.Contains(tab.Id) || ((TabsUnknown || _gateUnknown.Contains(tab.Id)) && gate.Exists(app => Gate.Proxy.AppAddresses.Serves(app, tab)));
             }
         }
 
@@ -402,10 +411,10 @@ public sealed class DockApps : ReadableWhenDamaged
     }
 
     /// <summary>Who has to pair again, by the app's name, or the tab's and its address when that can't be read.</summary>
-    internal List<(int TabId, string Name, bool Gated)> ToPairAgain(IEnumerable<Data.Tab> tabs) =>
+    internal List<(int TabId, string Name, bool Gated, bool Moved)> ToPairAgain(IEnumerable<Data.Tab> tabs) =>
         [.. tabs.Where(tab => PairAgain.TryGetValue(tab.Id, out var app) && (app.Gated || tab.Type == Data.TabType.Iframe)).Select(tab => (tab.Id,
             PairAgain[tab.Id].Name is { Length: > 0 } name ? name.Equals(tab.Name, StringComparison.OrdinalIgnoreCase) ? name : $"{name} (the tab {tab.Name})" : $"the tab {tab.Name} ({tab.Url})",
-            PairAgain[tab.Id].Gated))];
+            PairAgain[tab.Id].Gated, PairAgain[tab.Id].Moved))];
 
     /// <summary>
     /// Was docked, or may have been, as far as anybody can tell now (<see cref="LeftAsync"/>): then it stays where docked tabs are and
@@ -420,6 +429,9 @@ public sealed class DockApps : ReadableWhenDamaged
     /// an Admin undocks it.
     /// </summary>
     internal bool WasGated(int tabId) => PairAgain.GetValueOrDefault(tabId) is { Gated: true };
+
+    /// <summary>It was, and it opens another address now (<see cref="DockPairAgain.Moved"/>).</summary>
+    internal bool HasMoved(int tabId) => PairAgain.GetValueOrDefault(tabId) is { Moved: true };
 
     public static Task<DockApps> LoadAsync(SettingsStore settings, CancellationToken cancellationToken) =>
         settings.GetAsync<DockApps>(Section, cancellationToken);
@@ -494,7 +506,10 @@ public sealed class DockApps : ReadableWhenDamaged
     {
         if (PairAgain.Count == 0)
         {
-            return false;
+            // The last one went: the next time something can't be read says for itself what's known.
+            var unsure = PairAgainUnsure;
+            PairAgainUnsure = false;
+            return unsure;
         }
 
         var ids = PairAgain.Keys.ToList();

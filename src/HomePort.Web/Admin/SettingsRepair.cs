@@ -83,7 +83,7 @@ internal static class SettingsRepair
 
         if (left is Dock.DockApps docks)
         {
-            await docks.SettleAsync(call.Db, cancellationToken);
+            await docks.SettleAsync(call.Db, call.Services.GetRequiredService<Hosting.HomePortOptions>(), cancellationToken);
         }
 
         // There's no form here to type a key again, so it stays without an address until an Admin enters both.

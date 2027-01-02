@@ -19,7 +19,7 @@ public sealed class DockUnreadableGateTests : IDisposable
 {
     private const int TabId = 1;
 
-    private readonly HomePortFactory _factory = new() { Settings = [("HomePort:PublicUrl", "https://home.example.com")] };
+    private readonly HomePortFactory _factory = new() { Settings = [("HomePort:PublicUrl", "https://home.example.com"), ("HomePort:AdditionalHosts:0", "other-name.example.com")] };
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -57,7 +57,7 @@ public sealed class DockUnreadableGateTests : IDisposable
     [InlineData("""{"apps":{"1":{"origin":"https://one.example.com","grants":7,"gated":true}}}""")]
     [InlineData("""{"apps":{"1":WHOLE,"2":7}}""")]
     [InlineData("""{"apps":{"1":OTHER,"2":7}}""")]
-    [InlineData("""{"apps":{"1":OTHER}}""")]
+    [InlineData("""{"apps":{"1":MOVED}}""")]
     [InlineData("""{"apps":{"1":GATED,"01":ENTRY}}""")]
     [InlineData("""{"apps":{"1":GATED},"Apps":{"2":ENTRY}}""")]
     [InlineData("""{"apps":{"1":{"\ud800":1}}}""")]
@@ -71,7 +71,7 @@ public sealed class DockUnreadableGateTests : IDisposable
     public async Task What_came_through_the_gate_stays_there_and_paused_until_its_paired(string stored)
     {
         var admin = await SeedAsync(stored.Replace("ENTRY", Entry(), StringComparison.Ordinal).Replace("OTHER", Entry("other"), StringComparison.Ordinal)
-            .Replace("WHOLE", WholeGated(), StringComparison.Ordinal)
+            .Replace("WHOLE", WholeGated(), StringComparison.Ordinal).Replace("MOVED", WholeGated("other"), StringComparison.Ordinal)
             .Replace("GATED", Entry()[..^1] + ",\"gated\":true}", StringComparison.Ordinal));
         var gate = await GateAsync();
         await PausedAsync();
@@ -280,6 +280,166 @@ public sealed class DockUnreadableGateTests : IDisposable
         Assert.DoesNotContain("dock the same app", await client.GetStringAsync(new Uri("/admin/tabs", UriKind.Relative), Ct), StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// An app somebody added on the Gate page serves the tab by its host. When nobody can tell which tabs were docked, or whether this one
+    /// was through the gate, it's treated as if it was.
+    /// </summary>
+    [Theory]
+    [InlineData("""{"apps":5}""")]
+    [InlineData("{")]
+    [InlineData("""{"apps":{"x":{}}}""")]
+    [InlineData("""{"apps":{"2":7},"Apps":{}}""")]
+    [InlineData("""{"apps":{"1":null}}""")]
+    public async Task An_app_added_on_the_Gate_page_counts_as_the_tabs(string stored)
+    {
+        var admin = await SeedAsync(stored, byHand: true);
+        await _factory.UpdateAsync(async db =>
+        {
+            (await db.Tabs.SingleAsync(Ct)).Url = "https://ONE.example.com:443/";
+            await db.SaveChangesAsync(Ct);
+        });
+        await PausedAsync();
+        Assert.Equal(409, (await DeleteGateAsync(admin))?.Status);
+
+        Assert.Null(await RepairAsync(admin));
+        await PausedAsync();
+        Assert.Null(await LeaveAsync(admin, TabId));
+        await PausedAsync();
+
+        Assert.Null(await InScopeAsync(services => DockConnect.UndockAsync(services, admin, TabId, Ct)));
+        Assert.Empty((await AppsAsync()).PairAgain);
+        Assert.Null(await DeleteGateAsync(admin));
+    }
+
+    /// <summary>While the docked apps say whose they are, an ordinary tab in a frame behind the gate stays one.</summary>
+    [Fact]
+    public async Task An_ordinary_tab_behind_the_gate_isnt_paused_when_the_tabs_are_known()
+    {
+        var admin = await SeedAsync("""{"apps":{"2":7}}""", byHand: true);
+        await SecondTabAsync();
+        Assert.Null(await RepairAsync(admin));
+        Assert.Equal([2], (await AppsAsync()).PairAgain.Keys);
+    }
+
+    [Theory]
+    [InlineData(1, "elsewhere.example.com", null, "https://one.example.com/", true)]
+    [InlineData(1, "home.example.com", "/one", "https://one.example.com/", true)]
+    [InlineData(null, "one.example.com", null, "https://one.example.com/", true)]
+    [InlineData(null, "one.example.com", null, " https://ONE.example.com:8443/page", true)]
+    [InlineData(2, "one.example.com", null, "https://one.example.com/", true)]
+    [InlineData(null, "one.example.com", "/one", "https://one.example.com/one", false)]
+    [InlineData(null, "one.example.com", null, "http://192.0.2.3/", false)]
+    [InlineData(null, "one.example.com", null, "https://one.example.com.evil.example/", false)]
+    [InlineData(null, "one.example.com", null, "/speedtest", false)]
+    [InlineData(null, "one.example.com", null, null, false)]
+    public void Which_app_on_the_gate_serves_a_tab(int? tabId, string host, string? prefix, string? url, bool serves) =>
+        Assert.Equal(serves, AppAddresses.Serves(
+            new GatedApp { Host = host, PathPrefix = prefix, TabId = tabId, BackendUrl = "http://192.0.2.3/", Enabled = false }, new Tab { Id = 1, Name = "One", Url = url }));
+
+    /// <summary>Docked without the gate, then in this window with an address of its own, then in a frame again: docked as it was.</summary>
+    [Fact]
+    public async Task A_tab_docked_without_the_gate_comes_back_from_this_window_as_it_was()
+    {
+        var admin = await SeedAsync("""{"apps":{"1":ENTRY}}""".Replace("ENTRY", Entry(), StringComparison.Ordinal));
+        await _factory.UpdateAsync(async db =>
+        {
+            var tab = await db.Tabs.SingleAsync(Ct);
+            (tab.Type, tab.SameWindow, tab.Url) = (TabType.NewWindow, true, "https://one.portal.example.com/");
+            var app = await db.GatedApps.SingleAsync(Ct);
+            (app.Host, app.BackendUrl) = ("one.portal.example.com", "https://one.example.com/");
+            await db.SaveChangesAsync(Ct);
+        });
+
+        Assert.Null((await SaveAsync(admin, tab => (tab.Type, tab.SameWindow) = (TabType.Iframe, false))).Error);
+        Assert.Null(await GateAsync());
+        using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync("back", GroupLevels.Admin));
+        Assert.Contains("data-dock-origin=\"https://one.example.com\"", await client.GetStringAsync(new Uri("/tab/One", UriKind.Relative), Ct), StringComparison.Ordinal);
+    }
+
+    /// <summary>It opens another address than the one it was docked at through its app on the gate: the pages say so, and what to do.</summary>
+    [Fact]
+    public async Task A_gated_tab_that_moved_is_paused_and_says_why()
+    {
+        var admin = await SeedAsync("""{"apps":{"1":MOVED}}""".Replace("MOVED", WholeGated("other"), StringComparison.Ordinal));
+        using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync("moved", GroupLevels.Admin));
+        Assert.Contains("opens another address now", WebUtility.HtmlDecode(await client.GetStringAsync(new Uri("/tab/One", UriKind.Relative), Ct)), StringComparison.Ordinal);
+        var page = WebUtility.HtmlDecode(await client.GetStringAsync(new Uri("/admin/tabs", UriKind.Relative), Ct));
+        Assert.Contains("It was docked through its app on the gate and opens another address now.", page, StringComparison.Ordinal);
+        Assert.Contains("aria-label=\"Pair again the tab One (https://one.example.com/)\"", page, StringComparison.Ordinal);
+        Assert.Contains("aria-label=\"Undock the tab One (https://one.example.com/)\"", page, StringComparison.Ordinal);
+
+        Assert.Null(await InScopeAsync(services => DockConnect.UndockAsync(services, admin, TabId, Ct)));
+        Assert.DoesNotContain("another address now", await client.GetStringAsync(new Uri("/admin/tabs", UriKind.Relative), Ct), StringComparison.Ordinal);
+    }
+
+    /// <summary>A whole entry for another address than the tab opens says nothing about the tab, so it doesn't stay behind a repair.</summary>
+    [Fact]
+    public async Task A_whole_entry_for_another_address_has_to_pair_again_too()
+    {
+        var admin = await SeedAsync("""{"apps":{"1":OTHER,"2":7}}""".Replace("OTHER", Entry("other"), StringComparison.Ordinal), gate: false);
+        Assert.Null(await RepairAsync(admin));
+        var apps = await AppsAsync();
+        Assert.Empty(apps.Apps);
+        Assert.False(apps.PairAgain[TabId].Gated);
+    }
+
+    /// <summary>Once the last of them is left or undocked, a later damage that does say which tabs is told as that.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Not_knowing_which_tabs_were_docked_ends_with_the_last_one(bool leave)
+    {
+        var admin = await SeedAsync("{", gate: false);
+        Assert.Null(await RepairAsync(admin));
+        Assert.True((await AppsAsync()).PairAgainUnsure);
+        Assert.Null(leave ? await LeaveAsync(admin, TabId) : await InScopeAsync(services => DockConnect.UndockAsync(services, admin, TabId, Ct)));
+        Assert.False((await AppsAsync()).PairAgainUnsure);
+    }
+
+    /// <summary>HomePort's own pages and address, or an address with variables, can't have been docked, so they don't wait for a pairing.</summary>
+    [Theory]
+    [InlineData("/speedtest")]
+    [InlineData("https://home.example.com/speedtest")]
+    [InlineData("https://HOME.example.com:8443/")]
+    [InlineData("https://other-name.example.com/")]
+    [InlineData("https://{username}.example.com/")]
+    public async Task HomePorts_own_pages_dont_wait_for_a_pairing(string url)
+    {
+        var admin = await SeedAsync("""{"apps":5}""", gate: false);
+        await SecondTabAsync();
+        await _factory.UpdateAsync(async db =>
+        {
+            (await db.Tabs.SingleAsync(tab => tab.Id == 2, Ct)).Url = url;
+            await db.SaveChangesAsync(Ct);
+        });
+        Assert.Null(await RepairAsync(admin));
+        Assert.Equal([TabId], (await AppsAsync()).PairAgain.Keys);
+    }
+
+    /// <summary>A tab that waits doesn't keep HomePort's own address from being saved.</summary>
+    [Fact]
+    public async Task A_waiting_tab_at_HomePorts_address_doesnt_take_it()
+    {
+        await SeedAsync("""{"apps":{},"pairAgain":{"1":{"name":"One","gated":false}}}""", gate: false);
+        foreach (var (url, free) in new[] { ("https://home.example.com/speedtest", true), ("https://new.example.com/", false) })
+        {
+            await _factory.UpdateAsync(async db =>
+            {
+                (await db.Tabs.SingleAsync(Ct)).Url = url;
+                await db.SaveChangesAsync(Ct);
+            });
+            var check = await InScopeAsync(services => HomePort.Web.Address.AddressRules.CheckAsync(services, services.GetRequiredService<HomePortOptions>(),
+                new HomePort.Web.Address.AddressValues { PublicUrl = free ? "https://home.example.com" : "https://new.example.com" }, null, null, Ct));
+            Assert.Equal(free, !check.Errors.ContainsKey(HomePort.Web.Address.AddressRules.PublicUrlField));
+        }
+    }
+
+    private Task<AdminError?> DeleteGateAsync(CurrentUser admin) => InScopeAsync(async services =>
+    {
+        var db = services.GetRequiredService<HomePortDb>();
+        return await GateAdmin.DeleteAppAsync(db, admin, TimeProvider.System, (await db.GatedApps.SingleAsync(Ct)).Id);
+    });
+
     private Task<AdminError?> LeaveAsync(CurrentUser admin, params int[] shown) =>
         InScopeAsync(services => DockConnect.LeaveUnpairedAsync(Confirmed.Call(services, admin), shown, Ct));
 
@@ -321,7 +481,7 @@ public sealed class DockUnreadableGateTests : IDisposable
         return result;
     });
 
-    private async Task<CurrentUser> SeedAsync(string stored, bool gate = true)
+    private async Task<CurrentUser> SeedAsync(string stored, bool gate = true, bool byHand = false)
     {
         await _factory.UpdateAsync(async db =>
         {
@@ -332,7 +492,7 @@ public sealed class DockUnreadableGateTests : IDisposable
             {
                 db.GatedApps.Add(new GatedApp
                 {
-                    Host = "one.example.com", BackendUrl = "http://192.0.2.3/", TabId = TabId, MinGroupId = GroupLevels.User, InjectBar = false,
+                    Host = "one.example.com", BackendUrl = "http://192.0.2.3/", TabId = byHand ? null : TabId, MinGroupId = GroupLevels.User, InjectBar = false,
                     HeaderRules = [new GateHeaderRule { Name = "X-Key", Value = "kept" }],
                 });
             }
@@ -347,9 +507,9 @@ public sealed class DockUnreadableGateTests : IDisposable
     }
 
     // As HomePort saves it.
-    private static string WholeGated()
+    private static string WholeGated(string host = "one")
     {
-        var app = JsonSerializer.Deserialize<DockApp>(Entry(), JsonSerializerOptions.Web)!;
+        var app = JsonSerializer.Deserialize<DockApp>(Entry(host), JsonSerializerOptions.Web)!;
         app.Gated = true;
         return JsonSerializer.Serialize(app, JsonSerializerOptions.Web);
     }

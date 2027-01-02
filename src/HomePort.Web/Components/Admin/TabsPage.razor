@@ -243,7 +243,7 @@ else
     // What's left of them while they can't be read, and the tabs that are in it.
     private HomePort.Web.Dock.DockApps? _unreadableDocks;
     private List<string> _comeBack = [];
-    private List<(int TabId, string Name, bool Gated)> _pairAgain = [];
+    private List<(int TabId, string Name, bool Gated, bool Moved)> _pairAgain = [];
     private string? _query;
 
     // The editor to open, once the address is the list's own again: a dialog closes when the address changes, and the
@@ -329,7 +329,7 @@ else
             await db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync()));
         _docks = await ReadAsync(db => HomePort.Web.Dock.DockApps.LoadAsync(db, new SettingsStore(db, Time), CancellationToken.None));
         _unreadableDocks = _docks.Damaged
-            ? await ReadAsync(db => HomePort.Web.Dock.DockApps.LeftAsync(db, new SettingsStore(db, Time), CancellationToken.None))
+            ? await ReadAsync(db => HomePort.Web.Dock.DockApps.LeftAsync(db, new SettingsStore(db, Time), Options, CancellationToken.None))
             : null;
         _comeBack = [.. _tabs.Where(t => _unreadableDocks?.Apps.TryGetValue(t.Id, out var dock) == true && !dock.Gated && HomePort.Web.Dock.DockApps.Applies(t, dock)).Select(t => t.Name)];
         _pairAgain = (_unreadableDocks ?? _docks).ToPairAgain(_tabs);
@@ -351,9 +351,10 @@ else
                 @foreach (var app in _pairAgain)
                 {
                     <li @key="app.TabId">
-                        @app.Name@(app.Gated ? ", paused and kept on the gate" : null)
+                        @app.Name@(app.Gated ? ", paused and kept on the gate" : null)@(app.Moved ? ". It was docked through its app on the gate and opens another address now." : null)
                         @if (app.Gated && repaired && Caller.GroupId == GroupLevels.Admin)
                         {
+                            <MudButton Variant="Variant.Text" Size="Size.Small" aria-label="@($"Pair again {app.Name}")" OnClick="() => PairAgainAsync(app.TabId)">Pair again</MudButton>
                             <MudButton Variant="Variant.Text" Size="Size.Small" aria-label="@($"Undock {app.Name}")" OnClick="() => UndockAsync(app.TabId)">Undock</MudButton>
                         }
                     </li>
@@ -373,9 +374,11 @@ else
         await LoadAsync();
     }
 
+    private Task PairAgainAsync(int tabId) => _tabs?.Find(tab => tab.Id == tabId) is { } tab ? EditAsync(tab, pairAgain: true) : Task.CompletedTask;
+
     private async Task UndockAsync(int tabId)
     {
-        await ChangeConfirmedAsync("HomePort stops waiting for this app. It's an ordinary tab then, and its app leaves the gate when the tab is saved without an address there.",
+        await ChangeConfirmedAsync("HomePort stops waiting for this app. It's an ordinary tab then. The app HomePort made for it leaves the gate when the tab is saved without an address there; one added on the Gate page stays.",
             async call => await call.ConfirmAsync(ConfirmGroup.Apps, CancellationToken.None) ?? await HomePort.Web.Dock.DockConnect.UndockAsync(call.Services, call.Caller, tabId, CancellationToken.None), "Undocked.");
         await LoadAsync();
     }

@@ -690,17 +690,10 @@ internal static class GateApiEndpoints
         Dock.DockApps.IsForAdmin(state) || (call.OnlyTrusted && state == Dock.DockState.Docked) ? HighRisk(call, what) : null;
 
     /// <summary><see cref="DockRisk"/> for turning <paramref name="saved"/> off.</summary>
-    private static async Task<AdminError?> TurnedOffRiskAsync(AdminCall call, GatedApp? saved, GatedApp app, CancellationToken cancellationToken)
-    {
-        if (saved is not { Enabled: true, TabId: { } tabId } || app.Enabled ||
-            await call.Db.Tabs.AsNoTracking().FirstOrDefaultAsync(tab => tab.Id == tabId, cancellationToken) is not { } tab)
-        {
-            return null;
-        }
-
-        var docks = await Dock.DockApps.LoadAsync(call.Db, new SettingsStore(call.Db, call.Time), cancellationToken);
-        return DockRisk(call, docks.StateOf(tab), "Turning off the app on the gate of a tab with a Dock pairing");
-    }
+    private static async Task<AdminError?> TurnedOffRiskAsync(AdminCall call, GatedApp saved, GatedApp app, CancellationToken cancellationToken) =>
+        !saved.Enabled || app.Enabled ? null
+            : DockRisk(call, await Dock.DockApps.StateBehindAsync(call.Db, new SettingsStore(call.Db, call.Time), saved, cancellationToken),
+                "Turning off the app on the gate of a tab with a Dock pairing");
 
     /// <summary>
     /// For a trusted token: whether changing an app reaches past its own items, so it needs approval after all. The saved
@@ -727,7 +720,7 @@ internal static class GateApiEndpoints
         var docks = await Dock.DockApps.LoadAsync(call.Db, store, cancellationToken);
         var allTabs = await call.Db.Tabs.AsNoTracking().ToListAsync(cancellationToken);
         // Any of them may be docked, or this one was and has to pair again.
-        if (docks.Damaged || (allTabs.Find(tab => tab.Id == saved?.TabId) is { } own && Dock.DockApps.IsForAdmin(docks.StateOf(own))))
+        if (docks.Damaged || (saved is not null && allTabs.Exists(tab => AppAddresses.Serves(saved, tab) && Dock.DockApps.IsForAdmin(docks.StateOf(tab)))))
         {
             return true;
         }
@@ -794,7 +787,7 @@ internal static class GateApiEndpoints
         foreach (var change in plan.Changes)
         {
             var before = saved.Find(app => app.Host == change.Host);
-            if (before is { Enabled: true, TabId: not null } &&
+            if (before is { Enabled: true } &&
                 await call.Db.GatedApps.AsNoTracking().FirstOrDefaultAsync(app => app.Id == before.Id, cancellationToken) is { } now &&
                 await TurnedOffRiskAsync(call, before, now, cancellationToken) is { } refused)
             {

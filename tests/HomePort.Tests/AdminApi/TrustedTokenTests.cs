@@ -279,12 +279,18 @@ public sealed class TrustedTokenTests(GateApiFixture fixture) : IClassFixture<Ga
 
     /// <summary>A tab whose app has to pair again is an Admin's to change, and so is a docked tab's app on the gate.</summary>
     [Theory]
-    [InlineData("""{"apps":{},"pairAgain":{"ID":{"name":"App","gated":true}}}""", true)]
-    [InlineData("""{"apps":{},"pairAgain":{"ID":{"name":"App","gated":false}}}""", true)]
-    [InlineData("""{"apps":{"ID":{"origin":"https://APP"}}}""", false)]
-    public async Task A_docked_tab_and_its_app_on_the_gate_need_approval(string stored, bool waits)
+    [InlineData("""{"apps":{},"pairAgain":{"ID":{"name":"App","gated":true}}}""", true, true)]
+    [InlineData("""{"apps":{},"pairAgain":{"ID":{"name":"App","gated":true}}}""", true, false)]
+    [InlineData("""{"apps":{},"pairAgain":{"ID":{"name":"App","gated":false}}}""", true, true)]
+    [InlineData("""{"apps":{},"pairAgain":{"ID":{"name":"App","gated":false}}}""", true, false)]
+    [InlineData("""{"apps":{"ID":{"origin":"https://APP"}}}""", false, true)]
+    [InlineData("""{"apps":{"ID":{"origin":"https://APP"}}}""", false, false)]
+    [InlineData("""{"apps":5}""", true, true)]
+    [InlineData("""{"apps":5}""", true, false)]
+    public async Task A_docked_tab_and_its_app_on_the_gate_need_approval(string stored, bool waits, bool tabsOwn)
     {
         var (token, _) = await WiringTokenAsync(trusted: true);
+        var unreadable = stored.Contains(":5", StringComparison.Ordinal);
         var (host, tabId, appId, before) = (Unique("again") + ".example.com", 0, 0, (string?)null);
         await Factory.UpdateAsync(async db =>
         {
@@ -305,20 +311,39 @@ public sealed class TrustedTokenTests(GateApiFixture fixture) : IClassFixture<Ga
 
             await Factory.UpdateAsync(async db =>
             {
-                var app = new GatedApp { Host = host, BackendUrl = "http://192.168.0.28/", TabId = tabId, Owner = ItemOwner.Rigging };
+                // Made for the tab, or added on the Gate page.
+                var app = new GatedApp { Host = host, BackendUrl = "http://192.168.0.28/", TabId = tabsOwn ? tabId : null, Owner = ItemOwner.Rigging };
                 db.GatedApps.Add(app);
                 await db.SaveChangesAsync(Cancel);
                 appId = app.Id;
             });
             using var off = await SendAsync(HttpMethod.Patch, $"/gate/apps/{appId}", token, """{ "enabled": false }""");
             using var offByFile = await SendAsync(HttpMethod.Post, "/gate/import?preview=false", token, Import(host, """ "enabled": false """, "http://192.168.0.28/"));
+            using var plan = await SendAsync(HttpMethod.Post, "/plans", token, $$"""{ "steps": [ { "op": "gate.app.delete", "id": {{appId}} } ] }""");
             using var gone = await SendAsync(HttpMethod.Delete, $"/gate/apps/{appId}", token);
             using var tabGone = await SendAsync(HttpMethod.Delete, $"/tabs/{tabId}", token);
-            Assert.Equal(["auth.high-risk", "auth.high-risk", "auth.high-risk", "auth.high-risk"],
-                [await CodeAsync(off), await CodeAsync(offByFile), await CodeAsync(gone), await CodeAsync(tabGone)]);
+            if (unreadable)
+            {
+                // For anybody, until it's repaired.
+                Assert.Equal((HttpStatusCode.Conflict, HttpStatusCode.Conflict), (gone.StatusCode, plan.StatusCode));
+            }
+            else
+            {
+                Assert.Equal(("auth.high-risk", waits ? "High" : "Normal"),
+                    (await CodeAsync(gone), JsonElement.Parse(await plan.Content.ReadAsStringAsync(Cancel)).GetProperty("risk").GetString()));
+            }
+
+            // The API has no field for a maintenance page, so that's no way round it.
+            foreach (var body in new[] { """{ "maintenance": true }""", """{ "maintenance": { "enabled": true } }""", """{ "maintenanceMessage": "Gone" }""" })
+            {
+                using var maintenance = await SendAsync(HttpMethod.Patch, $"/gate/apps/{appId}", token, body);
+                Assert.False(maintenance.IsSuccessStatusCode, body);
+            }
+
+            Assert.Equal(["auth.high-risk", "auth.high-risk", "auth.high-risk"], [await CodeAsync(off), await CodeAsync(offByFile), await CodeAsync(tabGone)]);
             await Factory.UpdateAsync(async db =>
             {
-                Assert.True((await db.GatedApps.SingleAsync(a => a.Id == appId, Cancel)).Enabled);
+                Assert.True(await db.GatedApps.SingleAsync(a => a.Id == appId, Cancel) is { Enabled: true, Maintenance: false });
                 Assert.Equal($"https://{host}/", (await db.Tabs.SingleAsync(t => t.Id == tabId, Cancel)).Url);
             });
 
