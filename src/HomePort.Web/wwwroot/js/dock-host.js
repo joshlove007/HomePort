@@ -193,6 +193,8 @@
         // Saying what a card is waiting for, once for each start.
         waiting: 0,
         saysWaiting: false,
+        // The card got small while the other line stood there: that changes once it stays small.
+        shrinking: 0,
         // Trying again: null, or { tries, timer, due, over, loading, at, since, late }; late once ROUND_MS are over.
         retry: null,
         // Counts the times somebody gave the frame an address, so an answer about an earlier one is dropped.
@@ -387,9 +389,14 @@
     const s = state(pane);
     clearTimeout(s.drawing);
     clearTimeout(s.resting);
+    stopShrinking(s);
+    // The app's next page while HomePort's words stand there (SHIP may show two in a row for signing in): they stay until it
+    // says how tall it is, so nobody hears them twice.
+    if (pane.dataset.drawn !== undefined || (!s.saysWaiting && !s.waiting)) {
+      setSmall(pane, false);
+    }
     delete pane.dataset.drawn;
     delete pane.dataset.rested;
-    setSmall(pane, false);
     s.height = 0;
     s.drawnBy = performance.now() + wait;
     s.settling = false;
@@ -588,6 +595,7 @@
       }
       if (data.height >= DRAWN_PX && pane.dataset.drawn === undefined) {
         clearTimeout(s.drawing);
+        stopShrinking(s);
         s.drawing = setTimeout(() => drawn(pane), SETTLED_MS);
         s.settling = true;
       } else if (pane.dataset.drawn === undefined) {
@@ -597,7 +605,14 @@
           clearTimeout(s.drawing);
           s.drawing = setTimeout(() => drawn(pane), Math.max(0, s.drawnBy - performance.now()));
         }
-        setSmall(pane, true);
+        if (!s.saysWaiting) {
+          setSmall(pane, true);
+        } else if (pane.dataset.small === undefined && !s.shrinking) {
+          s.shrinking = setTimeout(() => {
+            s.shrinking = 0;
+            setSmall(pane, true);
+          }, SETTLED_MS);
+        }
       }
     },
     'dock:open': (pane, data, s) => {
@@ -815,6 +830,18 @@
       }
     });
   };
+  // Another page is on its way: what was still to happen for the one before doesn't any more. Only the wait for HomePort's
+  // words goes on, since those are about the card and not one of its pages.
+  const forgetPage = s => {
+    clearTimeout(s.drawing);
+    clearTimeout(s.resting);
+    stopShrinking(s);
+    s.settling = false;
+  };
+  const stopShrinking = s => {
+    clearTimeout(s.shrinking);
+    s.shrinking = 0;
+  };
   const setSmall = (pane, small) => {
     if (small) {
       pane.dataset.small = '';
@@ -843,6 +870,7 @@
     const s = state(pane);
     clearTimeout(s.waiting);
     s.waiting = 0;
+    stopShrinking(s);
     if (s.saysWaiting) {
       setSays(pane, false);
       pane.querySelector('[data-dock-said]').textContent = '';
@@ -1033,7 +1061,9 @@
       expectLoad(pane);
       if (isSurface(pane)) {
         newRound(pane);
+        forgetPage(s);
         expectWaiting(pane);
+        setSmall(pane, false);
       }
     }
   };
@@ -1126,9 +1156,16 @@
     if (between > 0) {
       return;
     }
+    if (isSurface(pane)) {
+      forgetPage(s);
+    }
     // While trying again the card keeps saying so.
     if (isSurface(pane) && !s.retry) {
       pane.dataset.state = 'pending';
+      if (pane.dataset.drawn !== undefined) {
+        // A short card was there, which says nothing about the page on its way.
+        setSmall(pane, false);
+      }
       waitAgain(pane);
     }
     // No hello within 4 s: no handshake for this document, so nothing more is sent to it or taken from it, and the

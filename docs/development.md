@@ -1591,12 +1591,14 @@ when the clock went more than two days further or less than HomePort was running
 gaps together and measured from where the clock was furthest back or ahead (so a step back doesn't hide later steps ahead), or nothing was known yet, nothing until HomePort has run for another 24 hours, with a line in the log. A server that's off for days again before those are over (on for an
 evening a week, say) cleans up at its next start, with ages counted from the start before. That only happens
 at the first look after a start: when the clock jumps by more than two days in all while HomePort runs, or the server slept, it waits
-again. Two starts with a clock that's far ahead, also days apart, can still delete too early. It only sees the clock when a job asks, so a jump there and back between two looks goes unnoticed. A new job that deletes by age asks it too.
-Entries from before HomePort existed (`Hosting/UndatedEntries.cs`: a server without a battery clock starts in 1970 until it gets
-the time) have no age to go by. They keep the date they were written with, and go a full retention period after the clean-up first
-saw them (settings sections `cleanup.undated.*`), or up to two when more came meanwhile. The day is fixed, not the version's build date,
-which every update would move past real entries. For chat messages it's before 2018, because imported ones keep their real dates.
-A wrong date after that day can't be told from a real one. A new job uses this too.
+again. Two starts with a clock that's far ahead, also days apart, can still delete too early. It only sees the clock when a job asks, so a jump there and back between two looks goes unnoticed.
+A clock that stays wrong for the whole 24 hours is believed afterwards. A server that always restarts within its first hour
+never cleans up. Entries written while the clock was far behind keep that date. They go early once it's right again only when
+that date could be real. From before HomePort existed it can't be (`Hosting/UndatedEntries.cs`: a server without a battery
+clock starts in 1970 until it gets the time), so those go a full retention period after the clean-up first saw them (settings
+sections `cleanup.undated.*`), or up to two when more came meanwhile. The day is fixed, not the version's build date, which
+every update would move past real entries. For chat messages it's before 2018, because imported ones keep their real dates.
+A new job that deletes by age asks the guard and uses this too.
 
 The page shows each entry in words (`Components/Admin/Audit/AuditText.cs`): the action as a phrase ("Changed homepage
 widget") with an icon for its area, and the detail without ids, `True`/`False` or group numbers (a widget's type is its
