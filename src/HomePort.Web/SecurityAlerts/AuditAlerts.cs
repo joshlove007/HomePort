@@ -171,8 +171,17 @@ internal static partial class AuditAlerts
             case AdminEmailChanges.Action:
                 scan.EmailChanges.Add(entry);
                 break;
+            case "user.password-reset" or SelfService.PasswordRecovery.ResetAction when IsPrivileged(scan, UserIdIn(entry.Detail)):
+                PasswordReset(scan, entry);
+                break;
             case "user.create" or "user.update" or "invite.redeem" or "user.delete":
-                await AdminChangeAsync(scan, entry, notify: true, cancellationToken);
+                var wasAdmin = IsPrivileged(scan, UserIdIn(entry.Detail));
+                // The alert about a new Admin names what the same entry changed.
+                if (!await AdminChangeAsync(scan, entry, notify: true, cancellationToken) && wasAdmin)
+                {
+                    PasswordReset(scan, entry);
+                }
+
                 break;
             case "gate.proxy":
                 GateChange(scan, entry, notify: true);
@@ -565,7 +574,7 @@ internal static partial class AuditAlerts
     /// </summary>
     private static async Task TwoFactorOffAsync(ScanContext scan, AuditEntry entry, int? userId, CancellationToken cancellationToken)
     {
-        if (userId is not { } id || !scan.State.Admins.TryGetValue(id, out var group) || group != GroupLevels.Admin)
+        if (userId is not { } id || !scan.State.Admins.TryGetValue(id, out var group) || group != GroupLevels.Admin || scan.State.ToldResets.Contains(entry.Id))
         {
             return;
         }
@@ -690,12 +699,13 @@ internal static partial class AuditAlerts
     /// the order it happened, so promoting someone and demoting (or deleting) them again before the next look still
     /// alerts. What <see cref="ScanContext.State"/> remembers follows, and the watcher's snapshot of the group stays the
     /// fallback for changes no entry describes. Without <paramref name="notify"/> (<see cref="ReplayAsync"/>) only the state follows.
+    /// Returns whether it raised the alert about a new Admin.
     /// </summary>
-    private static async Task AdminChangeAsync(ScanContext scan, AuditEntry entry, bool notify, CancellationToken cancellationToken)
+    private static async Task<bool> AdminChangeAsync(ScanContext scan, AuditEntry entry, bool notify, CancellationToken cancellationToken)
     {
         if (DescribedAccount(entry.Detail) is not { } account)
         {
-            return;
+            return false;
         }
 
         var (id, name, rest) = account;
@@ -714,19 +724,20 @@ internal static partial class AuditAlerts
         };
         if (group is not { } to)
         {
-            return;
+            return false;
         }
 
         var admins = scan.State.Admins;
         if (to > GroupLevels.CoAdmin)
         {
             scan.StateChanged |= admins.Remove(id) | scan.State.AdminNames.Remove(id);
-            return;
+            return false;
         }
 
-        if (notify && (back || !admins.TryGetValue(id, out var before) || before > to))
+        var isNew = notify && (back || !admins.TryGetValue(id, out var before) || before > to);
+        if (isNew)
         {
-            scan.Raise(await NewAdminAsync(scan.Db, id, name, to, entry.UserId == id ? null : entry.Username is null ? "HomePort" : Name(entry.Username), entry.Time, entry.Id, cancellationToken));
+            scan.Raise((await NewAdminAsync(scan.Db, id, name, to, entry.UserId == id ? null : entry.Username is null ? "HomePort" : Name(entry.Username), entry.Time, entry.Id, cancellationToken)).Alert);
         }
 
         if (!admins.TryGetValue(id, out var known) || known != to || scan.State.AdminNames.GetValueOrDefault(id) != name)
@@ -735,6 +746,33 @@ internal static partial class AuditAlerts
             scan.State.AdminNames[id] = name;
             scan.StateChanged = true;
         }
+
+        return isNew;
+    }
+
+    /// <summary>The password of an Admin or Co-Admin set by somebody else, a script or an emailed link (<see cref="AdminHistory.IsPasswordReset"/>).</summary>
+    private static void PasswordReset(ScanContext scan, AuditEntry entry)
+    {
+        if (DescribedAccount(entry.Detail) is not { } account || !AdminHistory.IsPasswordReset(entry.Action, entry.UserId, entry.Detail!, account.Id) ||
+            scan.State.ToldResets.Contains(entry.Id))
+        {
+            return;
+        }
+
+        var import = AdminHistory.IsImport(entry.Action, entry.Detail!);
+        var how = entry.Action == SelfService.PasswordRecovery.ResetAction ? "through an emailed link"
+            : import ? "by an import from Organizr"
+            : entry.Via?.Split(':') is ["api" or "mcp", var token] ? $"by a script (API token {token} of {Name(entry.Username)})"
+            : entry.UserId is not { } by ? entry.Username == Admin.AdminCommands.Caller.Username ? "on the server's command line"
+                : entry.Username == Compat.CompatCaller.ApiKeyUsername ? "by a script (HomePort's API key)" : "by someone"
+            : $"by {(scan.State.Admins.TryGetValue(by, out var level) ? level == GroupLevels.Admin ? "the Admin " : "the Co-Admin " : string.Empty)}{Name(entry.Username)}";
+        var set = import ? "set again" : "reset";
+        // Another way, or somebody else, is news. The same again waits for the summary.
+        var way = entry.Action == SelfService.PasswordRecovery.ResetAction ? "link" : import ? "import" : "set";
+        scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, $"Password {set} for admin {Name(account.Name)}",
+            $"The password of {Name(account.Name)} was {set} {how} on {entry.Time.ToString("d MMMM yyyy, HH:mm", CultureInfo.InvariantCulture)} (UTC). " +
+            "If nobody expected that, give the account a new password and end its sessions on Admin > Users.",
+            entry.Time, string.Create(CultureInfo.InvariantCulture, $"protection-off:password:{account.Id}:{way}:{entry.UserId}:{(entry.UserId is null ? entry.Username : null)}:{entry.Via}"), account.Name) { How = how });
     }
 
     /// <summary>The built-in gate switched by an admin, in order: off after on alerts, even when it's back on by the next look.</summary>
@@ -759,7 +797,8 @@ internal static partial class AuditAlerts
 
     /// <summary>An account that is now an Admin or Co-Admin; <paramref name="by"/> who did it, when known.</summary>
     /// <param name="entry">The audit entry that says so, if one does: what happened after it has alerts of its own.</param>
-    public static async Task<SecurityAlert> NewAdminAsync(
+    /// <returns>The alert, and the entries of the resets it names.</returns>
+    public static async Task<(SecurityAlert Alert, IReadOnlyList<long> Resets)> NewAdminAsync(
         HomePortDb db, int id, string? username, int group, string? by, DateTime time, long? entry, CancellationToken cancellationToken)
     {
         var role = group == GroupLevels.Admin ? "an Admin" : "a Co-Admin";
@@ -768,10 +807,10 @@ internal static partial class AuditAlerts
         // With any of it, the alert is never switched off, and only held back when it has nothing new to say.
         var before = await AdminHistory.ReadAsync(db, id, username, time, entry, cancellationToken);
         var key = $"new-admin:{id.ToString(CultureInfo.InvariantCulture)}";
-        return new SecurityAlert(SecurityEvent.NewAdmin, $"{name} is now {role}",
+        return (new SecurityAlert(SecurityEvent.NewAdmin, $"{name} is now {role}",
             $"The account {name} is now {role}.{who}{before.Text} If you didn't expect this, check the Users page and the audit log.",
             time, before.Text.Length == 0 ? key : string.Create(CultureInfo.InvariantCulture, $"{key}:{group}:{before.Key}"), username)
-        { Always = before.Text.Length > 0 };
+        { Always = before.Text.Length > 0 }, before.Resets);
     }
 
     private static int? Level(string digits) =>

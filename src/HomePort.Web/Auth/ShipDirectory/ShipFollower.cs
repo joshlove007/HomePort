@@ -426,6 +426,9 @@ internal static class ShipFollower
             db.AuditLog.Add(new AuditEntry
             {
                 Time = now,
+                // As with every other source: the security alerts read the name from here (AdminHistory).
+                UserId = user.Id,
+                Username = user.Username,
                 Action = "user.attributes",
                 Detail = $"{AdminAudit.Describe("User", user.Id, user.Username, changed)} from {Source}{(before == user.Username ? null : $"; was '{before}'")}",
             });

@@ -221,8 +221,8 @@ internal static class StepUp
         var store = services.GetRequiredService<SettingsStore>();
         var config = await OidcConfig.LoadAsync(store, cancellationToken);
         // While HomePort follows SHIP, only that SHIP counts, and its second step does without being asked for.
-        var following = await ShipDirectory.ShipMode.IsOnAsync(db, cancellationToken);
-        var address = await ShipDirectory.ShipMode.AddressAsync(db, cancellationToken);
+        var ship = await ShipDirectory.ShipMode.NowAsync(db, cancellationToken, config);
+        var (following, address) = (ship.On, ship.Address);
         var linked = await db.ExternalLogins.AsNoTracking()
             .Where(l => l.UserId == userId && (!following || address == null || l.Issuer == address))
             .Select(l => new { l.Provider, l.Issuer, l.Linked }).ToListAsync(cancellationToken);
@@ -251,8 +251,8 @@ internal static class StepUp
 
             var provider = config.GetProvider(preset.Id);
             var trusted = secondStep
-                ? await ShipDirectory.ShipMode.SecondStepCountsAsync(db, preset.Id, address, provider, cancellationToken)
-                : !following || (address is not null && await ShipDirectory.ShipMode.IsShipAsync(db, preset.Id, address, cancellationToken));
+                ? ship.SecondStepCounts(preset.Id, address, provider)
+                : !following || (address is not null && ship.IsShip(preset.Id, address));
             // Following SHIP, it's SHIP's exactly already. Otherwise who the provider is only gets asked when that decides.
             var facts = new SecondStepFacts(link.Linked <= sessionCreated, sso, SavedSinceThen(OidcProviderSettings.SectionFor(preset.Id)),
                 trusted, provider.Enabled, SaysWho.Theirs, SaysWho.Nothing, Fits: false,
