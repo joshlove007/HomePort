@@ -1077,6 +1077,47 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
         }
     }
 
+    /// <summary>Nobody has to approve it first to find out, and it's looked at again when it's applied.</summary>
+    [Theory]
+    [InlineData("""{"lanNetworks":null}""")]
+    [InlineData("""{"lanNetworks":7}""")]
+    public async Task A_plan_that_writes_over_settings_that_cant_be_read_is_refused_when_its_made(string damaged)
+    {
+        var (token, _) = await AgentAsync(AgentScopes.ConfigPlan, AgentScopes.GateWrite);
+        var (admin, secret) = await AdminAsync(withTwoFactor: true);
+        var step = Steps(new { op = "gate.import", body = new { format = "homeport-gate/1.1", lanNetworks = NewLan } });
+        await SetGateLanAsync([]);
+        using var created = await PostAsync(token, step);
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var id = JsonElement.Parse(await created.Content.ReadAsStringAsync(Cancel)).GetProperty("id").GetString()!;
+        var plans = await Factory.QueryAsync(db => db.AgentPlans.CountAsync(Cancel));
+        var before = await Factory.QueryAsync(db => db.Settings.Where(s => s.Name == HomePort.Web.Gate.GateSettings.Section).Select(s => s.Json).SingleAsync(Cancel));
+        try
+        {
+            await StoreGateAsync(damaged);
+
+            using var refused = await PostAsync(token, step);
+            Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+            var problem = await ProblemAsync(refused);
+            Assert.Equal(("settings.unreadable", 1, "Step 1: " + PlanRunner.UnreadableSettings.Message),
+                (problem.GetProperty("code").GetString(), problem.GetProperty("step").GetInt32(), problem.GetProperty("title").GetString()));
+            Assert.Equal(plans, await Factory.QueryAsync(db => db.AgentPlans.CountAsync(Cancel)));
+
+            // The one from before it was damaged: its page says so, and it isn't applied.
+            Assert.Equal(PlanRunner.UnreadableSettings, Assert.Single(await PreviewAsync(admin, id)).Error);
+            var outcome = await ApproveAsync(admin, id, Totp.Code(secret!, Totp.StepAt(DateTimeOffset.UtcNow)));
+            Assert.False(outcome.Applied);
+            Assert.Equal(damaged, await Factory.QueryAsync(db => db.Settings.Where(s => s.Name == HomePort.Web.Gate.GateSettings.Section).Select(s => s.Json).SingleAsync(Cancel)));
+        }
+        finally
+        {
+            await StoreGateAsync(before);
+        }
+
+        Task StoreGateAsync(string json) => Factory.UpdateAsync(db =>
+            db.Settings.Where(s => s.Name == HomePort.Web.Gate.GateSettings.Section).ExecuteUpdateAsync(s => s.SetProperty(row => row.Json, json), Cancel));
+    }
+
     [Fact]
     public void A_change_underneath_the_same_words_still_shows_as_a_change()
     {

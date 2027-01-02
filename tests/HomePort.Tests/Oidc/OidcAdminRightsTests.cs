@@ -91,12 +91,12 @@ public sealed class OidcAdminRightsTests
         // A new setting makes this fail: decide whether it can change who somebody is, their groups or what those give. If it
         // can, it belongs in OidcAdminRights; if it can't, here.
         Assert.Equal(
-            [nameof(OidcSettings.AutoRedirect), nameof(OidcSettings.AutoRedirectLogoutUrl), nameof(OidcSettings.AutoRedirectProvider)],
+            [nameof(OidcSettings.AutoRedirect), nameof(OidcSettings.AutoRedirectLogoutUrl), nameof(OidcSettings.AutoRedirectProvider), nameof(OidcSettings.Other)],
             Silent((shared, _) => shared));
         Assert.Equal(
             [
                 nameof(OidcProviderSettings.BackChannelChosen), nameof(OidcProviderSettings.BackChannelLogout), nameof(OidcProviderSettings.ClientAuth),
-                nameof(OidcProviderSettings.ClientSecretExpires), nameof(OidcProviderSettings.ClientSecretFile), nameof(OidcProviderSettings.ConnectionChanged), nameof(OidcProviderSettings.FrontChannelLogout), nameof(OidcProviderSettings.Name),
+                nameof(OidcProviderSettings.ClientSecretExpires), nameof(OidcProviderSettings.ClientSecretFile), nameof(OidcProviderSettings.ConnectionChanged), nameof(OidcProviderSettings.FrontChannelLogout), nameof(OidcProviderSettings.Name), nameof(OidcProviderSettings.Other),
                 nameof(OidcProviderSettings.RecheckHours), nameof(OidcProviderSettings.SignOutAtProvider), nameof(OidcProviderSettings.SignOutChosen), nameof(OidcProviderSettings.TrustProviderTwoFactor),
                 nameof(OidcProviderSettings.TwoFactor), nameof(OidcProviderSettings.TwoFactorAcr),
             ],
@@ -124,6 +124,7 @@ public sealed class OidcAdminRightsTests
             bool on => !on,
             int number => number + 1,
             Dictionary<string, int> => new Dictionary<string, int> { ["Staff"] = GroupLevels.Admin },
+            _ when name == nameof(OidcSettings.Other) => new Dictionary<string, System.Text.Json.JsonElement> { ["newer"] = default },
             IdentityMapping => new IdentityMapping { Email = "other" },
             _ when name == nameof(OidcProviderSettings.UpdateGroupsOnLogin) => OidcProviderSettings.UpdateOn,
             _ when type == typeof(string) => "other",

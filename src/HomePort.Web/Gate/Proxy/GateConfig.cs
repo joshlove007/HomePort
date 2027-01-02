@@ -510,6 +510,8 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
         }
 
         var lan = GateRules.ParseNetworks(app.LanCidrs).Networks;
+        // A number HomePort doesn't know is the strict choice.
+        var framing = Enum.IsDefined(app.Framing) ? app.Framing : GateFraming.OnlyHomePort;
         IReadOnlyList<string> extraOrigins = [.. app.ExtraFrameAncestors.Select(GateFramingRewrite.NormalizeOrigin).OfType<string>().Concat(homePortAncestors).Distinct(StringComparer.OrdinalIgnoreCase)];
         return new GateRoute(
             app.Id,
@@ -527,7 +529,7 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
             app.HostOnlyCookie && app.PathPrefix is null,
             app.Maintenance,
             app.MaintenanceMessage,
-            app.Framing,
+            framing,
             portalOrigin,
             extraOrigins,
             app.FixHttpRedirects,
@@ -544,7 +546,7 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
             ShowOnStartPage = app.ShowOnStartPage && app.TabId is null,
             ForwardCookies = Enum.IsDefined(app.ForwardCookies) ? app.ForwardCookies : GateCookieForwarding.OnlyNamed,
             CookieAllowList = [.. app.CookieAllowList],
-            ValidatorTag = GateValidators.Tag(app.Framing, portalOrigin, extraOrigins),
+            ValidatorTag = GateValidators.Tag(framing, portalOrigin, extraOrigins),
             PathRules = GatePathRules.Compile(app.PathRules),
             Headers = GateHeaderRules.Compile(app.HeaderRules, headerSecrets),
             // Out of range (a row from before the setting existed reads 0): the defaults.

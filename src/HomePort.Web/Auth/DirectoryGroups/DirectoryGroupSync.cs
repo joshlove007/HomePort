@@ -169,8 +169,14 @@ internal static partial class DirectoryGroupSync
     /// otherwise the sign-in is refused and nothing changes (<see cref="DirectoryRefusal.Denied"/>). The last active
     /// Admin is never locked out (<see cref="DirectoryRefusal.LastAdminKept"/>, audited): its sign-in goes on as usual.
     /// </summary>
+    /// <param name="otherWayIn">
+    /// Only for what's left of a mapping that couldn't be read (<see cref="DirectoryGroupSettings.Unreadable"/>): whether the account has a
+    /// way in that works without the directory. Nothing is taken from anybody over such a mapping, and the last active Admin only gets in by
+    /// the directory when it's the only way.
+    /// </param>
     public static async Task<DirectoryRefusal> RefuseAsync(
-        HomePortDb db, int userId, IdentityLink link, string? expectedStamp, string? expectedHash, DateTime now, ILogger logger, CancellationToken cancellationToken)
+        HomePortDb db, int userId, IdentityLink link, string? expectedStamp, string? expectedHash, DateTime now, ILogger logger, CancellationToken cancellationToken,
+        Func<Task<bool>>? otherWayIn = null)
     {
         await using var transaction = db.Database.CurrentTransaction is null
             ? await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken)
@@ -190,6 +196,11 @@ internal static partial class DirectoryGroupSync
         }
 
         var refused = !await IsLastActiveAdminAsync(db, user, cancellationToken);
+        if (otherWayIn is not null && (refused || await otherWayIn()))
+        {
+            return DirectoryRefusal.Denied;
+        }
+
         if (refused)
         {
             ForgetLocalPassword(user);
@@ -203,7 +214,8 @@ internal static partial class DirectoryGroupSync
                 UserId = user.Id,
                 Username = user.Username,
                 Action = "ldap.lastAdminKept",
-                Detail = "No directory group mapping matches and sign-in needs one to, but this is the last active Admin, so they may sign in. Make another account Admin or map their directory group to Admin.",
+                Detail = (otherWayIn is null ? "No directory group mapping matches and sign-in needs one to, but" : "The directory group mappings can't be read, but") +
+                    " this is the last active Admin, so they may sign in. Make another account Admin or map their directory group to Admin.",
             });
         }
 

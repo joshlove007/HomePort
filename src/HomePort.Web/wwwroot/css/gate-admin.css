@@ -131,11 +131,9 @@
 }
 
 .hp-gate-section-hint {
-  overflow: hidden;
   color: var(--mud-palette-text-secondary);
   font-size: 0.8125rem;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 /* Who gets in, worked out from the settings as they are now. */

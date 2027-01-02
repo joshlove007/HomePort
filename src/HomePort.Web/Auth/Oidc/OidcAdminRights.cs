@@ -127,7 +127,7 @@ internal static class OidcAdminRights
     /// <returns>What went off, in the page's words.</returns>
     public static IReadOnlyList<string> ForgetTrust(OidcPreset preset, OidcProviderSettings stored, OidcProviderSettings next, DateTime now, OidcProviderSettings? loaded = null)
     {
-        next.ConnectionChanged = Target(preset, stored) == Target(preset, next) ? stored.ConnectionChanged
+        next.ConnectionChanged = !stored.TargetLost && Target(preset, stored) == Target(preset, next) ? stored.ConnectionChanged
             // Never the same twice, so whoever compares two of them sees every change.
             : stored.ConnectionChanged is { } last && last >= now && !ClockAhead.IsAhead(last, now) ? last.AddTicks(1) : now;
         var moved = Moved(stored);

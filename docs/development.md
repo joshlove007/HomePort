@@ -743,6 +743,9 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
 - **Inputs are outlined and dense everywhere.** `Components/MudInputDefaults.cs` sets `Variant.Outlined` and
   `Margin.Dense` on every MudBlazor text field, numeric field, select, autocomplete and picker, so don't pass `Variant`
   or `Margin` on inputs (only to deliberately differ). Buttons are untouched.
+- **Nothing scrolls sideways**, on a 320 px wide screen or with text at 200%. Long names, addresses and code break
+  (`admin.css`, "Nothing makes a page wider than the screen"); a `min-width` in rem is written `min(12rem, 100%)`, and a
+  `MudTable` gets `Breakpoint="Breakpoint.Sm"`, so it shows as cards below 960 px. Only a block of code to copy scrolls.
 - **Labels say what, helper text says why.** The label is short; `HelperText` (shown below the field) explains it.
 - **Choices that need explaining** are a `MudRadioGroup` with `Class="hp-radio-stack"`: one per row, each `MudRadio`
   holding a `.hp-radio-title` and a one-line `.hp-radio-hint` (Recovery's self-registration).
@@ -764,7 +767,13 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   `UnsavedChangesBar` sticks to the bottom of the window, only while the form differs from what was loaded, with
   "Unsaved changes · Discard · Save". Leaving the page with changes asks first (a dialog inside the admin, the
   browser's own prompt for a reload or another site). Actions that apply at once (uploads, generating a key, test
-  buttons) stay where they are and aren't part of the form. To adopt it:
+  buttons) stay where they are and aren't part of the form. For a `ReadableWhenDamaged` section pass its `Damaged` as
+  `Repair`: the bar then says the saved settings can't be read, and saves without a change. Load them, and read them again in the save,
+  with `GetToRepairAsync`, so fields the page doesn't show aren't lost, and add `SettingsRepair.Audit`, which refuses
+  anybody but an Admin. A stored secret stays only if `CredentialBindings.NeedsSecretsAgain` says so: give it the settings as they were
+  read, not a copy, since a copy doesn't say what couldn't be read. Code that looks at a section's JSON itself parses it with
+  `SettingsJson` and nothing else (`SettingsJsonTests` looks for it): .NET reads names and texts late, so half a character
+  (`\ud800` alone) or a name that's there twice would only throw somewhere later. To adopt it:
 
   ```razor
   <UnsavedChangesBar Dirty="_saved.IsDirty(_settings)" Busy="_busy" OnSave="SaveAsync" OnDiscard="Discard" />

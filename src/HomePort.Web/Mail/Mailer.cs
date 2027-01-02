@@ -46,6 +46,11 @@ internal sealed partial class Mailer(
         var (saved, stored) = await SettingsSnapshot.ReadAsync(db, async () =>
         {
             var current = await GetSettingsAsync(cancellationToken);
+            if (current.Damaged)
+            {
+                throw new System.Text.Json.JsonException("The stored email settings can't be read.");
+            }
+
             var secret = current.Username.Length > 0 && current.PasswordFile.Trim().Length == 0
                 ? await secrets.GetAsync(MailSettings.PasswordSecret, cancellationToken)
                 : null;

@@ -200,7 +200,7 @@ internal sealed class OutgoingCheck(HostNetworks networks)
         var signOn = (await services.GetRequiredService<SettingsStore>().GetAsync<OidcSettings>(OidcSettings.Section, cancellationToken)).Enabled;
         foreach (var row in await db.Settings.AsNoTracking().ToListAsync(cancellationToken))
         {
-            if (Labels(row.Name) is not { } label || Read(row.Json) is not { } json || (json["enabled"] is JsonValue on && on.TryGetValue<bool>(out var enabled) && !enabled))
+            if (Labels(row.Name) is not { } label || SettingsJson.ParseObject(row.Json) is not { } json || (json["enabled"] is JsonValue on && on.TryGetValue<bool>(out var enabled) && !enabled))
             {
                 continue;
             }
@@ -284,18 +284,6 @@ internal sealed class OutgoingCheck(HostNetworks networks)
         try
         {
             return json.Deserialize<T>(JsonSerializerOptions.Web);
-        }
-        catch (JsonException)
-        {
-            return null;
-        }
-    }
-
-    private static JsonObject? Read(string json)
-    {
-        try
-        {
-            return JsonNode.Parse(json) as JsonObject;
         }
         catch (JsonException)
         {

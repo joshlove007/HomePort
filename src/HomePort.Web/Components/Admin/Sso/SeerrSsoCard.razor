@@ -30,6 +30,11 @@
     {
         <MudProgressLinear Indeterminate="true" />
     }
+    else if (_settings.Damaged)
+    {
+        <SetUpAgain TSettings="SeerrSsoSettings" Name="Seerr sign-on" Section="@SeerrSsoSettings.Section" Settings="_settings"
+                    Why="@SsoAdmin.Why" Done="LoadAsync" />
+    }
     else
     {
         @if (!_isAdmin)
@@ -145,7 +150,8 @@
         var secrets = scope.ServiceProvider.GetRequiredService<SecretStore>();
         _apiKey = await secrets.ExistsAsync(SeerrSsoSettings.ApiKeySecret) ? SecretStore.Masked : string.Empty;
         _fallbackPassword = await secrets.ExistsAsync(SeerrSsoSettings.FallbackPasswordSecret) ? SecretStore.Masked : string.Empty;
-        _status = !_settings.Enabled ? AdminStatus.Off
+        _status = _settings.Damaged ? AdminStatus.NeedsSetup
+            : !_settings.Enabled ? AdminStatus.Off
             : string.IsNullOrWhiteSpace(_settings.Url) || string.IsNullOrWhiteSpace(Options.CookieDomain) ? AdminStatus.NeedsSetup
             : AdminStatus.Ok;
         _saved.Take(Snapshot);

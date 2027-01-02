@@ -126,7 +126,7 @@ internal sealed partial class HealthCheckItem
         JsonNode? root;
         try
         {
-            root = JsonNode.Parse(json);
+            root = SettingsJson.Parse(json);
         }
         catch (JsonException)
         {
@@ -185,7 +185,7 @@ internal sealed partial class HealthCheckItem
         JsonNode? root;
         try
         {
-            root = JsonNode.Parse(json);
+            root = SettingsJson.Parse(json);
         }
         catch (JsonException)
         {

@@ -44,7 +44,7 @@
                         <MudPaper Outlined="true" Class="pa-2 hp-admin-widget-row hp-widget-list-row" aria-label="@context.Title">
                             <MudIcon Icon="@Icons.Material.Filled.DragIndicator" Class="mud-text-secondary" Style="cursor: grab" aria-hidden="true" />
                             <span class="hp-list-tile"><TabIconView Icon="Logo(context)" /></span>
-                            <div class="hp-admin-card-body" style="min-width: 10rem">
+                            <div class="hp-admin-card-body" style="min-width: min(10rem, 100%)">
                                 <div class="hp-admin-card-title">@context.Title</div>
                                 @if (context.Widget is null)
                                 {

@@ -723,7 +723,7 @@ internal static partial class GateAdmin
         app.CookieAllowList = cookieNames;
         // Path-mode apps share HomePort's host, where the handshake has nowhere to land.
         app.HostOnlyCookie = form.HostOnlyCookie && app.PathPrefix is null;
-        app.Framing = Enum.IsDefined(form.Framing) ? form.Framing : GateFraming.AppDecides;
+        app.Framing = Enum.IsDefined(form.Framing) ? form.Framing : GateFraming.OnlyHomePort;
         app.ExtraFrameAncestors = ancestors;
         app.FixHttpRedirects = form.FixHttpRedirects;
         app.ShowOnStartPage = form.ShowOnStartPage && app.TabId is null;

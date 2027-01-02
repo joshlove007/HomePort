@@ -22,7 +22,7 @@ internal sealed class RequestBody(HttpContext http, Stream inner, TimeSpan? limi
     private CancellationTokenSource? _deadline;
     private bool _checked;
 
-    /// <summary>Why reading stopped, when it was one of the two reasons above.</summary>
+    /// <summary>Why reading stopped, when it was one of the two reasons above, or that it can't be read (<see cref="Refuse"/>).</summary>
     public AdminError? Refusal { get; private set; }
 
     /// <summary>Thrown from the read, so the endpoint stops where it is; <see cref="AnswerAsync"/> then answers.</summary>
@@ -67,7 +67,7 @@ internal sealed class RequestBody(HttpContext http, Stream inner, TimeSpan? limi
         }
         else
         {
-            await Results.Text(SaveCheck.PageMessage, statusCode: Refusal!.Status).ExecuteAsync(http);
+            await Results.Text(Refusal!.Status == StatusCodes.Status400BadRequest ? Refusal.Message : SaveCheck.PageMessage, statusCode: Refusal.Status).ExecuteAsync(http);
         }
     }
 
@@ -111,6 +111,10 @@ internal sealed class RequestBody(HttpContext http, Stream inner, TimeSpan? limi
 
         return read;
     }
+
+    /// <summary>To throw when what was sent can't be read, so nothing goes on with a part of it or none.</summary>
+    public static RefusedException Refuse(HttpRequest request, AdminError unreadable) =>
+        request.Body is RequestBody body ? body.Refused(unreadable) : new RefusedException(unreadable);
 
     private RefusedException Refused(AdminError refusal)
     {

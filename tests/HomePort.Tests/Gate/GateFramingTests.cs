@@ -136,6 +136,15 @@ public sealed class GateFramingRewriteTests
     public void Homeports_origin_keeps_ipv6_brackets_punycode_and_a_non_default_port(string url, string? expected) =>
         Assert.Equal(expected, GateFramingRewrite.Origin(new Uri(url)));
 
+    [Theory]
+    [InlineData(GateFraming.AppDecides, GateFraming.AppDecides)]
+    [InlineData((GateFraming)9, GateFraming.OnlyHomePort)]
+    public void An_unknown_choice_about_frames_is_the_strict_one(GateFraming stored, GateFraming used)
+    {
+        var app = new GatedApp { Host = "grafana.example.com", BackendUrl = "http://192.168.1.10:3000/", Framing = stored };
+        Assert.Equal(used, GateConfig.ToRoute(app, [], P, [], 1)!.Framing);
+    }
+
     [Fact]
     public void Routes_never_depend_on_a_usable_homeport_origin_and_health_checks_send_the_live_host()
     {

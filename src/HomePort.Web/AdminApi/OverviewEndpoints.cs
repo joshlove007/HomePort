@@ -113,7 +113,7 @@ internal static class OverviewEndpoints
             new TrustInfo(!string.IsNullOrWhiteSpace(options.PublicUrl), Origin(options.PublicUrl),
                 string.IsNullOrWhiteSpace(options.CookieDomain) ? null : options.CookieDomain, options.GetTrustedProxyNetworks().Count,
                 options.TrustedProxyNetworks.Count == 0, options.FrameAncestors.Count),
-            ldap.UsedForSignIn ? $"directory ({ldap.Mode})" : ldap.Mode == LdapSettings.External ? "directory only, not set up" : "HomePort passwords",
+            ldap.UsedForSignIn ? $"directory ({ldap.Mode})" : ldap.Damaged ? "the directory settings can't be read" : ldap.Mode == LdapSettings.External ? "directory only, not set up" : "HomePort passwords",
             Setup(overview),
             Health(overview),
             [.. admins.Select(a => new AdminInfo(a.Username, groups.TryGetValue(a.GroupId, out var name) ? name : a.GroupId == GroupLevels.Admin ? "Admin" : "Co-Admin",

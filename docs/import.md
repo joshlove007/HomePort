@@ -136,7 +136,10 @@ Internal tab URLs become HomePort pages: `api/v2/page/homepage` -> `/homepage`, 
 
 The import never changes a tab, category, bookmark or group it didn't make. The settings section `import.organizr`
 records what it made: per Organizr install (`uuid`) and kind, Organizr's id to HomePort's row id. Rows imported before
-HomePort kept that record are recognised by the same id and the same name (or, for tabs and bookmarks, address).
+HomePort kept that record are recognised by the same id and the same name (or, for tabs and bookmarks, address). If
+HomePort can't read the record, the import stops before it changes anything, also as a dry run: restore a backup from
+before the damage. Other settings HomePort can't read are never changed by an import: the report names each of them once,
+also those the import has nothing for. While it can't read which tabs are docked, no tab that's already there is changed.
 
 - **Same id**, or one a deleted row may have had (any up to the highest HomePort has used): Organizr's row gets a new one. Tabs and bookmarks follow their category's new id.
 - **Same name:** both stay, and Organizr's is called `Plex (2)`. Two exceptions, where Organizr's tabs or bookmarks go
@@ -376,7 +379,8 @@ sign-on group mappings.
 - **Guard rails.** When the directory can't be reached (in `both` mode people then sign in with the local copy of their
   password), a search fails, or someone is in more than 1000 groups, nobody's group changes. The last active Admin is
   never demoted, refused or kept from its local password (audited as `ldap.lastAdminKept`); make another account Admin
-  or map their group to Admin. A save that makes people Co-Admins or Admins asks for a confirmation first, naming every
+  or map their group to Admin. While the saved mappings can't be read, the directory signs that Admin in only when they have
+  no other way in, such as single sign-on, and nobody loses a session or a password over it. A save that makes people Co-Admins or Admins asks for a confirmation first, naming every
   group and "everyone else" it makes one, whenever anything deciding who that is changed: switching the mapping on, a
   Co-Admin or Admin mapping added, removed, renamed or moved, the nested groups switch, "everyone else" or refusal, and,
   while "everyone else" gets Co-Admin or Admin, any mapping (each one keeps people out of it).

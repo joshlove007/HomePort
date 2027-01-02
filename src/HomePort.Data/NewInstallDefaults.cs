@@ -45,15 +45,6 @@ internal static class NewInstallDefaults
     }
 
     // Null for JSON that can't be read, which is left alone.
-    private static JsonObject? Section(string? json)
-    {
-        try
-        {
-            return json is null ? [] : JsonNode.Parse(json, new JsonNodeOptions { PropertyNameCaseInsensitive = true }) as JsonObject;
-        }
-        catch (JsonException)
-        {
-            return null;
-        }
-    }
+    private static JsonObject? Section(string? json) =>
+        json is null ? [] : SettingsJson.ParseObject(json, new JsonNodeOptions { PropertyNameCaseInsensitive = true });
 }

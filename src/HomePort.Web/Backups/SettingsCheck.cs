@@ -1,7 +1,9 @@
 using System.Collections;
 using System.Reflection;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using HomePort.Data;
+using HomePort.Web.Auth.Oidc;
 using Microsoft.Data.Sqlite;
 
 namespace HomePort.Web.Backups;
@@ -11,7 +13,7 @@ namespace HomePort.Web.Backups;
 /// doesn't fit its class (<c>gate</c> with <c>"proxyEnabled": "bad"</c>) is refused before the restore rather than
 /// stopping HomePort when something reads it at startup. The known sections are the settings classes' own
 /// <c>Section</c> constants (every <c>…Settings</c> class with one); sections with names made at run time
-/// (<c>portal.user.&lt;id&gt;</c>, <c>oidc.&lt;provider&gt;</c>) are left to the code that reads them.
+/// (<c>portal.user.&lt;id&gt;</c>) are left to the code that reads them, except single sign-on's providers.
 /// </summary>
 internal static class SettingsCheck
 {
@@ -20,8 +22,100 @@ internal static class SettingsCheck
     /// <summary>Each known section with the classes it's read as.</summary>
     internal static ILookup<string, Type> KnownSections => Known.Value;
 
-    /// <summary>One line per section that doesn't fit its type, naming the section and the type, never the values.</summary>
-    public static List<string> Problems(string databasePath)
+    /// <summary>The classes <paramref name="section"/> is read as, those of a provider (<c>oidc.&lt;provider&gt;</c>) included.</summary>
+    internal static IEnumerable<Type> TypesOf(string section) =>
+        section.StartsWith(OidcSettings.Section + ".", StringComparison.Ordinal) ? [typeof(OidcProviderSettings)] : Known.Value[section];
+
+    /// <summary>
+    /// Whether HomePort can read <paramref name="json"/>, stored as <paramref name="section"/>. The import and the config API write
+    /// over nothing else. As for a restore (<see cref="Problems"/>), a <c>null</c> where the class has none can't: only <see cref="CheckedSettings"/>
+    /// were ever saved with a <c>null</c> text, and they read it as empty.
+    /// </summary>
+    public static bool CanBeRead(string section, string json)
+    {
+        try
+        {
+            return SettingsJson.ParseObject(json) is not null && TypesOf(section).All(type => Fits(json, type));
+        }
+        catch (Exception exception) when (exception is JsonException or NotSupportedException or InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// The stored fields of <paramref name="section"/> that can't be read, by the rules of <see cref="CanBeRead"/>: their names, never
+    /// what's in them. Null when nobody can tell which, or none of it can be read.
+    /// </summary>
+    public static IReadOnlySet<string>? LostFields(string section, string json)
+    {
+        HashSet<string> lost = new(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            using var document = SettingsJson.Open(json);
+            if (document.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                return null;
+            }
+
+            var fields = SettingsJson.Fields(document.RootElement).ToList();
+            lost.UnionWith(fields.Where(field => !field.Readable).Select(field => field.Name ?? SettingsJson.NamelessField));
+            foreach (var type in TypesOf(section))
+            {
+                if (IsChecked(type))
+                {
+                    if (SettingsStore.LostFields(json, type) is not { } ofType)
+                    {
+                        return null;
+                    }
+
+                    lost.UnionWith(ofType);
+                    continue;
+                }
+
+                // Each on its own, so one bad field doesn't take the others along.
+                lost.UnionWith(fields
+                    .Where(field => field.Readable && !Fits(new JsonObject { [field.Name!] = JsonSerializer.SerializeToNode(field.Value) }.ToJsonString(), type))
+                    .Select(field => field.Name!));
+            }
+        }
+        catch (Exception exception) when (exception is JsonException or NotSupportedException or InvalidOperationException)
+        {
+            return null;
+        }
+
+        return lost.Count == 0 && !CanBeRead(section, json) ? null : lost;
+    }
+
+    // The one rule for a section and for a field of it. A CheckedSettings has its own, and reads a null text as empty.
+    private static bool Fits(string json, Type type)
+    {
+        try
+        {
+            return IsChecked(type) ? !SettingsStore.IsDamaged(json, type) : SettingsStore.Deserialize(json, type) is { } value && MissingValue(value, type.Name, 0) is null;
+        }
+        catch (Exception exception) when (exception is JsonException or NotSupportedException or InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Whether only the whole form of its page, or a backup, may repair <paramref name="section"/>: what it's read as decides who
+    /// signs in, and can't be read a bit at a time. The app sign-ons (<see cref="Sso.AppSignOnSettings"/>) only follow a sign-in.
+    /// </summary>
+    public static bool NeedsItsPage(string section) =>
+        TypesOf(section).Any(type => IsChecked(type) && !type.IsSubclassOf(typeof(Sso.AppSignOnSettings)));
+
+    // Their own rules say what has to be there, and read a null text as empty.
+    private static bool IsChecked(Type type) => type.IsSubclassOf(typeof(CheckedSettings));
+
+    /// <summary>
+    /// One line per section HomePort couldn't read (<see cref="CanBeRead"/>), known or not, naming the section and the type, never the values.
+    /// One that's empty (<c>{}</c>) stops no restore, as it never did: HomePort reads it as damaged then, with the strict choices, until an
+    /// Admin sets it up again. <paramref name="notes"/> gets that.
+    /// </summary>
+    public static List<string> Problems(string databasePath, List<string>? notes = null)
     {
         using var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = databasePath, Pooling = false }.ToString());
         connection.Open();
@@ -41,17 +135,42 @@ internal static class SettingsCheck
         while (reader.Read())
         {
             var (name, json) = (reader.GetString(0), reader.IsDBNull(1) ? "{}" : reader.GetString(1));
-            try
+            if (CanBeRead(name, json))
             {
-                using var _ = JsonDocument.Parse(json);
-            }
-            catch (JsonException)
-            {
-                problems.Add($"The settings section '{name}' isn't valid JSON; correct it in the source install, export again and restore that.");
                 continue;
             }
 
-            foreach (var type in Known.Value[name])
+            // The rest only says why not.
+            JsonNode? root;
+            try
+            {
+                root = SettingsJson.Parse(json);
+            }
+            catch (JsonException)
+            {
+                problems.Add($"The settings section '{name}' {(SettingsJson.HasBrokenText(json) ? "has half a character in a name or a text" : "isn't valid JSON")}; correct it in the source install, export again and restore that.");
+                continue;
+            }
+
+            if (root is JsonObject { Count: 0 })
+            {
+                notes?.Add($"The settings section '{name}' is empty. After the restore HomePort goes by strict choices for it until an Admin sets it up again on its page.");
+                continue;
+            }
+
+            if (root is not JsonObject)
+            {
+                problems.Add($"The settings section '{name}' has no fields, only {(root is null ? "null" : "a list or a single value")}; correct it in the source install, export again and restore that.");
+                continue;
+            }
+
+            if (TypesOf(name).FirstOrDefault(type => SettingsStore.IsDamaged(json, type)) is { } damaged)
+            {
+                problems.Add($"The settings section '{name}' can't be read by this HomePort ({damaged.Name}); correct it in the source install, export again and restore that.");
+                continue;
+            }
+
+            foreach (var type in TypesOf(name).Where(type => !IsChecked(type)))
             {
                 string? missing;
                 try
