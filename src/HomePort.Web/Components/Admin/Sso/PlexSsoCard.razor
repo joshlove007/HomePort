@@ -56,20 +56,26 @@
     /// <summary>The form differs from what was saved; the page's one unsaved-changes bar asks.</summary>
     public bool IsDirty => _settings is not null && _saved.IsDirty(Snapshot);
 
+    /// <summary>What's stored can't be read: the page's bar offers to save it as it is.</summary>
+    public bool NeedsRepair => _isAdmin && _settings is { Damaged: true };
+
+    /// <summary>Which ones, for that bar.</summary>
+    public string? RepairNote => SettingsRepair.Names(_settings);
+
     /// <summary>Renders the card again after the page saved or discarded it through its reference.</summary>
     public void Render() => StateHasChanged();
 
-    /// <summary>Tells the page when <see cref="IsDirty"/> changed, so its bar follows.</summary>
+    /// <summary>Tells the page when <see cref="IsDirty"/> or <see cref="NeedsRepair"/> changed, so its bar follows.</summary>
     [Parameter]
     public EventCallback DirtyChanged { get; set; }
 
-    private bool _wasDirty;
+    private (bool Dirty, bool Repair) _was;
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (IsDirty != _wasDirty)
+        if ((IsDirty, NeedsRepair) is var now && now != _was)
         {
-            _wasDirty = IsDirty;
+            _was = now;
             await DirtyChanged.InvokeAsync();
         }
     }
@@ -88,7 +94,7 @@
         _isAdmin = Caller.GroupId == GroupLevels.Admin;
         _sharedDomain = string.IsNullOrWhiteSpace(Options.CookieDomain) ? null : Options.CookieDomain.Trim();
         (_settings, _linked) = await ReadAsync(async db => (
-            await new SettingsStore(db, Time).GetAsync<PlexSsoSettings>(PlexSsoSettings.Section),
+            await new SettingsStore(db, Time).GetToRepairAsync<PlexSsoSettings>(PlexSsoSettings.Section),
             await PlexSsoAdmin.LinkedCountAsync(db, CancellationToken.None)));
         _enabled = _settings.Enabled;
         _saved.Take(Snapshot);

@@ -7,7 +7,7 @@ using HomePort.Web.Users.Avatars;
 namespace HomePort.Web.Auth;
 
 /// <summary>The sign-in page's background photo (settings section <c>signin.background</c>).</summary>
-internal sealed class SigninBackgroundSettings
+internal sealed class SigninBackgroundSettings : ReadableWhenDamaged
 {
     public const string Section = "signin.background";
 
@@ -72,6 +72,10 @@ internal sealed class SigninBackground(HomePortOptions options, SettingsStore se
     public Task<SigninBackgroundSettings> GetSettingsAsync(CancellationToken cancellationToken) =>
         settings.GetAsync<SigninBackgroundSettings>(SigninBackgroundSettings.Section, cancellationToken);
 
+    /// <summary>For the page that repairs them (<see cref="SettingsStore.GetToRepairAsync{T}"/>).</summary>
+    public Task<SigninBackgroundSettings> GetToRepairAsync(CancellationToken cancellationToken) =>
+        settings.GetToRepairAsync<SigninBackgroundSettings>(SigninBackgroundSettings.Section, cancellationToken);
+
     /// <summary>Where the current photo is served, or null when there is none (or its file has gone).</summary>
     public string? UrlFor(SigninBackgroundSettings current) =>
         current.File is { } file && IsFileName(file) && System.IO.File.Exists(Path.Combine(Folder, file)) ? UrlPrefix + file : null;
@@ -90,10 +94,10 @@ internal sealed class SigninBackground(HomePortOptions options, SettingsStore se
         try
         {
             await PublishAsync(name, bytes, cancellationToken);
-            var current = await GetSettingsAsync(cancellationToken);
+            var current = await settings.GetToRepairAsync<SigninBackgroundSettings>(SigninBackgroundSettings.Section, cancellationToken);
             var previous = current.File;
             current.File = name;
-            await settings.SaveAsync(SigninBackgroundSettings.Section, current, cancellationToken);
+            await settings.SaveWholeAsync(SigninBackgroundSettings.Section, current, cancellationToken);
             if (previous != name)
             {
                 Delete(previous);
@@ -113,10 +117,10 @@ internal sealed class SigninBackground(HomePortOptions options, SettingsStore se
         await Mutations.WaitAsync(cancellationToken);
         try
         {
-            var current = await GetSettingsAsync(cancellationToken);
+            var current = await settings.GetToRepairAsync<SigninBackgroundSettings>(SigninBackgroundSettings.Section, cancellationToken);
             var previous = current.File;
             current.File = null;
-            await settings.SaveAsync(SigninBackgroundSettings.Section, current, cancellationToken);
+            await settings.SaveWholeAsync(SigninBackgroundSettings.Section, current, cancellationToken);
             Delete(previous);
         }
         finally
@@ -135,15 +139,15 @@ internal sealed class SigninBackground(HomePortOptions options, SettingsStore se
         await Mutations.WaitAsync(cancellationToken);
         try
         {
-            var current = await GetSettingsAsync(cancellationToken);
+            var current = await settings.GetToRepairAsync<SigninBackgroundSettings>(SigninBackgroundSettings.Section, cancellationToken);
             var previous = current.EffectiveDim;
-            if (current.Dim == dim)
+            if (!current.Damaged && current.Dim == dim)
             {
                 return null;
             }
 
             current.Dim = dim;
-            await settings.SaveAsync(SigninBackgroundSettings.Section, current, cancellationToken);
+            await settings.SaveWholeAsync(SigninBackgroundSettings.Section, current, cancellationToken);
             return (previous, dim);
         }
         finally

@@ -255,11 +255,21 @@ public sealed partial class OrganizrImport
         await db.SaveChangesAsync(cancellationToken);
     }
 
-    /// <summary>Tabs an app behind the gate belongs to, or that are docked (the <c>tabs.dock</c> section, by tab id).</summary>
+    private const string DockSection = "tabs.dock";
+
+    /// <summary>
+    /// Tabs an app behind the gate belongs to, or that are docked (<see cref="DockSection"/>, by tab id): every tab when nobody can
+    /// tell which those are.
+    /// </summary>
     private async Task<HashSet<int>> TabsInUseAsync(CancellationToken cancellationToken)
     {
         var ids = await db.GatedApps.Where(a => a.TabId != null).Select(a => a.TabId!.Value).ToHashSetAsync(cancellationToken);
-        var docks = await db.Settings.AsNoTracking().Where(s => s.Name == "tabs.dock").Select(s => s.Json).FirstOrDefaultAsync(cancellationToken);
+        var docks = await db.Settings.AsNoTracking().Where(s => s.Name == DockSection).Select(s => s.Json).FirstOrDefaultAsync(cancellationToken);
+        if (docks is not null && !canRead(DockSection, docks))
+        {
+            return await db.Tabs.Select(tab => tab.Id).ToHashSetAsync(cancellationToken);
+        }
+
         if (docks is not null && ParseObject(docks)["apps"] is JsonObject apps)
         {
             ids.UnionWith(apps.Select(a => int.TryParse(a.Key, NumberStyles.None, CultureInfo.InvariantCulture, out var id) ? id : 0));

@@ -35,8 +35,11 @@ public sealed class SecurityAlertsFixture : IDisposable
                 services.AddSingleton<TimeProvider>(Clock);
                 services.AddSingleton(new SecurityAlertNetwork(_ => new Handler(this)));
                 services.AddSingleton(new SecurityAlertRetry([TimeSpan.Zero, TimeSpan.Zero]));
+                services.ConfigureDbContext<HomePortDb>(options => options.AddInterceptors(Reads));
             },
         };
+
+    internal Oidc.ReadHook Reads { get; } = new();
 
     internal ManualTimers Clock { get; } = new() { StoppedAt = DateTimeOffset.UtcNow };
 
@@ -1226,27 +1229,27 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
     {
         await UseWebhookAsync();
         var admin = await Factory.AddUserAsync("alerts-partial-admin", GroupLevels.Admin);
-        await StoreAsync(LdapSettings.Section, new LdapSettings { Hosts = ["ldaps://dc.example.test"] });
         await ScanAsync();
 
         await AuditAsync("user.2fa.off", null, admin);
-        // The look reads a damaged directory section after the audit entries, and fails there.
-        await Factory.UpdateAsync(async db =>
-        {
-            (await db.Settings.SingleAsync(s => s.Name == LdapSettings.Section, Ct)).Json = "{damaged";
-            await db.SaveChangesAsync(Ct);
-        });
+        await AuditAsync("signin.ok", "ip=192.0.2.1", admin, "alerts-partial-session");
+        // The second entry looks up whose sign-in it is, and fails there.
+        var failed = 0;
+        _fixture.Reads.Before = sql => sql.StartsWith("SELECT \"u\".\"Username\", \"u\".\"GroupId\"", StringComparison.Ordinal) && Interlocked.Increment(ref failed) > 0
+            ? throw new InvalidOperationException("A made-up failure.")
+            : Task.CompletedTask;
         try
         {
-            await Assert.ThrowsAnyAsync<JsonException>(ScanAsync);
+            await Assert.ThrowsAsync<InvalidOperationException>(ScanAsync);
             await NextRequestAsync(r => r.Text.Contains("Two-factor sign-in turned off for admin alerts-partial-admin", StringComparison.Ordinal));
         }
         finally
         {
-            await StoreAsync(LdapSettings.Section, new LdapSettings { Hosts = ["ldaps://dc.example.test"] });
+            _fixture.Reads.Before = null;
         }
 
-        Assert.DoesNotContain(await ScanAsync(), a => a.Account == admin.Username);
+        Assert.Equal(1, failed);
+        Assert.DoesNotContain(await ScanAsync(), a => a.Account == admin.Username && a.Title.Contains("Two-factor", StringComparison.Ordinal));
     }
 
     [Fact]

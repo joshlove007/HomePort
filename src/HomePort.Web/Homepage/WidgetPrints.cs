@@ -155,7 +155,7 @@ internal sealed class WidgetPrints(HomepageWidgets widgets, IServiceScopeFactory
     {
         try
         {
-            return JsonNode.Parse(json) is JsonObject section ? [.. section.OrderBy(property => property.Key, StringComparer.Ordinal)] : [];
+            return SettingsJson.Parse(json) is JsonObject section ? [.. section.OrderBy(property => property.Key, StringComparer.Ordinal)] : [];
         }
         catch (JsonException)
         {

@@ -301,7 +301,7 @@ public sealed partial class PlexSsoTests(PlexSsoTests.Fixture fixture) : IClassF
     }
 
     [Fact]
-    public async Task A_failing_lookup_in_the_sign_in_hook_still_deletes_the_earlier_mpt()
+    public async Task Settings_that_cant_be_read_still_delete_the_earlier_mpt_at_sign_in()
     {
         var user = await Factory.AddUserAsync("plex-broken-settings", GroupLevels.User);
         await Factory.UpdateAsync(async db =>
@@ -317,8 +317,7 @@ public sealed partial class PlexSsoTests(PlexSsoTests.Fixture fixture) : IClassF
             http.Request.Headers.Cookie = "mpt=earlier-person-token-0123";
             http.User = Sessions.CreatePrincipal(user.Id, user.Username, user.GroupId, "session-id");
 
-            await Assert.ThrowsAnyAsync<System.Text.Json.JsonException>(() =>
-                PlexSso.OnSignedInAsync(new SignInEvent(http, user, "local", null, new Dictionary<string, string>()), Ct));
+            await PlexSso.OnSignedInAsync(new SignInEvent(http, user, "local", null, new Dictionary<string, string>()), Ct);
 
             Assert.Contains(http.Response.Headers.SetCookie, c => c is not null && IsMptDeletion(c));
         }

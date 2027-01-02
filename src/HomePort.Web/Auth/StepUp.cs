@@ -1,3 +1,4 @@
+using System.Text.Json;
 using HomePort.Data;
 using HomePort.Web.Auth.Oidc;
 using Microsoft.EntityFrameworkCore;
@@ -9,7 +10,7 @@ namespace HomePort.Web.Auth;
 /// "Confirm it's you before sensitive changes" (settings section <c>stepup</c>, Admin &gt; Sign-in; docs/sso.md), the suite's
 /// standard. The config API can't reach it (no key maps here); only <see cref="StepUpAdmin"/> writes it.
 /// </summary>
-internal sealed class StepUpSettings
+internal sealed class StepUpSettings : ReadableWhenDamaged
 {
     public const string Section = "stepup";
 
@@ -75,6 +76,7 @@ internal sealed class StepUpSettings
             Hours = (int)(Ask == other.Ask ? TimeSpan.FromHours(Math.Min(Window().TotalHours, other.Window().TotalHours)) : (Ask ? this : other).Window()).TotalHours,
             Required = Required || other.Required,
             AcceptSso = AcceptSso && other.AcceptSso,
+            Other = Other,
         };
         foreach (var group in Enum.GetValues<ConfirmGroup>())
         {
@@ -84,11 +86,30 @@ internal sealed class StepUpSettings
         return both;
     }
 
-    public StepUpSettings Copy() => new() { Ask = Ask, Hours = (int)Window().TotalHours, Groups = new(Groups ?? []), Required = Required, AcceptSso = AcceptSso };
+    public StepUpSettings Copy() => new() { Ask = Ask, Hours = (int)Window().TotalHours, Groups = new(Groups ?? []), Required = Required, AcceptSso = AcceptSso, Other = Other };
 
     public bool Same(StepUpSettings other) =>
         Ask == other.Ask && Window() == other.Window() && Required == other.Required && AcceptSso == other.AcceptSso &&
         Enum.GetValues<ConfirmGroup>().All(group => Chosen(group) == other.Chosen(group));
+
+    // A word nobody knows would fall back to the group's default, which may ask for less.
+    protected override bool IsWhole(JsonElement stored) =>
+        Groups.Values.All(IsChoice);
+
+    private static bool IsChoice(string name) => Enum.TryParse<ConfirmChoice>(name, out var choice) && Enum.IsDefined(choice);
+
+    protected override void StayStrict(IReadOnlySet<string> missing)
+    {
+        if (!Groups.Values.All(IsChoice))
+        {
+            NotKnown(nameof(Groups));
+        }
+
+        Groups = Groups.ToDictionary(group => group.Key, group => IsChoice(group.Value) ? group.Value : nameof(ConfirmChoice.EveryTime));
+    }
+
+    protected override void BeStrict() =>
+        (Hours, Groups) = (1, Enum.GetValues<ConfirmGroup>().ToDictionary(group => group.ToString(), _ => nameof(ConfirmChoice.EveryTime)));
 }
 
 internal sealed record StepUpProvider(string Id, string Name);
@@ -203,7 +224,7 @@ internal static class StepUp
         var following = await ShipDirectory.ShipMode.IsOnAsync(db, cancellationToken);
         var address = await ShipDirectory.ShipMode.AddressAsync(db, cancellationToken);
         var linked = await db.ExternalLogins.AsNoTracking()
-            .Where(l => l.UserId == userId && (!following || l.Issuer == address))
+            .Where(l => l.UserId == userId && (!following || address == null || l.Issuer == address))
             .Select(l => new { l.Provider, l.Issuer, l.Linked }).ToListAsync(cancellationToken);
         if (linked.Count == 0)
         {
@@ -211,15 +232,16 @@ internal static class StepUp
         }
 
         var saved = await db.Settings.AsNoTracking().Select(s => new { s.Name, s.Updated }).ToDictionaryAsync(s => s.Name, s => s.Updated, cancellationToken);
-        var empty = await EmptyAsync(db, cancellationToken);
         var accepted = !secondStep || (await SettingsAsync(services, cancellationToken)).AcceptSso;
         bool SavedSinceThen(string section) => saved.GetValueOrDefault(section) > sessionCreated;
-        // Whether it's on can't be told from settings that say nothing; that they can't be read decides below.
-        var enabled = config.Global.Enabled || empty.Contains(OidcSettings.Section);
+        // Whether it's on can't be told then; that it can't decides below.
+        var unknown = config.Global.Damaged || config.Global.EnabledUnknown;
+        var enabled = config.Global.Enabled || unknown;
         var sso = (enabled, accepted) is (true, true) ? SsoCounts.Yes
             : (enabled || SavedSinceThen(OidcSettings.Section)) && (accepted || SavedSinceThen(StepUpSettings.Section)) ? SsoCounts.SwitchedOffSince
             : SsoCounts.NotAllAlong;
         var found = new List<(OidcPreset Preset, OidcProviderSettings Provider, string Issuer, bool SinceSaved, DateTime Saved, SecondStepFacts Facts)>();
+        var readable = !unknown && (!following || address is not null);
         foreach (var preset in OidcPresets.All)
         {
             if (linked.FirstOrDefault(l => l.Provider == preset.Id) is not { } link)
@@ -234,7 +256,7 @@ internal static class StepUp
             // Following SHIP, it's SHIP's exactly already. Otherwise who the provider is only gets asked when that decides.
             var facts = new SecondStepFacts(link.Linked <= sessionCreated, sso, SavedSinceThen(OidcProviderSettings.SectionFor(preset.Id)),
                 trusted, provider.Enabled, SaysWho.Theirs, SaysWho.Nothing, Fits: false,
-                Readable: IsReadable(empty, preset.Id, provider));
+                Readable: readable && IsReadable(provider));
             var savedAt = saved.GetValueOrDefault(OidcProviderSettings.SectionFor(preset.Id));
             found.Add((preset, provider, link.Issuer, link.Linked >= savedAt, savedAt, facts));
         }
@@ -271,24 +293,12 @@ internal static class StepUp
     {
         var db = services.GetRequiredService<HomePortDb>();
         var config = await OidcConfig.LoadAsync(services.GetRequiredService<SettingsStore>(), cancellationToken);
-        var empty = await EmptyAsync(db, cancellationToken);
         var linked = await db.ExternalLogins.AsNoTracking().Where(l => l.UserId == userId).Select(l => l.Provider).ToListAsync(cancellationToken);
-        return linked.Any(id => !IsReadable(empty, id, config.GetProvider(id)));
+        return linked.Count > 0 && (config.Global.Damaged || config.Global.EnabledUnknown || linked.Any(id => !IsReadable(config.GetProvider(id))) ||
+            (await ShipDirectory.ShipMode.IsOnAsync(db, cancellationToken) && await ShipDirectory.ShipMode.IsUnreadableAsync(db, cancellationToken)));
     }
 
-    // Stored as null, which reads like settings nobody ever saved. About SHIP that only matters with a Local account: without
-    // one HomePort can't be following it.
-    private static async Task<HashSet<string>> EmptyAsync(HomePortDb db, CancellationToken cancellationToken) =>
-        (await db.Settings.AsNoTracking()
-            .Where(s => s.Name.StartsWith(OidcSettings.Section) || (s.Name == ShipDirectory.ShipDirectorySettings.Section && db.Users.Any(u => u.IsLocalAccount)))
-            .Select(s => new { s.Name, s.Json }).ToListAsync(cancellationToken))
-        // Not in SQL: SQLite's trim() only takes spaces away.
-        .Where(s => s.Json.Trim() == "null").Select(s => s.Name).ToHashSet();
-
-    // Without a client ID nobody signs in there, and a null one is from an edit by hand.
-    private static bool IsReadable(HashSet<string> empty, string providerId, OidcProviderSettings provider) =>
-        provider.ClientId is not null && !empty.Contains(OidcSettings.Section) && !empty.Contains(OidcProviderSettings.SectionFor(providerId)) &&
-        !empty.Contains(ShipDirectory.ShipDirectorySettings.Section);
+    private static bool IsReadable(OidcProviderSettings provider) => !provider.Damaged && !provider.EnabledUnknown;
 
     /// <summary>For all the providers together: one that answers does so well within this, and nobody is kept waiting for those that don't.</summary>
     internal static readonly TimeSpan AskLimit = TimeSpan.FromSeconds(3);

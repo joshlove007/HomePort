@@ -1,0 +1,60 @@
+@typeparam TSettings where TSettings : HomePort.Data.ReadableWhenDamaged, new()
+@inherits AdminPage
+
+@* Instead of the form, while what's stored can't be read (ReadableWhenDamaged): says so, and starts again from what's left. *@
+<MudAlert Severity="Severity.Warning" Class="mb-4" id="@($"hp-unreadable-{Section.Replace('.', '-')}")">
+    <p>
+        The saved settings for @Name can't be read, so it's off.@(Settings.Lost is { Count: > 0 } ? $" {HomePort.Web.Admin.SettingsRepair.Names(Settings)}" : null)
+        Restore a backup from before, or set it up again: that keeps what can still be read and starts with strict choices for the
+        rest. A saved key or password isn't sent to an address that can't be read. You type it again
+        with the address, also when only the certificate options can't be read.
+    </p>
+    @if (Caller.GroupId == GroupLevels.Admin)
+    {
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mt-2" OnClick="SetUpAsync" Disabled="_busy">Set it up again</MudButton>
+    }
+    else
+    {
+        <p class="mt-2">An Admin has to do that.</p>
+    }
+</MudAlert>
+
+@code {
+    /// <summary>What these settings are for, as people know it.</summary>
+    [Parameter, EditorRequired]
+    public string Name { get; set; } = string.Empty;
+
+    [Parameter, EditorRequired]
+    public string Section { get; set; } = string.Empty;
+
+    [Parameter, EditorRequired]
+    public TSettings Settings { get; set; } = default!;
+
+    /// <summary>What the box that asks to confirm it's you says about it.</summary>
+    [Parameter, EditorRequired]
+    public string Why { get; set; } = string.Empty;
+
+    /// <summary>They can be read now, so the page reads them.</summary>
+    [Parameter, EditorRequired]
+    public EventCallback Done { get; set; }
+
+    private bool _busy;
+
+    private protected override Task LoadAsync() => Task.CompletedTask;
+
+    private async Task SetUpAsync()
+    {
+        _busy = true;
+        try
+        {
+            if (await ChangeConfirmedAsync(Why, call => HomePort.Web.Admin.SettingsRepair.SetUpAgainAsync<TSettings>(call, Section, ConfirmGroup.Apps, CancellationToken.None), $"Saved what was left. Now check {Name}.") is null)
+            {
+                await Done.InvokeAsync();
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

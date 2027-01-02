@@ -237,6 +237,7 @@ internal static partial class AuditText
         ["apitoken.trusted-apply"] = "Change applied without approval",
         ["stepup.update"] = "Changed how sensitive actions are confirmed",
         ["stepup.weaken"] = "Loosened how sensitive actions are confirmed",
+        ["settings.repair"] = "Saved settings again that couldn't be read",
         ["stepup.confirm"] = "Confirmed it's them with single sign-on",
         ["https.update"] = "Changed HomePort's own https",
         ["https.reset"] = "Turned HomePort's own https off",

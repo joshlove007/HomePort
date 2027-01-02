@@ -28,6 +28,10 @@
   overflow-wrap: anywhere;
 }
 
+.hp-plan-facts .hp-token-prefix {
+  white-space: normal;
+}
+
 .hp-plan-reason {
   margin-left: 8px;
   color: var(--mud-palette-text-secondary);
@@ -98,7 +102,7 @@
   border-radius: 999px;
   font-size: .75rem;
   font-weight: 600;
-  line-height: 20px;
+  line-height: 1.67;
   white-space: nowrap;
 }
 
@@ -232,5 +236,24 @@
 
   .hp-plan-diff tbody th {
     width: auto;
+  }
+}
+
+/* Large text on a phone has no room for columns: the field, what it was (struck through) and what it becomes go below each other. */
+@media (max-width: 19rem) {
+  .hp-plan-diff :is(tbody, tr, th, td) {
+    display: block;
+  }
+
+  .hp-plan-diff thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .hp-plan-diff td {
+    border-top: 0;
   }
 }

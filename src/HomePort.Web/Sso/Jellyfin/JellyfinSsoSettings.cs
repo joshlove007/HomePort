@@ -1,5 +1,5 @@
-using System.Text.Json;
 using System.Text.Json.Serialization;
+using HomePort.Data;
 
 namespace HomePort.Web.Sso.Jellyfin;
 
@@ -7,7 +7,7 @@ namespace HomePort.Web.Sso.Jellyfin;
 /// Jellyfin single sign-on (settings section <c>sso.jellyfin</c>, property names from docs/import.md). The API key is
 /// the secret <see cref="ApiKeySecret"/>, or the file <see cref="ApiKeyFile"/> names.
 /// </summary>
-internal sealed class JellyfinSsoSettings
+internal sealed class JellyfinSsoSettings : AppSignOnSettings
 {
     public const string Section = "sso.jellyfin";
     public const string ApiKeySecret = "sso.jellyfin.apiKey";
@@ -21,9 +21,11 @@ internal sealed class JellyfinSsoSettings
     public bool Enabled { get; set; }
 
     /// <summary><c>jellyfinURL</c>: where HomePort reaches Jellyfin's API.</summary>
+    [Decides]
     public string Url { get; set; } = string.Empty;
 
     /// <summary><c>jellyfinSSOURL</c>: the address browsers use, written into the <c>jellyfin_credentials</c> cookie.</summary>
+    [Decides]
     public string PublicUrl { get; set; } = string.Empty;
 
     /// <summary><c>jellyfinOIDCQuickConnect</c>: sign single sign-on users in to Jellyfin and Seerr with Quick Connect.</summary>
@@ -36,9 +38,11 @@ internal sealed class JellyfinSsoSettings
     public bool UseCustomCertificate { get; set; }
 
     /// <summary><c>jellyfinPluginRepository</c>: the manifest the one-click plugin install adds to Jellyfin.</summary>
+    [Decides]
     public string PluginRepository { get; set; } = DefaultPluginRepository;
 
     /// <summary>Optional <c>file:/run/secrets/...</c> to read the API key from instead of storing it.</summary>
+    [Decides]
     public string ApiKeyFile { get; set; } = string.Empty;
 
     /// <summary>The most <see cref="CookieMinutes"/> can be: 30 days.</summary>
@@ -54,9 +58,11 @@ internal sealed class JellyfinSsoSettings
     /// </summary>
     public int CookieMinutes { get; set; }
 
-    /// <summary>Properties other code (or a newer version) wrote, kept when this section is saved again.</summary>
-    [JsonExtensionData]
-    public Dictionary<string, JsonElement>? Other { get; set; }
+    protected override void BeStrict() => (QuickConnectForOidc, CookieMinutes) = (false, 5);
+
+    // People's passwords go there, so it stays off until an Admin has looked where, and how that's checked.
+    protected override void StayStrict(IReadOnlySet<string> missing) =>
+        Enabled &= !IsLost(nameof(Url)) && !IsLost(nameof(DisableCertCheck)) && !IsLost(nameof(UseCustomCertificate));
 
     [JsonIgnore]
     public Uri? ApiUrl => SsoUrls.Parse(Url);

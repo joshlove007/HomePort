@@ -124,6 +124,12 @@ internal sealed class ConfigPlan
             return AdminError.Invalid(rule.Key);
         }
 
+        // Any other word, or none, would leave it open who may sign in.
+        if (rule is { Section: SettingsMap.LdapSection, Property: "mode" } && ConfigUpdate.Text(setting) is not (LdapSettings.Internal or LdapSettings.Both or LdapSettings.External))
+        {
+            return AdminError.Invalid(rule.Key);
+        }
+
         _settings.Add((rule, setting));
         return null;
     }
@@ -275,7 +281,19 @@ internal sealed class ConfigPlan
             return new AdminError(StatusCodes.Status422UnprocessableEntity, $"{ConfigUpdate.UuidKey} can't be changed");
         }
 
-        if (await CheckCredentialBindingsAsync(db, Section, cancellationToken) is { } rebind)
+        // It's JSON, and what else is in it must not go: a backup or an edit by hand puts it right.
+        bool Broken(string name) => rows.TryGetValue(name, out var row) && SettingsJson.HasBrokenText(row.Json);
+
+        bool Unreadable(string name) => rows.TryGetValue(name, out var row) && !Backups.SettingsCheck.CanBeRead(name, row.Json);
+
+        // In a section that may be repaired by key: whether one of the fields that can't be read is among these, or none can.
+        bool AnyLost(string name, Func<IReadOnlySet<string>, bool> among) => Unreadable(name) && !Backups.SettingsCheck.NeedsItsPage(name) &&
+            (Backups.SettingsCheck.LostFields(name, rows[name].Json) is not { } lost || among(lost));
+
+        // Where a secret went can't be told from such a field.
+        bool Lost(CredentialBindings.Binding binding) => AnyLost(binding.Section, lost => CredentialBindings.DependsOn(binding, lost));
+
+        if (await CheckCredentialBindingsAsync(db, Section, Lost, cancellationToken) is { } rebind)
         {
             return rebind;
         }
@@ -299,7 +317,8 @@ internal sealed class ConfigPlan
         List<int>? groupIds = null;
         foreach (var (rule, value) in _settings)
         {
-            if (!IsCurrent(rule, Section(rule.Section), value))
+            // One that can't be read has no value yet, whatever it's shown as.
+            if (!IsCurrent(rule, Section(rule.Section), value) || AnyLost(rule.Section, lost => lost.Contains(rule.Property)))
             {
                 // Netdata's custom charts become queries, so a changed value must be charts HomePort can query. Checked
                 // only when it changes, so an imported value HomePort doesn't understand can still be saved back.
@@ -354,6 +373,13 @@ internal sealed class ConfigPlan
             Changed.Add(SettingsMap.LdapTypeKey);
         }
 
+        // An import can leave the mode empty, or as Organizr had it, while the directory is off. Switched on, it checks nothing until somebody chooses.
+        if (touched.Contains(SettingsMap.LdapSection) && Section(SettingsMap.LdapSection) is var directory && SettingsMap.Scalar(directory["enabled"]) is true &&
+            SettingsMap.Scalar(directory["mode"]) is string and not (LdapSettings.Internal or LdapSettings.Both or LdapSettings.External))
+        {
+            Set(SettingsMap.LdapSection, "mode", LdapSettings.Internal);
+        }
+
         var secretNames = _secrets.Select(s => s.Name).Concat(_unmapped.Keys.Select(SettingsMap.UnmappedSecretName)).ToList();
         var storedSecrets = (await db.Secrets.Where(s => secretNames.Contains(s.Name)).Select(s => s.Name).ToListAsync(cancellationToken))
             .ToHashSet(StringComparer.Ordinal);
@@ -383,6 +409,16 @@ internal sealed class ConfigPlan
                 Change(SettingsMap.UnmappedSection)[key] = normalised;
                 Changed.Add(key);
             }
+        }
+
+        // A few keys written over sign-in settings that can't be read would pass for all of them, so their page saves them whole.
+        // Any other section may be repaired by key, when all of it can be read afterwards. A secret belongs to the rest of its
+        // section. Clearing one that isn't there is no change.
+        var written = secretChanges.Where(s => s.Value.Length > 0 || storedSecrets.Contains(s.Name)).Select(s => SettingsMap.SectionOfSecret(s.Name));
+        if (touched.Concat(written).Any(name => Unreadable(name) &&
+            (Broken(name) || Backups.SettingsCheck.NeedsItsPage(name) || !touched.Contains(name) || !Backups.SettingsCheck.CanBeRead(name, sections[name].ToJsonString()))))
+        {
+            return AdminWrite.Damaged;
         }
 
         foreach (var name in touched)
@@ -432,7 +468,9 @@ internal sealed class ConfigPlan
     /// Refuses a change that would send a stored credential to another URL or with a weaker certificate check unless the
     /// credential is sent again (or cleared) in the same request (<see cref="CredentialBindings"/>). Applies to everyone.
     /// </summary>
-    private async Task<AdminError?> CheckCredentialBindingsAsync(HomePortDb db, Func<string, JsonObject> section, CancellationToken cancellationToken)
+    /// <param name="lost">Whether nobody can tell any more where a binding's secrets went: then they're only kept without an address.</param>
+    private async Task<AdminError?> CheckCredentialBindingsAsync(
+        HomePortDb db, Func<string, JsonObject> section, Func<CredentialBindings.Binding, bool> lost, CancellationToken cancellationToken)
     {
         var resent = _secrets.Select(s => s.Name).ToHashSet(StringComparer.Ordinal);
         foreach (var binding in CredentialBindings.All)
@@ -448,7 +486,7 @@ internal sealed class ConfigPlan
                     ? ConfigView.ConfigValue(rule, section(binding.Section))
                     : null;
             JsonNode? After(string property) => planned.TryGetValue(property, out var value) ? value : Before(property);
-            if (!CredentialBindings.NeedsSecretsAgain(binding, Before, After))
+            if (!CredentialBindings.NeedsSecretsAgain(binding, lost(binding) ? null : Before, After))
             {
                 continue;
             }
@@ -531,7 +569,7 @@ internal sealed class ConfigPlan
     }
 
     private static string Issuer(JsonObject ldap) =>
-        PasswordSignIn.DirectoryIssuer(ldap.Deserialize<LdapSettings>(JsonSerializerOptions.Web) ?? new LdapSettings());
+        PasswordSignIn.DirectoryIssuer((SettingsStore.IsDamaged(ldap.ToJsonString(), typeof(LdapSettings)) ? null : ldap.Deserialize<LdapSettings>(JsonSerializerOptions.Web)) ?? new LdapSettings());
 
     private sealed class WidgetChange
     {

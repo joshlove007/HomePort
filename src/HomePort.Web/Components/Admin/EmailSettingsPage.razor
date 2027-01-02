@@ -18,7 +18,11 @@
         @if (_settings is not null)
         {
             <MudStack Spacing="4">
-                @if (!_savedConfigured)
+                @if (_settings.Damaged)
+                {
+                    <MudAlert Severity="Severity.Warning">HomePort sends no email until these settings are saved again: some of them can't be read.</MudAlert>
+                }
+                else if (!_savedConfigured)
                 {
                     <MudAlert Severity="Severity.Info">Email isn't set up yet. Enter a mail server and a sender address, then save and send a test email.</MudAlert>
                 }
@@ -106,7 +110,7 @@
             </MudStack>
         }
 
-        <UnsavedChangesBar Dirty="_saved.IsDirty(Snapshot)" Busy="_busy" OnSave="SaveAsync" OnDiscard="DiscardAsync" />
+        <UnsavedChangesBar Dirty="_saved.IsDirty(Snapshot)" Repair="@(_settings?.Damaged == true)" RepairNote="@HomePort.Web.Admin.SettingsRepair.Names(_settings)" Busy="_busy" OnSave="SaveAsync" OnDiscard="DiscardAsync" />
     </ChildContent>
 </AdminPageShell>
 
@@ -152,8 +156,8 @@
         await using var scope = Scopes.CreateAsyncScope();
         var services = scope.ServiceProvider;
         var mailer = services.GetRequiredService<Mailer>();
-        _settings = await mailer.GetSettingsAsync(CancellationToken.None);
-        _savedConfigured = _settings.IsConfigured;
+        _settings = await services.GetRequiredService<SettingsStore>().GetToRepairAsync<MailSettings>(MailSettings.Section);
+        _savedConfigured = _settings is { Damaged: false, IsConfigured: true };
         _linkBase = mailer.LinkBase(_settings);
         _password = await services.GetRequiredService<SecretStore>().ExistsAsync(MailSettings.PasswordSecret) ? SecretStore.Masked : string.Empty;
         _testTo ??= await ReadAsync(db => db.Users.Where(u => u.Id == Caller.Id).Select(u => u.Email).FirstOrDefaultAsync());

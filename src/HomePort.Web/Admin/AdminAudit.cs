@@ -12,15 +12,7 @@ internal static class AdminAudit
     /// <see cref="AdminVia.Stamp"/> when shared code runs for an API call outside a write transaction.
     /// </summary>
     public static void Add(HomePortDb db, CurrentUser caller, TimeProvider time, string action, string detail, string? via = null) =>
-        db.AuditLog.Add(new AuditEntry
-        {
-            Time = time.GetUtcNow().UtcDateTime,
-            UserId = caller.Id,
-            Username = caller.Username,
-            Action = action,
-            Detail = detail.Length > 2000 ? detail[..2000] : detail,
-            Via = via,
-        });
+        Write(db, caller, time.GetUtcNow().UtcDateTime, action, detail, via);
 
     /// <summary>
     /// Adds the entry for a change made through <paramref name="call"/>: who (the token's owner for a token, the approving
@@ -48,15 +40,21 @@ internal static class AdminAudit
         action.StartsWith("gate.app.", StringComparison.Ordinal);
 
     private static void Write(AdminCall call, string action, string detail) =>
-        call.Db.AuditLog.Add(new AuditEntry
+        Write(call.Db, call.Caller, call.Now, action, detail, call.Via.Stamp);
+
+    private static void Write(HomePortDb db, CurrentUser caller, DateTime time, string action, string detail, string? via)
+    {
+        RepairWatch.NoteCaller(db, caller, time, via);
+        db.AuditLog.Add(new AuditEntry
         {
-            Time = call.Now,
-            UserId = call.Caller.Id,
-            Username = call.Caller.Username,
+            Time = time,
+            UserId = caller.Id,
+            Username = caller.Username,
             Action = action,
             Detail = detail.Length > 2000 ? detail[..2000] : detail,
-            Via = call.Via.Stamp,
+            Via = via,
         });
+    }
 
     /// <summary>The newest audit entry's id, before a change whose entries come from code that doesn't know the call.</summary>
     public static async Task<long> LastIdAsync(HomePortDb db, CancellationToken cancellationToken) =>

@@ -194,7 +194,7 @@ internal sealed partial class ShipSync : IDisposable
     private async Task<bool> IsOnAsync(CancellationToken cancellationToken)
     {
         await using var scope = _scopes.CreateAsyncScope();
-        return (await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetAsync<ShipDirectorySettings>(ShipDirectorySettings.Section, cancellationToken)).On;
+        return (await ShipMode.StoredAsync(scope.ServiceProvider.GetRequiredService<SettingsStore>(), cancellationToken)).On;
     }
 
     private async Task<Stored> ReadAndStoreAsync(CancellationToken cancellationToken)
@@ -296,7 +296,7 @@ internal sealed partial class ShipSync : IDisposable
         var stored = Stored.Moved;
         await AdminWrite.RunAsync(db, async () =>
         {
-            var links = await settings.GetAsync<ShipDirectorySettings>(ShipDirectorySettings.Section, cancellationToken);
+            var links = await ShipMode.StoredAsync(settings, cancellationToken);
             var state = await settings.GetAsync<ShipDirectoryState>(ShipDirectoryState.Section, cancellationToken);
             if (!links.On || (state.Issuer, state.Cursor, state.SnapshotAt) != (before.Issuer, before.Cursor, before.SnapshotAt) || !await target.IsStillAsync(db, cancellationToken))
             {
