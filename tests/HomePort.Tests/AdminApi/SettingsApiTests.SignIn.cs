@@ -1416,6 +1416,10 @@ public sealed partial class SettingsApiTests
 
         public void Restart() => _throttle = Restarted(_throttle);
 
+        public void StartAgain() => _throttle = new();
+
+        public List<SecurityAlert> Summaries() => _throttle.Due(DateTime.UtcNow + SecurityAlertThrottle.Window, DateTime.UtcNow + SecurityAlertThrottle.Window);
+
         public async Task<List<SecurityAlert>> ChangeAsync(string area, string token, string body)
         {
             using var saved = await tests.PatchAsync(area, token, body, (await tests.GetAsync(area, token)).ETag);
@@ -1624,7 +1628,9 @@ public sealed partial class SettingsApiTests
 
         foreach (var change in new[] { Directory, SignOn })
         {
-            Assert.Equal((false, null), (change("""{"staff":3,"friends":4}""", """{"friends":4,"staff":3}""") is { } same && same.Weaker, change("""{"staff":3,"friends":4}""", """{"friends":4,"staff":3}""").Now));
+            var same = change("""{"staff":3,"friends":4}""", """{"friends":4,"staff":3}""");
+            Assert.Equal((true, false, null), (same.SameEffect, same.Weaker, same.Now));
+            Assert.Equal(same, WeakerField.Read(same.Saved));
             // Any real change may give somebody more rights, also one that looks stricter: an account may keep what it had.
             foreach (var after in new[] { """{"friends":3,"staff":4}""", """{"staff":3}""", """{"staff":4,"friends":4}""", "{}" })
             {
@@ -1637,6 +1643,51 @@ public sealed partial class SettingsApiTests
 
         // Of two spellings of one name single sign-on takes the first, so there the order does count.
         Assert.True(SignOn("""{"staff":4,"Staff":2}""", """{"Staff":2,"staff":4}""") is { Weaker: true, Now: not null });
+    }
+
+    /// <summary>
+    /// Mappings in another order are stored and in the audit log, and there's nothing to alert about: in every mode somebody gets the same group.
+    /// What's stored as it was isn't even in the log.
+    /// </summary>
+    [Theory]
+    [InlineData("directory-groups", "mappings", null)]
+    [InlineData(Sso, "groupMappings", OidcSettings.ModeFirst)]
+    [InlineData(Sso, "groupMappings", OidcSettings.ModeHighest)]
+    [InlineData(Sso, "groupMappings", OidcSettings.ModeLowest)]
+    [InlineData(Generic, "groupMappings", null)]
+    public async Task Mappings_in_another_order_are_in_the_audit_log_and_alert_nobody(string area, string field, string? mode)
+    {
+        var (token, id, _) = await SignInTokenAsync(high: true);
+        if (mode is not null)
+        {
+            using var saved = await PatchAsync(area, token, $$"""{"groupMappingMode":"{{mode}}"}""", (await GetAsync(area, token)).ETag);
+            Assert.True(saved.IsSuccessStatusCode, await saved.Content.ReadAsStringAsync(Cancel));
+        }
+
+        var alerts = new TokenAlerts(this, [id]);
+        await alerts.ChangeAsync(area, token, $$$"""{"{{{field}}}":{"staff":3,"friends":4}}""");
+        // With nothing told yet, anything that counts would alert.
+        alerts.StartAgain();
+        Assert.Empty(await alerts.ChangeAsync(area, token, $$$"""{"{{{field}}}":{"friends":4,"staff":3}}"""));
+        Assert.Empty(alerts.Summaries());
+        var logged = await _factory.AuditAsync(SignInChanges.ByTokenAction);
+        Assert.Contains($": {area} {field} (same effect)", logged.MaxBy(entry => entry.Id)!.Detail, StringComparison.Ordinal);
+        Assert.Equal("friends staff", string.Join(' ', (await GetAsync(area, token)).View.GetProperty(field).EnumerateObject().Select(mapping => mapping.Name)));
+
+        // The same once more with spaces that aren't stored.
+        Assert.Empty(await alerts.ChangeAsync(area, token, $$$"""{"{{{field}}}":{" friends ":4,"staff":3}}"""));
+        Assert.Equal(logged.Count, (await _factory.AuditAsync(SignInChanges.ByTokenAction)).Count);
+
+        foreach (var groups in new[] { new[] { "staff", "friends" }, ["friends", "staff"], ["staff"], ["others"] })
+        {
+            Assert.Equal(GroupMapper.Map(groups, new Dictionary<string, int> { ["staff"] = 3, ["friends"] = 4 }, mode ?? OidcSettings.ModeFirst),
+                GroupMapper.Map(groups, new Dictionary<string, int> { ["friends"] = 4, ["staff"] = 3 }, mode ?? OidcSettings.ModeFirst));
+        }
+
+        // With something else in the same save only that alerts.
+        var other = Assert.Single(await alerts.ChangeAsync(area, token, area == Generic ? """{"groupMappings":{"staff":3,"friends":4},"signOutAtProvider":true}"""
+            : $$$"""{"{{{field}}}":{"staff":3,"friends":4},"defaultGroupId":3}"""));
+        Assert.DoesNotContain(field, other.Text, StringComparison.Ordinal);
     }
 
     /// <summary>The same goes for everything else that helps decide which group people get.</summary>

@@ -203,7 +203,7 @@ internal static class TokenFields
         var (was, now) = (Saved(before), Saved(next));
         if (was == now)
         {
-            return new(named);
+            return new(named) { SameEffect = rule.Compared is not null };
         }
 
         var weaker = rule.Weakens?.Invoke(before, next) ?? (asked && rule.May == TokenMay.Change);

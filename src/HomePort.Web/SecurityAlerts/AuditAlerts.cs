@@ -586,6 +586,14 @@ internal static partial class AuditAlerts
         var changed = start < 0 ? string.Empty : entry.Detail![(start + 3)..];
         var inUse = Settings.WeakerField.TakeInUse(ref changed);
         var fields = changed.Split(", ", StringSplitOptions.RemoveEmptyEntries).Select(Settings.WeakerField.Read).ToArray();
+        if (Array.Exists(fields, field => field.SameEffect))
+        {
+            fields = Array.FindAll(fields, field => !field.SameEffect);
+            if (fields.Length == 0)
+            {
+                return;
+            }
+        }
 
         // What the same save wrote about single sign-on: it's all in one transaction, and this entry is its last.
         var before = await scan.Db.AuditLog.AsNoTracking().Where(a => a.Id < entry.Id && a.Via == entry.Via && a.Action == Auth.SignInChanges.ByTokenAction)

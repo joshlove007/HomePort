@@ -16,11 +16,16 @@ namespace HomePort.Web.Settings;
 /// <param name="Was">The same for what it was.</param>
 internal sealed partial record WeakerField(string Name, bool Weaker = false, long? Level = null, string? Now = null, string? Was = null)
 {
+    private const string Same = " (same effect)";
+
+    /// <summary>It's stored another way and does the same, such as group mappings in another order: nothing to alert about.</summary>
+    public bool SameEffect { get; init; }
+
     // Made anew at every start, so a mark says nothing about the value. The alerts only remember theirs until then too.
     private static readonly byte[] Key = RandomNumberGenerator.GetBytes(32);
 
     /// <summary>The field for people: how far a number went, and only that it may be weaker for anything else.</summary>
-    public string Words => Level is { } level ? $"{Name} ({(Weaker ? "weaker" : "stricter")}: {LevelWords(level, Weaker)})" : Weaker ? $"{Name}{MayBe}" : Name;
+    public string Words => SameEffect ? Name + Same : Level is { } level ? $"{Name} ({(Weaker ? "weaker" : "stricter")}: {LevelWords(level, Weaker)})" : Weaker ? $"{Name}{MayBe}" : Name;
 
     private const string MayBe = " (may be weaker)";
 
@@ -39,6 +44,11 @@ internal sealed partial record WeakerField(string Name, bool Weaker = false, lon
 
     public static WeakerField Read(string saved)
     {
+        if (saved.EndsWith(Same, StringComparison.Ordinal))
+        {
+            return new(saved[..^Same.Length]) { SameEffect = true };
+        }
+
         if (Marked().Match(saved) is { Success: true } marked)
         {
             return new(marked.Groups[1].Value, marked.Groups[2].Success, Now: marked.Groups[3].Value, Was: marked.Groups[4].Value);

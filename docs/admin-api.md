@@ -524,7 +524,7 @@ token needs **`signin:write`** instead of `config:apply`.
   [security alert](gate.md#security-alerts) whatever is switched off there. The first
   change alerts at once and says what it was. So does each change of something that hasn't alerted yet, and
   one that makes a setting weaker than what alerted last, such as more attempts before a lockout. Another secret, and any real change of which group people get
-  (mappings, the default group, whether groups follow at sign-in), may be weaker, so they count as that; the same mappings in another order are no change. Also at once comes
+  (mappings, the default group, whether groups follow at sign-in), may be weaker, so they count as that; the same mappings in another order do the same, so the audit log says `(same effect)` and nothing alerts. Also at once comes
   every change after which the directory or single sign-on, while it's in use, decides who signs in by anything else than at the last alert about it, whichever token
   changed it and also when that was while it was off: the alert names all of it.
 - One token's other repeated changes share one alert: more of the same within ten minutes, a setting put back and forth too, come as one
