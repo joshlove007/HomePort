@@ -57,6 +57,14 @@ internal static class SelfServiceEmails
         If you didn't expect this, contact your HomePort administrator right away.
         """);
 
+    /// <summary>To an Admin's old address. Never says what the new one is.</summary>
+    public static OutgoingMail EmailChanged(string to, string username) => new(to, "Your HomePort email address was changed",
+        $"""
+        The email address of the HomePort account "{username}" was changed.
+
+        If you didn't expect this, contact your HomePort administrator right away.
+        """);
+
     public static OutgoingMail SignInLinked(string to, string username, string provider) => new(to, "A sign-in was linked to your HomePort account",
         $"""
         A {provider} sign-in was just linked to the HomePort account "{username}". It can sign in to the account from now

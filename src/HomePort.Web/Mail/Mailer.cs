@@ -13,7 +13,7 @@ namespace HomePort.Web.Mail;
 internal sealed partial class Mailer(
     HomePortDb db, SettingsStore settings, SecretStore secrets, HomePortOptions options, CustomCertificateAuthority authority, TimeProvider time, ILogger<Mailer> logger)
 {
-    public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
+    public static TimeSpan Timeout { get; internal set; } = TimeSpan.FromSeconds(30);
 
     public Task<MailSettings> GetSettingsAsync(CancellationToken cancellationToken) =>
         settings.GetAsync<MailSettings>(MailSettings.Section, cancellationToken);
