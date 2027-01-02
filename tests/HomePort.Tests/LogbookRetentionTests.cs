@@ -12,7 +12,8 @@ public sealed class LogbookRetentionTests
     public async Task Entries_older_than_the_retention_go_and_each_delete_is_audited()
     {
         await using var factory = new HomePortFactory();
-        var now = DateTime.UtcNow;
+        // Later than HomePort's first year: what's from before HomePort has no real date (UndatedEntries).
+        var now = new DateTime(2028, 12, 1, 12, 0, 0, DateTimeKind.Utc);
         await factory.UpdateAsync(async db =>
         {
             db.LogbookEntries.AddRange(
@@ -20,7 +21,7 @@ public sealed class LogbookRetentionTests
                 Entry("late", now.AddDays(-366), now.AddDays(-364)),
                 Entry("new", now.AddDays(-364), now.AddDays(-364)));
             await db.SaveChangesAsync(Cancel);
-            Assert.Equal(1, await LogbookRetention.PruneAsync(db, TimeProvider.System, DateTime.UtcNow, Cancel));
+            Assert.Equal(1, await LogbookRetention.PruneAsync(db, TimeProvider.System, now, Cancel));
         });
 
         Assert.Equal(["late", "new"], await factory.QueryAsync(db => db.LogbookEntries.Select(e => e.EventId).Order().ToListAsync(Cancel)));

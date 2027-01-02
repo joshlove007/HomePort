@@ -301,8 +301,8 @@ public sealed class ChatTests : IClassFixture<HomePortFactory>
             await db.SaveChangesAsync(Cancel);
         });
 
-        var kept = await _factory.QueryAsync(db => ChatRules.PruneAsync(db, new ChatSettings(), DateTime.UtcNow, Cancel));
-        var pruned = await _factory.QueryAsync(db => ChatRules.PruneAsync(db, new ChatSettings { RetentionDays = 30 }, DateTime.UtcNow, Cancel));
+        var kept = await _factory.QueryAsync(db => ChatRules.PruneAsync(db, TimeProvider.System, new ChatSettings(), DateTime.UtcNow, Cancel));
+        var pruned = await _factory.QueryAsync(db => ChatRules.PruneAsync(db, TimeProvider.System, new ChatSettings { RetentionDays = 30 }, DateTime.UtcNow, Cancel));
 
         Assert.Equal(0, kept);
         Assert.True(pruned >= 1);
