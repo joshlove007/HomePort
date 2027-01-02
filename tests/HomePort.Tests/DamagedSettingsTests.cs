@@ -198,6 +198,37 @@ public sealed class DamagedSettingsTests : IDisposable
         return account.StatusCode == HttpStatusCode.OK ? null : $"Account > Security says {(int)account.StatusCode}";
     }
 
+    /// <summary>Read in one query, each section still gets its own check: a damaged one doesn't take the others with it.</summary>
+    [Theory]
+    [InlineData("{")]
+    [InlineData("null")]
+    [InlineData("{}")]
+    [InlineData("""{"enabled":true,"clientId":null}""")]
+    public async Task Sections_read_together_are_checked_one_by_one(string damage)
+    {
+        await _fixture.SaveAsync(OidcSettings.Section, new OidcSettings { Enabled = true });
+        await _fixture.SaveAsync(OidcProviderSettings.SectionFor("generic"), new OidcProviderSettings { Enabled = true, ClientId = "homeport" });
+        await StoreAsync(OidcProviderSettings.SectionFor("keycloak"), damage);
+        await _fixture.WithScopeAsync(async services =>
+        {
+            var store = services.GetRequiredService<SettingsStore>();
+            var config = await OidcConfig.LoadAsync(store, Ct);
+            Assert.True(config.Global.Enabled);
+            Assert.Equal(("homeport", false), (config.GetProvider("generic").ClientId, config.GetProvider("generic").Damaged));
+            foreach (var preset in OidcPresets.All)
+            {
+                var alone = await store.GetAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(preset.Id), Ct);
+                Assert.Equal(JsonSerializer.Serialize(alone), JsonSerializer.Serialize(config.GetProvider(preset.Id)));
+                Assert.Equal(alone.Lost, config.GetProvider(preset.Id).Lost);
+                Assert.Equal((preset.Id == "keycloak", preset.Id == "keycloak"), (alone.Damaged, config.GetProvider(preset.Id).Damaged));
+            }
+
+            var read = await store.ReadTogetherAsync([OidcSettings.Section], Ct);
+            Assert.Throws<ArgumentException>(() => read.Get<OidcProviderSettings>(OidcProviderSettings.SectionFor("generic")));
+            return true;
+        });
+    }
+
     private async Task StoreAsync(string section, string json) => await _fixture.Factory.UpdateAsync(async db =>
     {
         await db.Settings.Where(s => s.Name == section).ExecuteDeleteAsync(Ct);

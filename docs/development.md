@@ -1565,6 +1565,11 @@ var ldap = await settings.GetAsync<LdapSettings>("ldap", ct);   // new LdapSetti
 await settings.SaveAsync("ldap", ldap, ct);
 ```
 
+Settings that are always needed together come in one query with `ReadTogetherAsync`, as `OidcConfig.LoadAsync` does for all
+sign-in providers. Whoever needs more than one answer about following SHIP asks `ShipMode.NowAsync` once. Use what they return
+in the same piece of work and never keep it: whether somebody may do something is always read again. `PageReadsTests` limits how
+often the account pages and Users read the database.
+
 Give properties sensible defaults; a missing section returns `new T()`. **Secrets never go in settings classes**; see
 the naming rule under [Secrets](#secrets).
 
