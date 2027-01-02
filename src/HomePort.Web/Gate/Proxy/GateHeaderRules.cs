@@ -47,8 +47,7 @@ internal static partial class GateHeaderRules
 
     private const string SecretPrefix = "gate.header.";
 
-    private const string SignIn = "HomePort uses it to sign people in, so a rule can't change it.";
-    private const string Forwarded = "HomePort sets it from the real request, so a rule can't change it.";
+    private const string SignIn = GateRequestHeaders.SignIn;
     private const string Connection = "it belongs to the connection or the body, which the gate passes on as they are.";
     private const string Framing = "use \"Showing the app in a HomePort tab\" instead.";
     private const string Caching = "the gate uses it to keep signed-in pages out of shared caches.";
@@ -70,19 +69,19 @@ internal static partial class GateHeaderRules
         ["If-Unmodified-Since"] = Caching, ["If-Range"] = Caching,
         ["Location"] = "redirects have their own setting (\"Fix http:// redirects to https\").",
         ["Refresh"] = "it would send people to another page.",
-        ["X-Rewrite-URL"] = "some apps read the path from it, past the gate's path rules.",
         ["X-Sendfile"] = "a proxy in front of HomePort would obey it.", ["X-Lighttpd-Send-File"] = "a proxy in front of HomePort would obey it.",
     };
 
     private static readonly (string Prefix, string Why)[] RefusedPrefixes =
     [
-        ("X-Forwarded", Forwarded), ("X-Original-", Forwarded), ("Sec-", "only the browser may say it."), ("Proxy-", Connection),
+        ("Sec-", "only the browser may say it."), ("Proxy-", Connection),
         ("Access-Control-", CrossSite), ("Dock-", SignIn), ("HomePort-", SignIn), ("X-Accel-", "a proxy in front of HomePort would obey it."),
     ];
 
     /// <summary>
     /// Why no rule may name <paramref name="name"/> (in either direction), as a sentence, or null when one may. The
-    /// identity headers are <see cref="GateTransforms.IsDropped"/>'s, so the two lists can't drift apart.
+    /// headers only HomePort fills in are <see cref="GateRequestHeaders"/>'s, so what a rule can't name and what the gate
+    /// drops can't drift apart.
     /// </summary>
     public static string? Refusal(string name)
     {
@@ -98,7 +97,7 @@ internal static partial class GateHeaderRules
 
         var why = Refused.TryGetValue(name, out var reason) ? reason
             : RefusedPrefixes.FirstOrDefault(entry => name.StartsWith(entry.Prefix, StringComparison.OrdinalIgnoreCase)).Why
-              ?? (name.EndsWith("Cache-Control", StringComparison.OrdinalIgnoreCase) ? Caching : GateTransforms.IsDropped(name) ? SignIn : null);
+              ?? (name.EndsWith("Cache-Control", StringComparison.OrdinalIgnoreCase) ? Caching : GateRequestHeaders.Refusal(name));
         return why is null ? null : $"{name} can't be changed: {why}";
     }
 

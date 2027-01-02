@@ -565,7 +565,7 @@ public sealed class GateRulesTests
     [InlineData("X-Api-Key", false)]
     [InlineData("Authorization", false)]
     public void Identity_headers_and_any_name_with_an_underscore_never_reach_the_app(string name, bool dropped) =>
-        Assert.Equal(dropped, GateTransforms.IsDropped(name));
+        Assert.Equal(dropped, GateRequestHeaders.IsDropped(name));
 
     [Theory]
     [InlineData("https://portal.example.com", "__Host-homeport_gate")]

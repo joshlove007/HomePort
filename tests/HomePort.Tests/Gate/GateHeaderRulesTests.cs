@@ -35,6 +35,10 @@ public sealed class GateHeaderRulesTests(GateEdgeFixture fixture) : IClassFixtur
     [InlineData("Forwarded")]
     [InlineData("X-Real-IP")]
     [InlineData("X-Original-URL")]
+    [InlineData("X-Rewrite-URL")]
+    [InlineData("x-envoy-original-path")]
+    [InlineData("X-Replaced-Path")]
+    [InlineData("X-Request-URI")]
     [InlineData("Host")]
     [InlineData("Cookie")]
     [InlineData("set-cookie")]
@@ -83,6 +87,9 @@ public sealed class GateHeaderRulesTests(GateEdgeFixture fixture) : IClassFixtur
     [InlineData("Server")]
     [InlineData("X-Powered-By")]
     [InlineData("Accept-Language")]
+    [InlineData("X-Script-Name")]
+    [InlineData("X-HTTP-Method-Override")]
+    [InlineData("X-Envoy-Upstream-Service-Time")]
     public void Ordinary_names_are_allowed(string name) => Assert.Null(GateHeaderRules.Refusal(name));
 
     [Theory]
