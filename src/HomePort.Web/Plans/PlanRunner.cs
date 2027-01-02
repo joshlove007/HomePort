@@ -23,6 +23,9 @@ internal sealed record StepResult(
 
     /// <summary>What it asks about on its own page (<see cref="AdminCall.ConfirmAsync"/>), so the Admin who approves it is asked too, whatever the risk.</summary>
     public IReadOnlyList<Auth.ConfirmGroup> Asks { get; init; } = [];
+
+    /// <summary>What it makes less strict about an app, as it is saved now: the approval's question says so.</summary>
+    public IReadOnlyList<GateLoosened> Loosens { get; init; } = [];
 }
 
 /// <summary>
@@ -101,8 +104,9 @@ internal static class PlanRunner
             }
 
             var asks = new List<Auth.ConfirmGroup>();
+            var loosens = new List<GateLoosened>();
             var (error, createdId, reloadsGate) = await ExecuteAsync(
-                call with { HighRiskNotes = notes, Confirmation = Auth.Confirmation.Noting(asks.Add) }, step, cancellationToken);
+                call with { HighRiskNotes = notes, LoosenedNotes = loosens, Confirmation = Auth.Confirmation.Noting(asks.Add) }, step, cancellationToken);
             if (error is null && await RepairWatch.RefusedAsync(call.Db, call.Caller, cancellationToken) is { Count: > 0 })
             {
                 error = UnreadableSettings;
@@ -124,7 +128,7 @@ internal static class PlanRunner
                 error = ChangedSince;
             }
 
-            results.Add(new(i + 1, step, now, changed, error, [.. notes.Distinct()], PlanSnapshots.Diff(before, after), reloadsGate) { Outcome = outcome, Asks = asks });
+            results.Add(new(i + 1, step, now, changed, error, [.. notes.Distinct()], PlanSnapshots.Diff(before, after), reloadsGate) { Outcome = outcome, Asks = asks, Loosens = loosens });
             if (error is not null)
             {
                 return false;

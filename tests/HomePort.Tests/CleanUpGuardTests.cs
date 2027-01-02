@@ -20,9 +20,9 @@ public sealed class CleanUpGuardTests : IDisposable
     private readonly HomePortFactory _factory = new();
     private readonly Clock _clock = new(Start);
     private readonly Lines _log = new();
-    private readonly CleanUpGuard _guard;
+    private CleanUpGuard _guard;
 
-    public CleanUpGuardTests() => _guard = new CleanUpGuard(_factory.Services.GetRequiredService<IServiceScopeFactory>(), _clock, _log);
+    public CleanUpGuardTests() => _guard = Started();
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -108,15 +108,16 @@ public sealed class CleanUpGuardTests : IDisposable
         await AddAsync("nearly", Start.AddDays(6).AddDays(-365).AddHours(-1));
 
         // The first time it's been off for days, it waits.
-        Assert.Null(await LookAsync(3));
+        Assert.Null(await LookAsync(3, started: true));
         Assert.Equal(["nearly", "old"], await LeftAsync());
 
-        Assert.Equal(Start.AddDays(3), await LookAsync(6));
+        Assert.Equal(Start.AddDays(3), await LookAsync(6, started: true));
         // The other jobs ask right after, and the audit log's again after a restart.
         Assert.Equal(Start.AddDays(3), await LookAsync(6.01));
+        Assert.Equal(Start.AddDays(3), await LookAsync(6.02, started: true));
         Assert.Equal(["nearly"], await LeftAsync());
 
-        Assert.Equal(Start.AddDays(6), await LookAsync(13));
+        Assert.Equal(Start.AddDays(6), await LookAsync(13, started: true));
         Assert.Empty(await LeftAsync());
         Assert.Single(_log.Written);
 
@@ -128,15 +129,136 @@ public sealed class CleanUpGuardTests : IDisposable
     public async Task A_clock_far_ahead_at_one_start_deletes_nothing_new_on_a_server_that_is_only_on_now_and_then()
     {
         await TrustedAsync();
-        await LookAsync(3);
+        await LookAsync(3, started: true);
         await AddAsync("new", Start.AddDays(5));
 
         // A year ahead at this start: still only as of the start before.
-        Assert.Equal(Start.AddDays(3), await LookAsync(371));
+        Assert.Equal(Start.AddDays(3), await LookAsync(371, started: true));
         // Right again: the clock went back, so it waits, and then once more from that start.
-        Assert.Null(await LookAsync(9));
-        Assert.Equal(Start.AddDays(9), await LookAsync(12));
+        Assert.Null(await LookAsync(9, started: true));
+        Assert.Equal(Start.AddDays(9), await LookAsync(12, started: true));
         Assert.Equal(["new"], await LeftAsync());
+    }
+
+    [Fact]
+    public async Task A_clock_that_jumps_ahead_again_while_it_runs_waits_again()
+    {
+        await TrustedAsync();
+        await LookAsync(3, started: true);
+        await AddAsync("new", Start.AddDays(5));
+
+        Assert.Equal(Start.AddDays(3), await LookAsync(371, started: true));
+        // Further ahead within the same run, when it's really day 6.
+        Assert.Null(await LookAsync(374));
+        Assert.Null(await LookAsync(374.01));
+        Assert.Equal(["new"], await LeftAsync());
+    }
+
+    [Fact]
+    public async Task A_second_jump_a_minute_after_a_start_waits_too()
+    {
+        await TrustedAsync();
+        await AddAsync("new", Start.AddDays(-10));
+
+        Assert.Null(await LookAsync(365, started: true));
+        Assert.Null(await LookAsync(368 + (1 / 1440.0)));
+        Assert.Null(await LookAsync(368 + (2 / 1440.0)));
+        Assert.Equal(["new"], await LeftAsync());
+    }
+
+    [Fact]
+    public async Task A_server_that_sleeps_for_days_and_never_restarts_keeps_waiting()
+    {
+        await TrustedAsync();
+        await AddAsync("old", Start.AddDays(-400));
+
+        foreach (var day in (int[])[3, 6, 9, 12])
+        {
+            Assert.Null(await LookAsync(day));
+        }
+
+        Assert.Equal(["old"], await LeftAsync());
+
+        // On for a day, or started again after that: it goes.
+        Assert.Equal(Start.AddDays(13), await LookAsync(13));
+        Assert.Empty(await LeftAsync());
+    }
+
+    [Fact]
+    public async Task The_jobs_share_one_guard_and_only_one_of_them_looks_first()
+    {
+        Assert.Same(_factory.Services.GetRequiredService<CleanUpGuard>(), _factory.Services.GetRequiredService<CleanUpGuard>());
+        await TrustedAsync();
+        await LookAsync(3, started: true);
+
+        // All at once at the next start: the same answer for each of them.
+        _guard.Dispose();
+        _guard = Started();
+        _clock.Now = Start.AddDays(6);
+        var answers = await Task.WhenAll(Enumerable.Range(0, 3).Select(_ => Task.Run(() => _guard.CountFromAsync(Ct), Ct)));
+        Assert.All(answers, from => Assert.Equal(Start.AddDays(3), from));
+
+        // Whoever asks next isn't first any more.
+        _clock.Now = Start.AddDays(9);
+        Assert.All(await Task.WhenAll(_guard.CountFromAsync(Ct), _guard.CountFromAsync(Ct)), from => Assert.Null(from));
+    }
+
+    [Fact]
+    public async Task A_wait_that_began_with_a_jump_while_it_ran_is_no_time_to_count_from()
+    {
+        await TrustedAsync();
+        await AddAsync("new", Start.AddDays(-10));
+
+        // A year ahead all at once, and still at the next start.
+        Assert.Null(await LookAsync(365));
+        Assert.Null(await LookAsync(368, started: true));
+        Assert.Equal(["new"], await LeftAsync());
+        Assert.Equal(2, _log.Written.Count);
+
+        // Put right, and from then on as always.
+        Assert.Null(await LookAsync(4, started: true));
+        Assert.Equal(Start.AddDays(4), await LookAsync(8, started: true));
+        Assert.Equal(["new"], await LeftAsync());
+    }
+
+    [Fact]
+    public async Task A_time_to_count_from_that_was_saved_without_how_its_wait_began_is_dropped()
+    {
+        await AddAsync("old", Start.AddDays(-400));
+        await AddAsync("new", Start.AddDays(5));
+        // What was saved before, after days 3, 371 and 374 in one run.
+        await SavedAsync(new { Looked = Start.AddDays(374), WaitingSince = Start.AddDays(374), CountFrom = Start.AddDays(371) });
+
+        Assert.Null(await LookAsync(374 + (1 / 24.0), started: true));
+        Assert.Null(await LookAsync(374 + (2 / 24.0)));
+        Assert.Null(await LookAsync(374 + (3 / 24.0), started: true));
+        Assert.Equal(["new", "old"], await LeftAsync());
+
+        // Put right: it waits, and the next start cleans up as of this one.
+        Assert.Null(await LookAsync(7, started: true));
+        Assert.Equal(Start.AddDays(7), await LookAsync(10, started: true));
+        Assert.Equal(["new"], await LeftAsync());
+    }
+
+    [Fact]
+    public async Task A_server_that_is_only_on_now_and_then_waits_for_one_more_start_after_such_a_saved_time()
+    {
+        await AddAsync("old", Start.AddDays(-400));
+        await SavedAsync(new { Looked = Start.AddDays(6), WaitingSince = Start.AddDays(6), CountFrom = Start.AddDays(3) });
+
+        Assert.Null(await LookAsync(9, started: true));
+        Assert.Equal(["old"], await LeftAsync());
+        Assert.Equal(Start.AddDays(9), await LookAsync(12, started: true));
+        Assert.Empty(await LeftAsync());
+    }
+
+    [Fact]
+    public async Task A_wait_that_was_saved_without_a_time_to_count_from_goes_on()
+    {
+        await SavedAsync(new { Looked = Start, WaitingSince = Start });
+
+        Assert.Null(await LookAsync(0.5, started: true));
+        Assert.Equal(Start.AddDays(1), await LookAsync(1, started: true));
     }
 
     [Fact]
@@ -192,6 +314,10 @@ public sealed class CleanUpGuardTests : IDisposable
         }
     }
 
+    // As an earlier version left it, without what that didn't know.
+    private Task SavedAsync<T>(T state)
+        where T : class => _factory.UpdateAsync(db => new SettingsStore(db, _clock).SaveAsync(CleanUpClock.Section, state, Ct));
+
     // What the daily audit job does.
     private async Task<DateTime?> CleanUpAsync()
     {
@@ -204,8 +330,16 @@ public sealed class CleanUpGuardTests : IDisposable
         return from;
     }
 
-    private Task<DateTime?> LookAsync(double days)
+    private CleanUpGuard Started() => new(_factory.Services.GetRequiredService<IServiceScopeFactory>(), _clock, _log);
+
+    private Task<DateTime?> LookAsync(double days, bool started = false)
     {
+        if (started)
+        {
+            _guard.Dispose();
+            _guard = Started();
+        }
+
         _clock.Now = Start.AddDays(days);
         return CleanUpAsync();
     }

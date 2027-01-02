@@ -600,15 +600,67 @@ h1:focus {
   opacity: .75;
 }
 
-/* The app's name keeps its room; its sections take what's left. */
+/* The app's name and its page keep their room, a long one on as many lines as fit the header; the sections take what's
+   left. Only when More alone doesn't fit beside it either does the title get narrower; the buttons never do. */
 .hp-portal .hp-header-title:has(+ .hp-dock-nav:not([hidden])) {
-  flex-shrink: 0;
-  max-width: 14rem;
+  display: -webkit-box;
+  max-width: clamp(14rem, 28vw, 22rem);
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
 }
 
-@media (min-width: 1440px) {
+/* A very long one (js/dock-ui.js) is smaller: three lines have room for the 120 characters an app may send. */
+.hp-portal .hp-header-title.hp-header-long:has(+ .hp-dock-nav:not([hidden])) {
+  font-size: .8125rem;
+}
+
+/* The header stays as tall as it is when somebody sets larger text in their browser, so then fewer lines fit. The em here
+   is that text's size. Phones have a launcher fixed to the window inside the header, so this starts where that ends. */
+@media (min-width: 701px) {
+  .hp-portal .hp-header {
+    container: hp-header / size;
+  }
+
+  .hp-portal .hp-header:has(> .hp-dock-nav:not([hidden])) > :not(.hp-header-title) {
+    flex-shrink: 0;
+  }
+
+  /* From nothing up to all the room there is, and never less than More needs. */
+  .hp-portal .hp-header > .hp-dock-nav:not([hidden]) {
+    flex: 1 0 0;
+    min-width: calc(2.6rem + 20px);
+  }
+
+  .hp-portal .hp-dock-nav:not([hidden]) + .hp-spacer {
+    display: none;
+  }
+}
+
+/* A small window, or larger text: the logo says HomePort by itself, as on a phone. */
+@container hp-header (max-width: 46em) {
+  .hp-portal .hp-header:has(> .hp-dock-nav:not([hidden])) .hp-brand-name {
+    display: none;
+  }
+}
+
+@container hp-header (min-height: 2.7em) {
   .hp-portal .hp-header-title:has(+ .hp-dock-nav:not([hidden])) {
-    max-width: 22rem;
+    -webkit-line-clamp: 2;
+  }
+}
+
+@container hp-header (min-height: 3.25em) {
+  .hp-portal .hp-header-title.hp-header-long:has(+ .hp-dock-nav:not([hidden])) {
+    -webkit-line-clamp: 3;
+  }
+}
+
+@container hp-header (2.25em <= height < 2.7em) {
+  .hp-portal .hp-header-title.hp-header-long:has(+ .hp-dock-nav:not([hidden])) {
+    -webkit-line-clamp: 2;
   }
 }
 

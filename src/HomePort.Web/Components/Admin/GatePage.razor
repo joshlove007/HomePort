@@ -522,7 +522,7 @@
             GateAdmin.SaveSettingsAsync(call.Db, call.Caller, Time, Options, true, lan, token => call.ConfirmAsync(ConfirmGroup.Addresses, token)), "The gate is on"));
     }
 
-    private const string ConfirmWords = "This can change which server gets what people type and send at this address, or who opens it without signing in.";
+    private const string ConfirmWords = "This can change which server gets what people type and send at this address, or what HomePort sends along.";
 
     private async Task SaveAppAsync()
     {

@@ -736,11 +736,15 @@ The page lists what's in each group. In more detail:
   it the identity headers, accepting any certificate from it, or any change to its header rules (a new one, one changed,
   taken away or moved). Its name, icon, order and which
   people or groups get in don't ask, nor does turning something off.
-- **Who opens a gate app without signing in**: making it or some of its paths public, any switch of how people sign in to
-  it, its own LAN networks, and any change to its path rules after which somebody at home or away reaches a path without
-  signing in who couldn't before (taking a *Sign in* rule away counts, and so does turning on an app that somebody
-  opens without signing in). Where paths are written with different capitals (`/app/a` and `/App/b`) or have letters
-  outside a to z, any change to the rules asks. That goes for Admin › Gate, the tab editor, the API, an import and a
+- **Who opens a gate app without signing in**: any change after which somebody at home or away opens it, or one of
+  its paths, without signing in who couldn't before (taking a *Sign in* rule away counts, and so does turning on an app that
+  somebody opens without signing in). Letting people away from home reach an app or a path that only opened at home asks
+  too, also when they have to sign in, and so do more LAN networks of its own where something goes by the LAN, or taking its list away when
+  the gate's list has more. Turning such an app off asks as well: [another proxy](forward-auth.md#one-apps-rules) that asks HomePort with
+  `app=auto` may then let in people from anywhere. Making an app stricter doesn't ask (sign-in instead of public, fewer LAN networks),
+  but a change that's stricter in one place and less strict in another does. Where paths are written with different
+  capitals (`/app/a` and `/App/b`) or have letters outside a to z, HomePort can't tell, so any change to them asks. The box
+  says what opens. That goes for Admin › Gate, the tab editor, the API, an import and a
   plan. It's a group of its own, *Who opens an app without signing in*.
 - **A tab that leads to a new site**, for a Co-Admin too: on Admin › Tabs, its import (once for all, with the new sites
   listed) and in both APIs. A site is the scheme, host and port together, so another port asks and so does `http` instead

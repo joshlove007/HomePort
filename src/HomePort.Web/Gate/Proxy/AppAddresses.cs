@@ -554,7 +554,7 @@ internal static class AppAddresses
         }
 
         var opening = GateAdmin.Opening(db, row);
-        if (await GateAdmin.ConfirmAsync(db, row, opening, confirm, CancellationToken.None) is { } unconfirmed)
+        if (await GateAdmin.ConfirmAsync(db, row, confirm, CancellationToken.None) is { } unconfirmed)
         {
             return (null, unconfirmed);
         }

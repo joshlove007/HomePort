@@ -568,6 +568,8 @@ refused; old tickets are never renewed as they are and expire within the 7-day i
   moment, so the admin stylesheets and scripts are in `App.razor`'s static head. So is a stylesheet that several pages
   share (`css/admin-access.css`, `css/ship-lists.css`): linked in a page's body it arrives after the first paint, and the
   page jumps. Only a page with a stylesheet all its own links it in its body (as Gate does with `css/gate-admin.css`).
+- A date in text is `d MMM yyyy` ("5 Jan 2027"), with the day of the week where there is room (`<LocalDate>`). The pages people
+  see outside Admin write times in the browser's own short style (`js/account.js`, `js/speedtest.js`).
 - Times on admin pages: wrap the page in `<BrowserZone>` and show each time with `<LocalTime Value="..." />` ("3 hours
   ago", the full date and time in the viewer's own time zone on hover and focus; UTC until the browser has answered).
   "Yesterday" and "3 days ago" count calendar days in that zone, and the words move on once a minute while the page is
@@ -1589,7 +1591,9 @@ the chat, HealthChecks results, the list of sent alerts) first ask `Hosting/Clea
 a server whose clock is wrong doesn't take new entries for old: nothing is deleted in the first hour after a start, and
 when the clock is more than two days away from the last look (settings section `cleanup.clock`), or there was none yet,
 nothing for another 24 hours, with a line in the log. A server that's off for days again before those are over (on for an
-evening a week, say) cleans up at its next start, with ages counted from the start before. A new job that deletes by age asks it too.
+evening a week, say) cleans up at its next start, with ages counted from the start before. That only happens
+at the first look after a start: when the clock jumps by more than two days while HomePort runs, or the server slept, it waits
+again. Two starts with a clock that's far ahead, also days apart, can still delete too early. A new job that deletes by age asks it too.
 
 The page shows each entry in words (`Components/Admin/Audit/AuditText.cs`): the action as a phrase ("Changed homepage
 widget") with an icon for its area, and the detail without ids, `True`/`False` or group numbers (a widget's type is its

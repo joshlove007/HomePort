@@ -139,7 +139,8 @@ other changes still works; only adding a new entry like them is refused.
 
 Changing who can reach an app without signing in raises a [security alert](development.md#security-alerts), whatever
 made the change: the gate page, the tab editor, the admin API, an import or an approved plan. The alert and the question
-before saving use the same comparison. All of them follow the "An app or a path of one was made public" switch on Admin > Security alerts.
+before saving use the same comparison; the question also comes when people away from home can now reach what only opened
+at home ([what asks](sso.md#what-else-asks-for-it)). All of them follow the "An app or a path of one was made public" switch on Admin > Security alerts.
 
 - **An app was made public: tv.example.com** (audited as `gate.app.public`): a new app that is public, or an app that
   becomes so, also by being turned on: Anyone on the internet, no sign-in, or Sign-in only on some paths without `/`.
@@ -1433,7 +1434,8 @@ What the API refuses, as the editor does:
   who HomePort says is signed in; turning it off is Normal); any change to `headerRules`; and the gate's own
   settings need a token with `admin:high` (`403` `auth.high-risk` otherwise). An Admin's session decides by level, as on
   the page, and [confirms it's them](sso.md#what-else-asks-for-it) for a new app, another host or address, more passed on to the app, or a change to who
-  opens it without signing in (its mode, a path that somebody now reaches without, its own LAN networks). Everything else (timeouts, upload limit, framing, cookies, the bar, turning an app off) only
+  opens it without signing in (a less strict mode or path, more LAN networks of its own, or turning off an app that only
+  opens at home). Everything else (timeouts, upload limit, framing, cookies, the bar, turning an app off) only
   needs `gate:write`. Maintenance is read-only through the API; change it on Admin > Gate. A preview tells you up front: `highRisk: true`.
 - **Owners.** A token limited to one owner (Rigging's) only changes that owner's apps (`403` `owner.not-yours`), and
   apps it imports belong to that owner.

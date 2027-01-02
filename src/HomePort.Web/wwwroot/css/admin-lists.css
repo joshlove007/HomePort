@@ -785,6 +785,11 @@ a.hp-list-title {
   gap: 12px;
 }
 
+/* An address in it can have a part that's longer than the box. */
+.hp-confirm-why {
+  overflow-wrap: anywhere;
+}
+
 .hp-confirm-providers {
   display: flex;
   flex-wrap: wrap;
@@ -793,4 +798,25 @@ a.hp-list-title {
 
 .hp-confirm-waiting {
   font-size: .875rem;
+}
+
+/* The Logbook's sources. Names and addresses an app gave itself may have no space in them. */
+.hp-logbook-name,
+.hp-logbook-address {
+  overflow-wrap: anywhere;
+}
+
+/* In the table a long one must not squeeze the others until their words break. */
+@media (min-width: 600px) {
+  .hp-logbook-name {
+    display: inline-block;
+    min-width: 6rem;
+  }
+}
+
+@media (min-width: 960px) {
+  .hp-logbook-address {
+    display: inline-block;
+    min-width: 12rem;
+  }
 }

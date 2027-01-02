@@ -63,7 +63,7 @@
                             @foreach (var row in _history)
                             {
                                 <tr>
-                                    <td><time datetime="@row.Time.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture)">@row.Time.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) UTC</time></td>
+                                    <td><time datetime="@row.Time.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture)">@row.Time.ToString("d MMM yyyy, HH:mm", CultureInfo.InvariantCulture) UTC</time></td>
                                     <td>@Number(row.DownloadMbps) Mbit/s</td>
                                     <td>@Number(row.UploadMbps) Mbit/s</td>
                                     <td>@Number(row.PingMs) ms</td>

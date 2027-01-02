@@ -41,7 +41,14 @@ internal enum ConfirmNeed
 
 /// <summary>What a refusal that only means "confirm it's you first" asks for, so a page can (<c>ConfirmBox</c>).</summary>
 /// <param name="JustNow">With nothing to confirm with, a sign-in just now does, while <see cref="StepUpSettings.Required"/> is off.</param>
-internal sealed record ConfirmAsk(ConfirmGroup Group, ConfirmNeed Need, bool JustNow = false);
+internal sealed record ConfirmAsk(ConfirmGroup Group, ConfirmNeed Need, bool JustNow = false)
+{
+    /// <summary>What exactly this change does, in the change's own words, when it can say. The box shows it.</summary>
+    public string? Why { get; set; }
+
+    /// <summary>What the box says: that, and <paramref name="page"/>'s own words unless those are about something else.</summary>
+    public string? Words(string? page) => Why is null ? page : Group == ConfirmGroup.AppAccess || page is null ? Why : $"{Why} {page}";
+}
 
 /// <summary>One thing that asks the person to confirm it's them, in words for Admins, and the pages and routes it's done with.</summary>
 internal sealed record ConfirmedChange(string What, params string[] Routes);
@@ -94,7 +101,7 @@ internal static class ConfirmedChanges
             ]),
         new(ConfirmGroup.AppAccess, "Who opens an app without signing in", ConfirmChoice.Follow,
             [
-                new("Letting more people reach a gate app or some of its paths without signing in, switching how people sign in to it, and its own LAN networks",
+                new("Making a gate app or some of its paths less strict: opening it without signing in, letting in people away from home where only home did, and more LAN networks of its own",
                     "PAGE /admin/gate", "PAGE /admin/tabs", "PATCH /api/admin/v1/gate/apps/{id:int}", "POST /api/admin/v1/gate/import"),
             ]),
         new(ConfirmGroup.Apps, "Tabs and apps", ConfirmChoice.Follow,

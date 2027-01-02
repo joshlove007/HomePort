@@ -170,7 +170,7 @@ test("on a phone the app's name opens its sections, and says so to a screen read
 });
 
 test("the header says the page's name without its area, and nothing when the sections say it", () => {
-  const heading = { textContent: 'Rigging', children: [], querySelector() { return this.children[0] ?? null; }, append(crumb) { crumb.remove = () => { this.children = []; }; this.children = [crumb]; } };
+  const heading = { name: 'Rigging', long: false, get textContent() { return this.name + this.children.map(child => child.textContent).join(''); }, classList: { toggle: (name, on) => { heading.long = on; } }, children: [], querySelector() { return this.children[0] ?? null; }, append(crumb) { crumb.remove = () => { this.children = []; }; this.children = [crumb]; } };
   const h = setup({ sections: [home, people], live: { items: [home, people], current: 'people' }, title: heading });
   h.pane.dataset.dockGrants = 'navigate sections';
   h.state.granted = ['navigate', 'sections'];
@@ -185,4 +185,11 @@ test("the header says the page's name without its area, and nothing when the sec
   assert.equal(shown('People \u00b7 Directory'), null);
   assert.equal(shown('Rigging \u00b7 Directory'), null);
   assert.equal(shown(null), null);
+
+  // A name too long for two lines gets smaller text, and the tooltip always has all of it.
+  const long = 'Everybody who may sign in and when it was last checked';
+  assert.equal(shown(long), ` \u203a ${long}`);
+  assert.deepEqual([heading.long, heading.title], [true, `Rigging \u203a ${long}`]);
+  assert.equal(shown('Ann Lee'), ' \u203a Ann Lee');
+  assert.deepEqual([heading.long, heading.title], [false, 'Rigging \u203a Ann Lee']);
 });
