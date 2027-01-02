@@ -389,7 +389,7 @@
     clearTimeout(s.resting);
     delete pane.dataset.drawn;
     delete pane.dataset.rested;
-    delete pane.dataset.small;
+    setSmall(pane, false);
     s.height = 0;
     s.drawnBy = performance.now() + wait;
     s.settling = false;
@@ -441,6 +441,10 @@
             expectDrawing(pane, Math.max(REDRAWN_MS, state(pane).signedInBy - performance.now()));
           }
           sendContext(pane);
+          // The window of a card that was loaded in advance opens now.
+          if (pane.dataset.dockSubject && pane.dataset.state !== 'nohello' && !state(pane).saysWaiting) {
+            expectWaiting(pane);
+          }
           // A card that was loaded in advance and got no answer: now somebody wants it. One whose app no longer knows
           // HomePort says so already, and waits for Try again.
           if (pane.dataset.dockSubject && state(pane).retry && !isForgotten(pane)) {
@@ -578,7 +582,6 @@
         clearTimeout(s.drawing);
         s.drawing = setTimeout(() => drawn(pane), SETTLED_MS);
         s.settling = true;
-        delete pane.dataset.small;
       } else if (pane.dataset.drawn === undefined) {
         // Small, or small again: that's SHIP's page for signing in, or a line that says no. It waits for what's left.
         if (s.settling) {
@@ -586,7 +589,7 @@
           clearTimeout(s.drawing);
           s.drawing = setTimeout(() => drawn(pane), Math.max(0, s.drawnBy - performance.now()));
         }
-        pane.dataset.small = '';
+        setSmall(pane, true);
       }
     },
     'dock:open': (pane, data, s) => {
@@ -726,12 +729,16 @@
 
   const mayTry = pane => isSurface(pane) || (!state(pane).spoke && !state(pane).touched);
 
-  const giveUp = pane => {
-    const { retry } = state(pane);
-    clearTimeout(retry.timer);
-    clearTimeout(state(pane).round);
-    stopLoad(state(pane));
-    Object.assign(retry, { over: true, due: false, loading: false });
+  // With isLoading the time is up while something still loads: only the words change. That load keeps its NO_LOAD_MS, and
+  // until they're over nobody who comes back breaks it off (cameBack).
+  const giveUp = (pane, isLoading = false) => {
+    const s = state(pane);
+    clearTimeout(s.retry.timer);
+    clearTimeout(s.round);
+    if (!isLoading) {
+      stopLoad(s);
+    }
+    Object.assign(s.retry, { over: true, due: false, loading: isLoading });
     say(pane, false);
   };
 
@@ -757,7 +764,7 @@
       s.retry = newRetry(true);
       say(pane, true);
     } else if (s.retry.late && !s.retry.over) {
-      giveUp(pane);
+      giveUp(pane, true);
     } else if (!s.round && !s.retry.over) {
       // It worked before, and then stopped.
       newRound(pane, Math.max(0, ROUND_MS - (performance.now() - s.retry.since)));
@@ -771,23 +778,44 @@
       if (s.retry && !s.retry.over) {
         s.retry.late = true;
         if (s.isSlow) {
-          giveUp(pane);
+          giveUp(pane, true);
         }
       }
     }, wait);
   };
 
-  // Screen readers hear what's written into the status line, not what the page came with.
+  // Screen readers hear what's written into the status line, not what the page came with. It's always the line that shows:
+  // data-small says which of DockWaiting's two that is (app.css), and setSmall is the only one to change it.
+  const sayWaiting = pane => {
+    const said = pane.querySelector('[data-dock-said]');
+    const text = pane.querySelector(pane.dataset.small === undefined ? '.hp-dock-waiting p' : '.hp-dock-waiting .hp-dock-again')?.textContent;
+    if (said && text && pane.dataset.state !== 'nohello' && isCovered(pane)) {
+      state(pane).saysWaiting = true;
+      if (said.textContent !== text) {
+        said.textContent = text;
+      }
+    }
+  };
+  const setSmall = (pane, small) => {
+    if (small) {
+      pane.dataset.small = '';
+    } else {
+      delete pane.dataset.small;
+    }
+    if (state(pane).saysWaiting) {
+      sayWaiting(pane);
+    }
+  };
   const expectWaiting = pane => {
     const s = state(pane);
     clearTimeout(s.waiting);
     s.saysWaiting = false;
     s.waiting = setTimeout(() => {
-      const said = pane.querySelector('[data-dock-said]');
-      const text = pane.querySelector('.hp-dock-waiting p')?.textContent;
-      if (said && text && pane.dataset.state !== 'nohello' && isCovered(pane)) {
-        s.saysWaiting = true;
-        said.textContent = text;
+      if (!isShut(pane)) {
+        sayWaiting(pane);
+      } else if (pane.dataset.dockSubject) {
+        // Its window is about to open. Nobody hears what's written before that.
+        expectWaiting(pane);
       }
     }, WAITING_MS);
   };

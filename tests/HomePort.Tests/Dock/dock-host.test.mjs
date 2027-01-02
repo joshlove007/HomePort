@@ -100,6 +100,9 @@ class FakeSurface extends FakePane {
     if (selector === '[data-dock-said]') {
       return this.said;
     }
+    if (this.waitsFor && selector === '.hp-dock-waiting .hp-dock-again') {
+      return { textContent: 'Signing you in again' };
+    }
     if (this.waitsFor && (selector === '.hp-dock-waiting p' || selector === '.hp-dock-meanwhile')) {
       return { textContent: this.waitsFor };
     }
@@ -1151,10 +1154,47 @@ test('a card whose connection hangs is told as soon as a silent one, and ends as
   host.runAfter(95000);
   assert.equal(surface.said.textContent, 'No answer');
   assert.ok(!surface.attributes.has('data-dock-trying'));
-  same(host.waiting(), []);
+  // What still loads keeps its time.
+  same(host.waiting(), [60000]);
   same(surface.said.writes, ['Trying again', 'No answer']);
 
   // It loads after all.
+  host.receive(surfaceHello(), { source: surface.frame.contentWindow });
+  assert.equal(surface.dataset.state, 'ready');
+});
+
+test('coming back after "no answer" leaves what still loads alone, and replaces it once it hung for its whole time', t => {
+  const surface = new FakeSurface('account.security');
+  surface.frame.src = `${APP}/card`;
+  const host = page(surface);
+  const loads = countLoads(surface);
+  let now = performance.now();
+  t.mock.method(performance, 'now', () => now);
+  const comeBack = () => {
+    now += 6000;
+    host.window.dispatchEvent(new Event('focus'));
+    host.window.dispatchEvent(new Event('online'));
+  };
+  host.appear();
+  host.runAfter(8000);
+  host.runAfter(60000);
+  host.runAfter(5000);
+  assert.equal(loads(), 1);
+  host.runAfter(8000);
+  host.runAfter(95000);
+  assert.equal(surface.said.textContent, 'No answer');
+  comeBack();
+  comeBack();
+  assert.equal(loads(), 1);
+
+  // Its own time is over: one new load, however often somebody comes back.
+  host.runAfter(60000);
+  assert.equal(loads(), 1);
+  comeBack();
+  comeBack();
+  comeBack();
+  assert.equal(loads(), 2);
+  same(surface.said.writes, ['Trying again', 'No answer']);
   host.receive(surfaceHello(), { source: surface.frame.contentWindow });
   assert.equal(surface.dataset.state, 'ready');
 });
@@ -1219,6 +1259,46 @@ test('what a card waits for is said once, until the card is there to read', () =
   host.runAfter(80);
   assert.equal(surface.dataset.drawn, '');
   same(surface.said.writes, ['Getting your password', '']);
+});
+
+test('the status line says what the page says while the app signs in again', () => {
+  const surface = new FakeSurface('account.security');
+  surface.waitsFor = 'Getting your password';
+  surface.frame.src = `${APP}/card`;
+  const host = page(surface);
+  const from = { source: surface.frame.contentWindow };
+  host.appear();
+  host.receive(surfaceHello(), from);
+  host.receive(resize(25), from);
+  host.runAfter(1000);
+  assert.equal(surface.said.textContent, 'Signing you in again');
+
+  // Signed in: the next page has the card.
+  host.receive(surfaceHello(), from);
+  assert.equal(surface.said.textContent, 'Getting your password');
+  host.receive(resize(25), from);
+  host.receive(resize(300), from);
+  host.runAfter(80);
+  same(surface.said.writes.filter(Boolean), ['Signing you in again', 'Getting your password', 'Signing you in again']);
+  assert.equal(surface.said.textContent, '');
+});
+
+test('a card loaded in advance says what it waits for once its window is open', () => {
+  const surface = new FakeSurface('admin.user');
+  Object.assign(surface, { waitsFor: 'Getting password', shut: true });
+  surface.frame.src = `${APP}/card`;
+  const host = page(surface);
+  host.appear();
+  host.runAfter(1000);
+  same(surface.said.writes, []);
+  same(host.waiting().includes(1000), false);
+
+  host.tellSubject(surface, PERSON);
+  host.runAfter(1000);
+  same(surface.said.writes, []);
+  surface.shut = false;
+  host.runAfter(1000);
+  same(surface.said.writes, ['Getting password']);
 });
 
 test('a try waits while somebody types in HomePort, and an app that takes the focus gives it back', () => {
@@ -1442,7 +1522,6 @@ test('a card that gets small right after it was tall enough waits for what is le
   assert.ok(left > 80 && left <= 4500, String(left));
 
   host.receive(resize(236), from);
-  assert.equal(surface.dataset.small, undefined);
   host.runAfter(80);
   assert.equal(surface.dataset.drawn, '');
 });
