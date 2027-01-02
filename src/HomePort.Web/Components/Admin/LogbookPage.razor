@@ -207,7 +207,7 @@ else
         LogbookNotify.Reporting or LogbookNotify.Reported => "Counted in a later notification",
         LogbookNotify.Off => "Not sent: alerts or channels were off",
         LogbookNotify.BySource => $"Also delivered by {LogbookNotifier.AppName(LogbookNotifier.KindOf(entry.Source))}",
-        _ when entry.Type == LogbookSources.DisconnectedType && entry.KeyId.Length == 0 => "As a security alert of HomePort's own",
+        _ when entry.Type == LogbookSources.DisconnectedType && entry.KeyId.Length == 0 => "HomePort's own security alert, if a channel was on",
         _ => "None for this severity",
     };
 

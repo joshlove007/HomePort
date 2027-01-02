@@ -21,7 +21,9 @@ internal sealed record SecurityAlertRetry(IReadOnlyList<TimeSpan> Delays)
 /// nothing waits for ever, what has waited longest is passed over at most <see cref="PassOver"/> times in a row.
 /// <para>
 /// An alert keeps its place among the <see cref="Capacity"/> until every channel is done with it, and urgent ones have
-/// <see cref="Reserved"/> places a flood of anything else can't take. An alert that doesn't fit is counted, never
+/// <see cref="Reserved"/> places a flood of anything else can't take. Those no switch turns off
+/// (<see cref="SecurityAlert.Always"/>) have <see cref="AlwaysCapacity"/> more places of their own, so they're in every
+/// channel's line at once, however much one channel has left to do. An alert that doesn't fit is counted, never
 /// anyone held up, and the count goes out as one summary as soon as there's room again.
 /// </para>
 /// <para>
@@ -42,6 +44,15 @@ internal sealed partial class SecurityAlertSender(
 
     /// <summary>Places only <see cref="IsUrgent"/> alerts (and the held-back summary) may take.</summary>
     public const int Reserved = 20;
+
+    /// <summary>
+    /// Places on top of <see cref="Capacity"/> that only <see cref="SecurityAlert.Always"/> alerts take. They use these
+    /// first and the others once these are full.
+    /// </summary>
+    public const int AlwaysCapacity = 50;
+
+    /// <summary>How many of the <see cref="AlwaysCapacity"/> only urgent ones may take.</summary>
+    public const int AlwaysReserved = 20;
 
     public const string FailedAction = "alerts.delivery-failed";
 
@@ -207,9 +218,17 @@ internal sealed partial class SecurityAlertSender(
             }
         }
 
-        foreach (var alert in pending.OrderByDescending(IsUrgent))
+        // Each had a place when this was saved, so none is turned away now, whatever order they come in.
+        lock (_lock)
         {
-            TryQueue(alert);
+            foreach (var alert in pending.OrderByDescending(IsUrgent))
+            {
+                FlushHeldBack();
+                if (!_open.ContainsKey(alert.Id))
+                {
+                    Enqueue(alert, HasOwnPlace(alert));
+                }
+            }
         }
     }
 
@@ -223,27 +242,40 @@ internal sealed partial class SecurityAlertSender(
 
         // Every alert not finished counts, queued, being sent or waiting to retry, so a receiver that fails fast can't let
         // pending work grow without bound.
-        var urgent = IsUrgent(alert);
-        if (_open.Count >= (urgent ? Capacity : Capacity - Reserved))
+        var own = HasOwnPlace(alert);
+        if (!own && SharedPlacesTaken() >= (IsUrgent(alert) ? Capacity : Capacity - Reserved))
         {
             return false;
         }
 
-        var open = _open[alert.Id] = new Open(alert);
+        Enqueue(alert, own);
+        return true;
+    }
+
+    // Under _lock.
+    private bool HasOwnPlace(SecurityAlert alert) =>
+        alert.Always && _open.Values.Count(open => open.OwnPlace) < AlwaysCapacity &&
+        (IsUrgent(alert) || _open.Values.Count(open => open.OwnPlace && !IsUrgent(open.Alert)) < AlwaysCapacity - AlwaysReserved);
+
+    // Under _lock.
+    private int SharedPlacesTaken() => _open.Values.Count(open => !open.OwnPlace);
+
+    // Under _lock.
+    private void Enqueue(SecurityAlert alert, bool ownPlace)
+    {
+        var open = _open[alert.Id] = new Open(alert) { OwnPlace = ownPlace };
         _version++;
         foreach (var (channel, line) in _lines)
         {
             line.Enqueue(alert, retry: false, stopping => BeginAsync(open, channel, stopping));
         }
-
-        return true;
     }
 
     // One alert for everything that didn't fit, once the flood has drained enough for ordinary alerts to fit again.
     // Under _lock.
     private void FlushHeldBack()
     {
-        if (_heldBack.Count == 0 || _open.Count >= Capacity - Reserved)
+        if (_heldBack.Count == 0 || SharedPlacesTaken() >= Capacity - Reserved)
         {
             return;
         }
@@ -628,6 +660,9 @@ internal sealed partial class SecurityAlertSender(
     private sealed class Open(SecurityAlert alert)
     {
         public SecurityAlert Alert { get; } = alert;
+
+        /// <summary>It took one of the <see cref="AlwaysCapacity"/> places.</summary>
+        public bool OwnPlace { get; init; }
 
         /// <summary>What isn't done yet: every channel until its jobs are made, then those jobs.</summary>
         public int Left { get; set; } = Enum.GetValues<AlertChannel>().Length;

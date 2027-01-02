@@ -1877,6 +1877,68 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         }
     }
 
+    private SecurityAlert Filler(int i, bool urgent = true, bool always = false) =>
+        new(urgent ? SecurityEvent.ProtectionOff : SecurityEvent.NewDevice, $"Own place check {i}", "Synthetic", Now, $"own-place:{Guid.NewGuid():N}") { Always = always };
+
+    [Fact]
+    public async Task Alerts_no_switch_turns_off_have_places_of_their_own_up_to_a_limit()
+    {
+        await UseWebhookAsync();
+        // Not started: nothing leaves the queue.
+        using var sender = ActivatorUtilities.CreateInstance<SecurityAlertSender>(Factory.Services);
+        Assert.All(Enumerable.Range(0, SecurityAlertSender.Capacity), i => Assert.True(sender.TryQueue(Filler(i))));
+        Assert.False(sender.TryQueue(Filler(-1)));
+
+        // Full for the rest: those that aren't urgent leave some places for the urgent ones.
+        const int Ordinary = SecurityAlertSender.AlwaysCapacity - SecurityAlertSender.AlwaysReserved;
+        Assert.All(Enumerable.Range(0, Ordinary), i => Assert.True(sender.TryQueue(Filler(i, urgent: false, always: true))));
+        Assert.False(sender.TryQueue(Filler(-2, urgent: false, always: true)));
+        var urgent = Enumerable.Range(0, SecurityAlertSender.AlwaysReserved).Select(i => Filler(i, always: true)).ToList();
+        Assert.All(urgent, alert => Assert.True(sender.TryQueue(alert)));
+        // The same one again isn't queued twice.
+        Assert.True(sender.TryQueue(urgent[0]));
+        Assert.False(sender.TryQueue(Filler(-3, always: true)));
+
+        var (_, pending, heldBack) = sender.Checkpoint();
+        Assert.Equal(SecurityAlertSender.Capacity + SecurityAlertSender.AlwaysCapacity, pending.Count);
+        Assert.Equal(3, heldBack.Values.Sum());
+
+        // A restart keeps every one of them, and the limits.
+        using var restarted = ActivatorUtilities.CreateInstance<SecurityAlertSender>(Factory.Services);
+        restarted.Restore(pending, new Dictionary<SecurityEvent, int>());
+        Assert.Equal(pending.Select(a => a.Id).Order(), restarted.Pending().Select(a => a.Id).Order());
+        Assert.Empty(restarted.Checkpoint().HeldBack);
+        Assert.False(restarted.TryQueue(Filler(-4, always: true)));
+        Assert.False(restarted.TryQueue(Filler(-5)));
+    }
+
+    [Fact]
+    public async Task An_alert_no_switch_turns_off_gets_through_while_another_channel_is_stuck_with_a_full_queue()
+    {
+        var hang = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var smtp = new SelfService.FakeSmtpServer { Hang = hang.Task };
+        await UseWebhookAndMailAsync(smtp, "alerts-own-place");
+        using var sender = ActivatorUtilities.CreateInstance<SecurityAlertSender>(Factory.Services);
+        await sender.StartAsync(Ct);
+        try
+        {
+            Assert.All(Enumerable.Range(0, SecurityAlertSender.Capacity), i => Assert.True(sender.TryQueue(Filler(i))));
+            Assert.False(sender.TryQueue(Filler(-1)));
+            var alert = Filler(0, always: true) with { Title = $"Own place through {Guid.NewGuid():N}" };
+
+            Assert.True(sender.TryQueue(alert));
+
+            await NextRequestAsync(r => r.Text.Contains(alert.Title, StringComparison.Ordinal));
+            Assert.Contains(sender.Pending(), a => a.Id == alert.Id);
+        }
+        finally
+        {
+            smtp.Hang = null;
+            hang.SetResult();
+            await sender.StopAsync(Ct);
+        }
+    }
+
     [Fact]
     public async Task The_held_back_summary_goes_out_as_soon_as_pending_work_finishes()
     {

@@ -267,6 +267,36 @@ public sealed class LogbookIntakeTests : IClassFixture<HalfwayFixture>
         Assert.Null(await _factory.QueryAsync(db => db.LogbookSources.Where(s => s.Source == rotating.Source).Select(s => s.PreviousKey).SingleAsync(Cancel)));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_token_that_ends_before_its_source_disconnects_is_refused_without_the_reason(bool revoked)
+    {
+        using var sender = await PairAsync();
+        var token = (await _factory.QueryAsync(db => db.LogbookSources.Where(s => s.Source == sender.Source).Select(s => s.TokenId).SingleAsync(Cancel)))!.Value;
+        EndBeforeSave(token, revoked);
+
+        Assert.Equal((HttpStatusCode.Unauthorized, "auth.token-refused", "The token was refused."), await sender.DeleteAsync("logbook/sources/me"));
+
+        Assert.Null(_fixture.BeforeLock);
+        Assert.Empty(await DisconnectsAsync(sender));
+        Assert.False(await _factory.QueryAsync(db => db.LogbookEntries.AnyAsync(e => e.Source == sender.Source, Cancel)));
+
+        // The tokens route keeps its own documented answers.
+        using var other = await PairAsync();
+        token = (await _factory.QueryAsync(db => db.LogbookSources.Where(s => s.Source == other.Source).Select(s => s.TokenId).SingleAsync(Cancel)))!.Value;
+        EndBeforeSave(token, revoked);
+
+        var (status, code, _) = await other.DeleteAsync("tokens/" + token.ToString(CultureInfo.InvariantCulture));
+
+        Assert.Null(_fixture.BeforeLock);
+        Assert.Equal((HttpStatusCode.Unauthorized, revoked ? "auth.token-revoked" : "auth.token-expired"), (status, code));
+    }
+
+    private void EndBeforeSave(int token, bool revoked) => _fixture.BeforeLock = () => _factory.UpdateAsync(db => revoked
+        ? db.ApiTokens.Where(t => t.Id == token).ExecuteUpdateAsync(t => t.SetProperty(x => x.Revoked, DateTime.UtcNow), Cancel)
+        : db.ApiTokens.Where(t => t.Id == token).ExecuteUpdateAsync(t => t.SetProperty(x => x.Expires, DateTime.UtcNow.AddMinutes(-1)), Cancel));
+
     private void RevokeBeforeSave(string source) => _fixture.BeforeLock = () => _factory.UpdateAsync(async db =>
     {
         var tokenId = await db.LogbookSources.Where(s => s.Source == source).Select(s => s.TokenId).SingleAsync(Cancel);
@@ -288,6 +318,18 @@ public sealed class LogbookIntakeTests : IClassFixture<HalfwayFixture>
     }
 
     [Fact]
+    public async Task A_source_that_revokes_its_token_by_id_is_noted_too()
+    {
+        using var sender = await PairAsync();
+        var token = (await _factory.QueryAsync(db => db.LogbookSources.Where(s => s.Source == sender.Source).Select(s => s.TokenId).SingleAsync(Cancel)))!.Value;
+
+        Assert.Equal((HttpStatusCode.NoContent, null, null), await sender.DeleteAsync("tokens/" + token.ToString(CultureInfo.InvariantCulture)));
+
+        Assert.Equal(LogbookSources.DisconnectedType, await _factory.QueryAsync(db => db.LogbookEntries.Where(e => e.Source == sender.Source).Select(e => e.Type).SingleAsync(Cancel)));
+        Assert.Single(await DisconnectsAsync(sender));
+    }
+
+    [Fact]
     public async Task Of_two_disconnects_at_once_only_one_is_noted()
     {
         using var sender = await PairAsync();
@@ -305,7 +347,7 @@ public sealed class LogbookIntakeTests : IClassFixture<HalfwayFixture>
             other = await running;
         };
 
-        Assert.Equal(HttpStatusCode.Unauthorized, await sender.DisconnectAsync());
+        Assert.Equal((HttpStatusCode.Unauthorized, "auth.token-refused", "The token was refused."), await sender.DeleteAsync("logbook/sources/me"));
 
         Assert.Equal(HttpStatusCode.NoContent, other);
         Assert.Single(await DisconnectsAsync(sender));
@@ -388,6 +430,18 @@ public sealed class LogbookIntakeTests : IClassFixture<HalfwayFixture>
         {
             using var response = await client.DeleteAsync(new Uri("/api/admin/v1/logbook/sources/me", UriKind.Relative), Cancel);
             return response.StatusCode;
+        }
+
+        public async Task<(HttpStatusCode Status, string? Code, string? Title)> DeleteAsync(string path)
+        {
+            using var response = await client.DeleteAsync(new Uri("/api/admin/v1/" + path, UriKind.Relative), Cancel);
+            if (response.StatusCode == HttpStatusCode.NoContent)
+            {
+                return (response.StatusCode, null, null);
+            }
+
+            var body = JsonElement.Parse(await response.Content.ReadAsStringAsync(Cancel));
+            return (response.StatusCode, body.GetProperty("code").GetString(), body.GetProperty("title").GetString());
         }
 
         public void Use(ECDsa next) => (key, keyId) = (next, LogbookKeys.KeyId(next.ExportSubjectPublicKeyInfo()));
