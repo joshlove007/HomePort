@@ -6,8 +6,8 @@ namespace HomePort.Web.SecurityAlerts;
 /// <summary>
 /// At most one alert per <see cref="SecurityAlert.ThrottleKey"/> (an event and its account or address) per
 /// <see cref="Window"/>. The ones held back are counted, and once the window is over one summary alert says how many
-/// there were, so a burst of failed sign-ins is two messages, not two hundred. Kept in memory and bounded; what's held back is
-/// saved with the watcher's checkpoint.
+/// there were, so a burst of failed sign-ins is two messages, not two hundred. Kept in memory and bounded; every window still
+/// running is saved with the watcher's checkpoint, so a restart doesn't start the counting again.
 /// </summary>
 internal sealed class SecurityAlertThrottle
 {
@@ -160,21 +160,26 @@ internal sealed class SecurityAlertThrottle
         };
     }
 
-    /// <summary>The summaries still to come, for the watcher's checkpoint. Alerts that held nothing back aren't in it.</summary>
+    /// <summary>Every window still running with its counters, for the watcher's checkpoint: also one that held nothing back yet.</summary>
     public ThrottleState Checkpoint()
     {
         lock (_lock)
         {
-            return new ThrottleState([.. _slots.Values.Where(slot => slot.HeldBack > 0).OrderBy(slot => slot.Start).Select(slot => slot.Save())], new(_sinceAlert, StringComparer.Ordinal));
+            return new ThrottleState([.. _slots.Values.OrderBy(slot => slot.Start).Select(slot => slot.Save())], new(_sinceAlert, StringComparer.Ordinal), _failuresStart, _failuresPassed);
         }
     }
 
-    /// <summary>After a start: each comes at its time, or with the next <see cref="Due"/> when that's past.</summary>
+    /// <summary>After a start: the windows go on, and a summary comes at its time, or with the next <see cref="Due"/> when that's past.</summary>
     public void Restore(ThrottleState? saved)
     {
         lock (_lock)
         {
-            foreach (var slot in saved?.Held ?? [])
+            if (saved is not null && saved.FailuresStart > _failuresStart)
+            {
+                (_failuresStart, _failuresPassed) = (saved.FailuresStart, saved.FailuresPassed);
+            }
+
+            foreach (var slot in saved?.Windows ?? [])
             {
                 _slots.TryAdd(slot.First.ThrottleKey, new Slot(slot));
             }
@@ -267,12 +272,13 @@ internal sealed class SecurityAlertThrottle
     private sealed class Slot(SecurityAlert first, DateTime start)
     {
         // Without the marks: the ones made after a start are all new.
-        public Slot(HeldAlerts saved)
+        public Slot(AlertWindow saved)
             : this(saved.First, saved.Start)
         {
             (Passed, HeldBack, OtherNames) = (saved.Passed, saved.HeldBack, saved.OtherNames);
             _kinds.UnionWith(saved.Kinds);
             Names.AddRange(saved.Names);
+            _levels.Clear();
             foreach (var (name, level) in saved.Levels)
             {
                 _levels[name] = level;
@@ -284,7 +290,7 @@ internal sealed class SecurityAlertThrottle
             }
         }
 
-        public HeldAlerts Save() => new(First, Start, Passed, HeldBack, [.. _kinds], new(_levels), new(Weaker), [.. Names], OtherNames);
+        public AlertWindow Save() => new(First, Start, Passed, HeldBack, [.. _kinds], new(_levels), new(Weaker), [.. Names], OtherNames);
 
         public SecurityAlert First { get; } = first;
 
@@ -297,7 +303,7 @@ internal sealed class SecurityAlertThrottle
 
         private readonly HashSet<string> _kinds = new(first.Kinds, StringComparer.Ordinal);
 
-        // What alerted last of each field that got weaker: how far a number went, and the marks of anything else, with what it
+        // What alerted last of each field: how far a number went, and the marks of anything else, with what it
         // was before. So back and forth is nothing new.
         private readonly Dictionary<string, long> _levels = first.Weakened.Where(field => field.Level is not null).ToDictionary(field => field.Name, field => field.Level!.Value, StringComparer.Ordinal);
         private readonly HashSet<(string, string?)> _marks = [.. first.Weakened.Where(field => field.Level is null).SelectMany(Marks)];
@@ -318,11 +324,18 @@ internal sealed class SecurityAlertThrottle
             }
 
             _kinds.UnionWith(alert.Kinds);
+            // This is the last people heard of these, so what counts is how they are now: getting weaker from here is news again.
+            foreach (var name in alert.Kinds.Except(alert.Weakened.Select(field => field.Name), StringComparer.Ordinal))
+            {
+                _levels.Remove(name);
+                _marks.RemoveWhere(mark => mark.Item1 == name);
+            }
+
             foreach (var field in alert.Weakened)
             {
                 if (field.Level is { } level)
                 {
-                    _levels[field.Name] = Math.Max(level, _levels.GetValueOrDefault(field.Name, level));
+                    _levels[field.Name] = level;
                 }
                 else
                 {
@@ -369,8 +382,8 @@ internal sealed class SecurityAlertThrottle
 }
 
 /// <summary>What <see cref="SecurityAlertThrottle"/> keeps over a restart. Names, numbers and marks, never a setting's value.</summary>
-internal sealed record ThrottleState(List<HeldAlerts> Held, Dictionary<string, string> SinceAlert);
+internal sealed record ThrottleState(List<AlertWindow> Windows, Dictionary<string, string> SinceAlert, DateTime FailuresStart, int FailuresPassed);
 
-/// <summary>One summary still to come.</summary>
-internal sealed record HeldAlerts(
+/// <summary>A window still running (<see cref="SecurityAlertThrottle.Window"/>): what went out in it and what waits for its summary.</summary>
+internal sealed record AlertWindow(
     SecurityAlert First, DateTime Start, int Passed, int HeldBack, List<string> Kinds, Dictionary<string, long> Levels, Dictionary<string, long?> Weaker, List<string> Names, int OtherNames);

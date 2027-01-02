@@ -37,6 +37,9 @@ internal sealed record TokenField(string Name, TokenMay May, Func<object, object
 
     /// <summary>For a number that <see cref="Weakens"/> is about: how weak it is, higher is weaker.</summary>
     public Func<object, long>? Level { get; init; }
+
+    /// <summary>What counts of it, where the same can be written in several ways. Null: the value as it is.</summary>
+    public Func<object, object?>? Compared { get; init; }
 }
 
 /// <summary>
@@ -53,6 +56,9 @@ internal static class TokenFields
 {
     /// <summary>A shorter lockout than this hardly is one.</summary>
     public const int ShortestLockoutMs = 60_000;
+
+    // A few hundred thousand pairs at most.
+    private const int MostGroupsCompared = 500;
 
     private const string Directory = "directory";
     private const string SingleSignOn = "single-sign-on";
@@ -97,7 +103,11 @@ internal static class TokenFields
         [typeof(DirectoryGroupsArea)] =
         [
             .. Free(nameof(DirectoryGroupsArea.Enabled), nameof(DirectoryGroupsArea.NestedGroups), nameof(DirectoryGroupsArea.DenyWhenNoMatch)),
-            Rights<DirectoryGroupsArea>(nameof(DirectoryGroupsArea.Mappings), (before, next) => MappingGivesMore(before.Mappings, before.EveryoneElse, next.Mappings, next.EveryoneElse, highest: true)),
+            Rights<DirectoryGroupsArea>(nameof(DirectoryGroupsArea.Mappings), DirectoryGivesMore) with
+            {
+                // The order changes nothing (DirectoryGroupMapper.Decide): of all that match, the one with the most rights wins.
+                Compared = area => ((DirectoryGroupsArea)area).Mappings?.OrderBy(mapping => mapping.Key, StringComparer.Ordinal),
+            },
             Rights<DirectoryGroupsArea>(nameof(DirectoryGroupsArea.DefaultGroupId), (before, next) => GivesMore(before.DefaultGroupId, next.DefaultGroupId)),
         ],
         [typeof(SingleSignOnArea)] =
@@ -105,8 +115,8 @@ internal static class TokenFields
             On<SingleSignOnArea>(nameof(SingleSignOnArea.Enabled), area => area.Enabled), On<SingleSignOnArea>(nameof(SingleSignOnArea.AutoCreateUsers), area => area.AutoCreateUsers),
             On<SingleSignOnArea>(nameof(SingleSignOnArea.LinkExistingUsers), area => area.LinkExistingUsers),
             .. Free(nameof(SingleSignOnArea.AutoRedirect), nameof(SingleSignOnArea.AutoRedirectProvider), nameof(SingleSignOnArea.GroupClaim), nameof(SingleSignOnArea.UpdateGroupsOnLogin)),
-            Rights<SingleSignOnArea>(nameof(SingleSignOnArea.GroupMappings), (before, next) => MappingGivesMore(before.GroupMappings, before.EveryoneElse, next.GroupMappings, next.EveryoneElse,
-                next.GroupMappingMode == OidcSettings.ModeHighest)),
+            Rights<SingleSignOnArea>(nameof(SingleSignOnArea.GroupMappings), (before, next) => SingleSignOnGivesMore(
+                before.GroupMappings, before.EveryoneElse, before.GroupMappingMode, next.GroupMappings, next.EveryoneElse, next.GroupMappingMode)) with { Compared = area => InAnyOrder(((SingleSignOnArea)area).GroupMappings) },
             Rights<SingleSignOnArea>(nameof(SingleSignOnArea.DefaultGroupId), (before, next) => GivesMore(before.EveryoneElse, next.EveryoneElse)),
             Rights<SingleSignOnArea>(nameof(SingleSignOnArea.GroupMappingMode), (before, next) => ModeRank(next.GroupMappingMode) > ModeRank(before.GroupMappingMode)),
         ],
@@ -120,7 +130,8 @@ internal static class TokenFields
                 nameof(SingleSignOnProviderArea.DiscoveryUrl), nameof(SingleSignOnProviderArea.Scopes),
                 nameof(SingleSignOnProviderArea.GroupClaim), nameof(SingleSignOnProviderArea.UpdateGroupsOnLogin),
                 nameof(SingleSignOnProviderArea.IdTokenOnly)),
-            Rights<SingleSignOnProviderArea>(nameof(SingleSignOnProviderArea.GroupMappings), (before, next) => MappingGivesMore(before.UsedMappings, before.EveryoneElse, next.UsedMappings, next.EveryoneElse, next.HighestCounts)),
+            Rights<SingleSignOnProviderArea>(nameof(SingleSignOnProviderArea.GroupMappings), (before, next) => SingleSignOnGivesMore(
+                before.UsedMappings, before.EveryoneElse, before.UsedMode, next.UsedMappings, next.EveryoneElse, next.UsedMode)) with { Compared = area => InAnyOrder(((SingleSignOnProviderArea)area).GroupMappings) },
             // Signed out there, people would stay signed in here, or the other way round.
             Off<SingleSignOnProviderArea>(nameof(SingleSignOnProviderArea.SignOutAtProvider), area => area.SignOutAtProvider),
             Off<SingleSignOnProviderArea>(nameof(SingleSignOnProviderArea.BackChannelLogout), area => area.BackChannelLogout),
@@ -195,7 +206,8 @@ internal static class TokenFields
             return new(named);
         }
 
-        var (was, now) = (JsonSerializer.Serialize(property!.GetValue(before)), JsonSerializer.Serialize(property.GetValue(next)));
+        string Saved(T value) => JsonSerializer.Serialize(rule.Compared is { } compared ? compared(value) : property!.GetValue(value));
+        var (was, now) = (Saved(before), Saved(next));
         var weaker = was != now && ((rule.Weakens?.Invoke(before, next) ?? false) || (asked && rule.May == TokenMay.Change && (rule.Weakens is null || rule.OrAsked)));
         return weaker && rule.Level is { } level ? new(named, true, level(next))
             : was != now && (weaker || PartOf(named) is not null) ? new(named, weaker, Now: WeakerField.Mark(now), Was: WeakerField.Mark(was))
@@ -254,18 +266,43 @@ internal static class TokenFields
     private static bool GivesMore(int? before, int? next) => next is { } now && (before is not { } was || now < was);
 
     /// <summary>
-    /// Whether somebody in one of the mapped groups may get more rights: by its own mapping, by another they're in once that one
-    /// is gone (unless the one with the most rights counted already, <paramref name="highest"/>), or as somebody no mapping matches.
+    /// The mappings as single sign-on looks them up, whatever order they're in: the order only counts between two spellings of one
+    /// name, and <see cref="GroupMapper.Table"/> has settled that.
     /// </summary>
-    private static bool MappingGivesMore(Dictionary<string, int>? before, int? elseBefore, Dictionary<string, int>? next, int? elseNext, bool highest)
-    {
-        var (old, now) = (Trimmed(before), Trimmed(next));
-        return old.Keys.Union(now.Keys, StringComparer.OrdinalIgnoreCase).Any(key =>
-            GivesMore(old.TryGetValue(key, out var was) ? was : elseBefore, now.TryGetValue(key, out var mapped) ? mapped : elseNext) ||
-            (!highest && old.TryGetValue(key, out var gone) && !now.ContainsKey(key) && now.Values.Any(other => other < gone)));
+    private static List<KeyValuePair<string, int>>? InAnyOrder(Dictionary<string, int>? mappings) =>
+        mappings is null ? null : [.. GroupMapper.Table(mappings).OrderBy(mapping => mapping.Key, StringComparer.Ordinal)];
 
-        static Dictionary<string, int> Trimmed(Dictionary<string, int>? mappings) =>
-            (mappings ?? []).GroupBy(m => m.Key.Trim(), StringComparer.OrdinalIgnoreCase).ToDictionary(group => group.Key, group => group.Min(m => m.Value), StringComparer.OrdinalIgnoreCase);
+    /// <summary>Whether somebody may get more rights from the directory's mappings. Every mapping that matches counts, and the one with the most rights wins.</summary>
+    private static bool DirectoryGivesMore(DirectoryGroupsArea before, DirectoryGroupsArea next) =>
+        GivesMore(before.Mappings ?? [], before.EveryoneElse, OidcSettings.ModeHighest, next.Mappings ?? [], next.EveryoneElse, OidcSettings.ModeHighest, oneEach: false);
+
+    /// <summary>The same for single sign-on, where only the first mapping found for a group counts (<see cref="GroupMapper.Find"/>).</summary>
+    private static bool SingleSignOnGivesMore(Dictionary<string, int>? before, int? elseBefore, string? modeBefore, Dictionary<string, int>? next, int? elseNext, string? modeNext) =>
+        GivesMore(GroupMapper.Table(before ?? []), elseBefore, modeBefore, GroupMapper.Table(next ?? []), elseNext, modeNext, oneEach: true);
+
+    /// <summary>
+    /// Whether anybody may get more rights, whichever groups they're in. It knows nothing about which names match which mapping: what
+    /// can't be ruled out without that counts as more. Two groups are enough to find it: the one that decided before and the one
+    /// that decides now (<see cref="GroupMapper.Pick"/>).
+    /// </summary>
+    /// <param name="oneEach">One group gets one mapping: with that one gone or another added, any other may be the one it gets.</param>
+    private static bool GivesMore(
+        Dictionary<string, int> before, int? elseBefore, string? modeBefore, Dictionary<string, int> next, int? elseNext, string? modeNext, bool oneEach)
+    {
+        // What one group can give: before, and now.
+        var groups = before.Keys.Union(next.Keys, before.Comparer).Select(key => (Was: Of(before, key), Now: Of(next, key))).ToHashSet();
+        if (oneEach)
+        {
+            var (gone, added) = (before.Where(mapping => !next.ContainsKey(mapping.Key)), next.Where(mapping => !before.ContainsKey(mapping.Key)));
+            groups.UnionWith(gone.Select(mapping => mapping.Value).Distinct().SelectMany(was => next.Values.Distinct().Select(now => ((int?)was, (int?)now))));
+            groups.UnionWith(added.Select(mapping => mapping.Value).Distinct().SelectMany(now => before.Values.Distinct().Select(was => ((int?)was, (int?)now))));
+        }
+
+        // Too many to go through in a save.
+        return groups.Count > MostGroupsCompared || groups.Any(one => groups.Any(other =>
+            GivesMore(GroupMapper.Pick([one.Was, other.Was], modeBefore ?? string.Empty) ?? elseBefore, GroupMapper.Pick([one.Now, other.Now], modeNext ?? string.Empty) ?? elseNext)));
+
+        static int? Of(Dictionary<string, int> mappings, string key) => mappings.TryGetValue(key, out var id) ? id : null;
     }
 
     private static int ModeRank(string? mode) => mode switch

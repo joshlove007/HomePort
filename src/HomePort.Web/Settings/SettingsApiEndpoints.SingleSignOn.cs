@@ -151,9 +151,9 @@ internal static partial class SettingsApiEndpoints
         [JsonIgnore]
         public int? EveryoneElse { get; init; }
 
-        /// <summary>Of several mappings, the one with the most rights counts.</summary>
+        /// <summary>Which of several mappings counts (<see cref="SingleSignOnArea.GroupMappingMode"/>).</summary>
         [JsonIgnore]
-        public bool HighestCounts { get; init; }
+        public string? UsedMode { get; init; }
 
         [JsonIgnore]
         public Dictionary<string, DateTime> SecretsSet { get; init; } = [];
@@ -348,7 +348,7 @@ internal static partial class SettingsApiEndpoints
             RecheckHours = saved.RecheckHours,
             UsedMappings = saved.GroupMappings is { Count: > 0 } own ? own : shared.GroupMappings,
             EveryoneElse = shared.DefaultGroupId ?? await DefaultGroupAsync(call, cancellationToken),
-            HighestCounts = shared.GroupMappingMode == OidcSettings.ModeHighest,
+            UsedMode = shared.GroupMappingMode,
             SecretsSet = secrets,
             Choices = [.. saved.SignOutChosen ? ["signOutAtProvider"] : Array.Empty<string>(), .. saved.BackChannelChosen ? ["backChannelLogout"] : Array.Empty<string>()],
         };

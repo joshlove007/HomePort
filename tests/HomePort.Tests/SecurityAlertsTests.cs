@@ -655,6 +655,29 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         Assert.Empty(await ScanAsync());
     }
 
+    /// <summary>Nobody stopped it, so there's only what the last look saved.</summary>
+    [Fact]
+    public async Task After_a_crash_a_tokens_changes_are_still_counted_together()
+    {
+        await UseSettingsAsync();
+        await ScanAsync();
+        Task ChangeAsync(int field) => Factory.UpdateAsync(async db =>
+        {
+            db.AuditLog.Add(new AuditEntry { Time = Now, Username = "token-owner", Action = Web.Auth.SignInChanges.ByTokenAction, Detail = $"API token 77 'x': sign-in field{field} (in use:)", Via = "api:77" });
+            await db.SaveChangesAsync(Ct);
+        });
+        for (var field = 0; field < 7; field++)
+        {
+            await ChangeAsync(field);
+            Assert.Single(await ScanAsync());
+        }
+
+        using var restarted = ActivatorUtilities.CreateInstance<SecurityAlertWatcher>(Factory.Services, new SecurityAlertThrottle());
+        await ChangeAsync(7);
+
+        Assert.Empty(await restarted.ScanAsync(Ct));
+    }
+
     [Fact]
     public async Task A_restart_carries_on_from_where_the_last_look_stopped()
     {
