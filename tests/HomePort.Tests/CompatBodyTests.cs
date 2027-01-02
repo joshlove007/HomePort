@@ -62,13 +62,62 @@ public sealed class CompatBodyTests(HomePortFactory factory) : IClassFixture<Hom
         Assert.Equal(HttpStatusCode.UnprocessableEntity, (await SendAsync(client, "POST", "categories", bytes)).Status);
     }
 
+    /// <summary>A script that forgot the content type, or whose tool sends another one: what it sent counts all the same.</summary>
+    [Theory]
+    [InlineData(null)]
+    [InlineData("text/plain")]
+    [InlineData("text/plain; charset=utf-8")]
+    [InlineData("application/x-www-form-urlencoded")]
+    [InlineData("application/vnd.api+json")]
+    public async Task JSON_sent_as_something_else_is_read_as_JSON(string? type)
+    {
+        using var client = await Confirmed.ClientAsync(factory, await factory.AddUserAsync(CompatCalls.Unique("admin"), GroupLevels.Admin));
+        var (made, renamed) = (CompatCalls.Unique("made"), CompatCalls.Unique("renamed"));
+        byte[] Sent(string name) => Encoding.UTF8.GetBytes("\ufeff " + $$"""{"category":"{{name}}","image":"plugins/images/categories/unsorted.png"}""");
+
+        var created = await SendAsync(client, "POST", "categories", Sent(made), type);
+        Assert.True(created.Status == HttpStatusCode.OK, created.Message);
+        var id = await factory.QueryAsync(db => db.Categories.Where(c => c.Name == made).Select(c => c.Id).SingleAsync());
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(client, "PUT", $"categories/{id}", Sent(renamed), type)).Status);
+        Assert.Equal(renamed, await factory.QueryAsync(db => db.Categories.Where(c => c.Id == id).Select(c => c.Name).SingleAsync()));
+
+        // Cut off on the way: refused, whatever it's called.
+        foreach (var (method, path) in new[] { ("POST", "categories"), ("PUT", $"categories/{id}"), ("PUT", "config"), ("POST", "test/iframe") })
+        {
+            (await SendAsync(client, method, path, Sent(made)[..^1], type)).AssertError(HttpStatusCode.BadRequest, CompatBody.UnreadableMessage);
+        }
+
+        (await SendAsync(client, "PUT", "config", "{}"u8.ToArray(), type)).AssertError(HttpStatusCode.Conflict, "No data submitted");
+        (await SendAsync(client, "PUT", "config", [], type)).AssertError(HttpStatusCode.Conflict, "No data submitted");
+    }
+
+    /// <summary>As Organizr's own pages send them, also a big one that arrives in parts.</summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(5000)]
+    public async Task A_form_is_still_read_as_a_form(int spaces)
+    {
+        using var client = await Confirmed.ClientAsync(factory, await factory.AddUserAsync(CompatCalls.Unique("admin"), GroupLevels.Admin));
+        var name = CompatCalls.Unique("form");
+        var form = Encoding.UTF8.GetBytes($"formKey=x&other={new string('a', spaces)}&category={name}&image=plugins%2Fimages%2Fcategories%2Funsorted.png");
+
+        var made = await SendAsync(client, "POST", "categories", form, "application/x-www-form-urlencoded");
+
+        Assert.True(made.Status == HttpStatusCode.OK, made.Message);
+        Assert.True(await factory.QueryAsync(db => db.Categories.AnyAsync(c => c.Name == name)));
+    }
+
     private Task<(int Settings, int Tabs, int Categories, int Groups, int Users)> StateAsync() => factory.QueryAsync(async db =>
         (await db.Settings.CountAsync(), await db.Tabs.CountAsync(), await db.Categories.CountAsync(), await db.Groups.CountAsync(), await db.Users.CountAsync()));
 
-    private static Task<CompatResult> SendAsync(HttpClient client, string method, string path, byte[] body)
+    private static Task<CompatResult> SendAsync(HttpClient client, string method, string path, byte[] body, string? type = "application/json")
     {
         var request = new HttpRequestMessage(new HttpMethod(method), new Uri("/api/v2/" + path, UriKind.Relative)) { Content = new ByteArrayContent(body) };
-        request.Content.Headers.ContentType = new("application/json");
+        if (type is not null)
+        {
+            request.Content.Headers.TryAddWithoutValidation("Content-Type", type);
+        }
+
         return CompatCalls.SendAsync(client, request);
     }
 }

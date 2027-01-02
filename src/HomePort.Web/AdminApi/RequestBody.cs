@@ -21,6 +21,7 @@ internal sealed class RequestBody(HttpContext http, Stream inner, TimeSpan? limi
 
     private CancellationTokenSource? _deadline;
     private bool _checked;
+    private ReadOnlyMemory<byte> _ahead;
 
     /// <summary>Why reading stopped, when it was one of the two reasons above, or that it can't be read (<see cref="Refuse"/>).</summary>
     public AdminError? Refusal { get; private set; }
@@ -71,8 +72,33 @@ internal sealed class RequestBody(HttpContext http, Stream inner, TimeSpan? limi
         }
     }
 
+    /// <summary>How much <see cref="PeekAsync"/> looks at.</summary>
+    public const int MaxPeek = 4096;
+
+    /// <summary>The start of the body, as far as <paramref name="more"/> asks for it. It's still there for whoever reads the body after this.</summary>
+    public async Task<ReadOnlyMemory<byte>> PeekAsync(Func<ReadOnlySpan<byte>, bool> more, CancellationToken cancellationToken)
+    {
+        var start = new byte[MaxPeek];
+        var length = 0;
+        int read;
+        while (length < MaxPeek && more(start.AsSpan(0, length)) && (read = await ReadAsync(start.AsMemory(length), cancellationToken)) > 0)
+        {
+            length += read;
+        }
+
+        return _ahead = start.AsMemory(0, length);
+    }
+
     public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
     {
+        if (Refusal is null && _ahead.Length > 0 && buffer.Length > 0)
+        {
+            var ready = Math.Min(buffer.Length, _ahead.Length);
+            _ahead[..ready].CopyTo(buffer);
+            _ahead = _ahead[ready..];
+            return ready;
+        }
+
         if (Refusal is { } before)
         {
             throw new RefusedException(before);

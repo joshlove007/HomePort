@@ -50,9 +50,19 @@ internal static class InvitesCompatEndpoints
         return OrganizrResponse.Success(invites.Select(invite => Row(invite, now)).ToList());
     }
 
+    private static readonly string[] CreateNumbers = ["group_id", "days", "uses"];
+
+    private static readonly string[] CreateFields = ["username", "email", "sendEmail", .. CreateNumbers];
+
     private static async Task<IResult> CreateAsync(HttpContext http, HomePortDb db, TimeProvider time)
     {
-        var body = await CompatBody.ReadAsync(http.Request);
+        var body = await CompatBody.ReadFieldsAsync(http.Request, CreateFields);
+        // Empty is the same as not sent. Anything else that isn't a number is refused, as in the other routes.
+        if (CreateNumbers.FirstOrDefault(key => !string.IsNullOrWhiteSpace(body.Text(key)) && !body.TryInt(key, out _)) is { } invalid)
+        {
+            return AdminError.Invalid(invalid).ToCompatResult();
+        }
+
         var caller = CompatCaller.From(http);
         var email = body.Text("email");
         bool sendEmail;

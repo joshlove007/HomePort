@@ -81,11 +81,6 @@ internal static class ConfigCompatEndpoints
     private static async Task<Dictionary<string, JsonNode?>?> ReadBodyAsync(HttpRequest request, CancellationToken cancellationToken)
     {
         var values = new Dictionary<string, JsonNode?>(StringComparer.Ordinal);
-        if (request.ContentType?.Contains("application/json", StringComparison.OrdinalIgnoreCase) != true)
-        {
-            return values;
-        }
-
         using var buffer = new MemoryStream();
         var chunk = new byte[16 * 1024];
         int read;
@@ -99,7 +94,7 @@ internal static class ConfigCompatEndpoints
             buffer.Write(chunk, 0, read);
         }
 
-        if (await CompatBody.ParseJsonAsync(request, buffer) is { ValueKind: JsonValueKind.Object } sent)
+        if (CompatBody.IsJsonBody(request, buffer) && await CompatBody.ParseJsonAsync(request, buffer) is { ValueKind: JsonValueKind.Object } sent)
         {
             foreach (var property in sent.EnumerateObject())
             {

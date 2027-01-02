@@ -162,14 +162,14 @@ internal static class AuthCompatEndpoints
     }
 }
 
-/// <summary>Reads a compat POST body the way docs/spec/api/index.md, "Request bodies", describes: JSON when the content type says so (refused when it can't be read, as in <see cref="CompatBody"/>), else the form.</summary>
+/// <summary>Reads a compat POST body the way docs/spec/api/index.md, "Request bodies", describes: JSON when the content type says so or it starts like it (refused when it can't be read, as in <see cref="CompatBody"/>), else the form.</summary>
 internal static class CompatRequest
 {
     public static async Task<Dictionary<string, string?>> ReadAsync(HttpContext http, CancellationToken cancellationToken)
     {
         var values = new Dictionary<string, string?>(StringComparer.Ordinal);
         var request = http.Request;
-        if (request.ContentType?.Contains("application/json", StringComparison.OrdinalIgnoreCase) == true)
+        if ((await CompatBody.LookAsync(request)).IsJson)
         {
             if (await CompatBody.ReadJsonAsync(request) is { ValueKind: JsonValueKind.Object } json)
             {
