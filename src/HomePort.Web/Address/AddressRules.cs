@@ -313,6 +313,11 @@ internal static class AddressRules
             warnings.Add($"HomePort moves to another address. Links in emails, password resets too, lead to {origin} from the moment it's tried.");
         }
 
+        if (byToken && domain is not null && !AddressSnapshot.SameDomain(domain, now.CookieDomain) && !AppAddresses.CookieReaches(now.CookieDomain, domain.Trim().Trim('.').ToLowerInvariant()))
+        {
+            warnings.Add($"The sign-in cookies that HomePort shares would also reach every other name under {domain}, from the moment it's tried.");
+        }
+
         if (origin != now.PortalOrigin && url is not null)
         {
             var oidc = await OidcConfig.LoadAsync(store, cancellationToken);

@@ -532,6 +532,64 @@ public sealed class AddressSettingsTests : IDisposable
         Assert.Null((await RowAsync(factory)).Pending);
     }
 
+    /// <summary>It's the way in for somebody who is locked out, so nothing that waited may undo it.</summary>
+    [Theory]
+    [InlineData("Off")]
+    [InlineData("Testing")]
+    public async Task Reset_https_holds_when_the_row_of_a_waiting_change_can_t_be_read(string tried)
+    {
+        const string Before = """{"state":"On","port":5862,"address":"127.0.0.1"}""";
+        using var factory = SampleFactory(new SampleSetting());
+        await TryOnTopAsync(factory, await AdminAsync(factory));
+        var row = (await RowAsync(factory))!;
+        row.Pending!.Sections.Add(new SectionBefore { Section = HttpsSettings.Section, Json = Before });
+        await factory.UpdateAsync(async db =>
+        {
+            db.Settings.Add(new SettingsSection { Name = HttpsSettings.Section, Json = $$"""{"state":"{{tried}}","port":5862,"address":{{(tried == "Off" ? "null" : "\"127.0.0.1\"")}}}""", Updated = Start.UtcDateTime });
+            await db.SaveChangesAsync(Ct);
+            await new SettingsStore(db, TimeProvider.System).SaveAsync(AddressSettings.Section, row, Ct);
+        });
+        await TickAsync(factory);
+        await DamageAsync(factory, "not json");
+        await TickAsync(factory);
+        Assert.Equal(0, await AdminCommands.RunAsync(AdminCommands.Parse(["reset-https"])!, factory.Services, TextReader.Null, TextWriter.Null));
+
+        await TickAsync(factory);
+        Assert.False(await IsOnAsync());
+        Clock(factory).Advance(AddressSettings.ConfirmWithin);
+        await TickAsync(factory);
+        Assert.False(await IsOnAsync());
+        var saved = HttpsSettings.Parse(await factory.QueryAsync(db => db.Settings.Where(s => s.Name == HttpsSettings.Section).Select(s => s.Json).SingleAsync(Ct)));
+        Assert.Equal((HttpsState.Off, null), (saved!.State, saved.Address));
+        // What the command didn't touch does go back.
+        Assert.Contains("one", await SampleRowAsync(factory), StringComparison.Ordinal);
+        Assert.Equal(["https://dash.example.com"], (await RowAsync(factory)).Saved.FrameAncestors);
+
+        async Task<bool> IsOnAsync()
+        {
+            await using var scope = factory.Services.CreateAsyncScope();
+            return await HttpsSettings.IsOnAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), factory.Services.GetRequiredService<AddressChanges>(), Ct);
+        }
+    }
+
+    [Fact]
+    public async Task Reset_address_holds_when_the_row_of_a_waiting_change_can_t_be_read()
+    {
+        using var factory = SampleFactory(new SampleSetting());
+        await TryOnTopAsync(factory, await AdminAsync(factory));
+        await DamageAsync(factory, "not json");
+        await TickAsync(factory);
+        Assert.Equal(0, await AdminCommands.RunAsync(AdminCommands.Parse(["reset-address"])!, factory.Services, TextReader.Null, TextWriter.Null));
+        Clock(factory).Advance(AddressSettings.ConfirmWithin);
+        await TickAsync(factory);
+        await TickAsync(factory);
+
+        Assert.Empty(Options(factory).FrameAncestors);
+        var row = await RowAsync(factory);
+        Assert.Null(row.Pending);
+        Assert.True(row.Saved.IsEmpty);
+    }
+
     [Fact]
     public async Task Undoing_keeps_what_can_still_be_read_of_a_damaged_row()
     {

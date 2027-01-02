@@ -123,8 +123,9 @@ internal static class DockSites
     /// </summary>
     public static async Task<IReadOnlyList<ReachingCookie>> ReachingCookiesAsync(IServiceProvider services, string appHost, CancellationToken cancellationToken)
     {
-        var domain = services.GetRequiredService<HomePortOptions>().CookieDomain;
-        if (!Covers(domain, appHost))
+        // Also one that comes back when a waiting change is undone.
+        var address = await Address.AddressInForce.ReadAsync(services.GetRequiredService<HomePortDb>(), services.GetRequiredService<HomePortOptions>(), cancellationToken);
+        if (!address.Both.Any(one => Covers(one.CookieDomain, appHost)))
         {
             return [];
         }

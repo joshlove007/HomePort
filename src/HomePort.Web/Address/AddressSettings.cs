@@ -114,6 +114,33 @@ internal enum AddressRowState
 /// <param name="Json">As stored; null when there is no row.</param>
 internal sealed record AddressRow(AddressSettings Settings, string? Json, AddressRowState State);
 
+/// <summary>A change that waits, as HomePort last read it, for when its row can't be read any more.</summary>
+/// <param name="Json">The whole address section.</param>
+/// <param name="Tried">What the change wrote to its other sections (<see cref="PendingAddress.Sections"/>), as stored.</param>
+internal sealed record KnownTrial(string Json, IReadOnlyDictionary<string, string?> Tried);
+
+/// <summary>
+/// The address values as they're saved now, for a decision that stays. What HomePort runs on (<see cref="HomePortOptions.Address"/>)
+/// can be a few seconds behind, and includes a change that may still be undone.
+/// </summary>
+/// <param name="Settled">Without a change that's waiting: what rights go by.</param>
+/// <param name="Tried">With it; the same when none is.</param>
+internal sealed record AddressInForce(AddressSnapshot Settled, AddressSnapshot Tried)
+{
+    public IEnumerable<AddressSnapshot> Both => [Settled, Tried];
+
+    /// <summary>HomePort's own public host, now or when a waiting change ends.</summary>
+    public bool IsPortalHost(string? host) => host is not null && Both.Any(address => address.PortalHost == host);
+
+    public static async Task<AddressInForce> ReadAsync(HomePortDb db, HomePortOptions options, CancellationToken cancellationToken)
+    {
+        var settings = (await AddressSettings.ReadAsync(db, cancellationToken, options.KnownTrial)).Settings;
+        return new(
+            AddressSnapshot.From(options.Compose, new AddressSettings { Saved = settings.Settled }).Snapshot,
+            AddressSnapshot.From(options.Compose, new AddressSettings { Saved = settings.Saved }).Snapshot);
+    }
+}
+
 /// <summary>
 /// Settings section <c>address</c> (Admin &gt; Address and network, docs/deploy.md "Address and network"): one row, so the
 /// values and the change waiting to be confirmed are always saved together. Fields this version doesn't know are kept.
@@ -209,13 +236,28 @@ internal sealed class AddressSettings
     /// The saved section, or an empty one (all Compose values) when there is none or nothing of it can be read: a damaged row
     /// must never keep HomePort from starting. While HomePort runs, <see cref="AddressChanges.ReadAsync"/> is the one to ask.
     /// </summary>
-    /// <param name="waiting">The section as it was last read with a change waiting in it, when there is one.</param>
-    public static async Task<AddressRow> ReadAsync(HomePortDb db, CancellationToken cancellationToken, string? waiting = null)
+    /// <param name="waiting">The change that's known to be waiting, when there is one.</param>
+    public static async Task<AddressRow> ReadAsync(HomePortDb db, CancellationToken cancellationToken, KnownTrial? waiting = null)
     {
         var json = await db.Settings.AsNoTracking().Where(s => s.Name == Section).Select(s => s.Json).FirstOrDefaultAsync(cancellationToken);
         var settings = Parse(json).Settings;
+        if (json is not null && waiting is not null && EndsNoWait(json))
+        {
+            settings = FromKnown(waiting.Json, json);
+            // Only what still holds what the change wrote goes back: the admin command may have changed it since.
+            foreach (var before in settings.Pending?.Sections.ToList() ?? [])
+            {
+                var now = await db.Settings.AsNoTracking().Where(s => s.Name == before.Section).Select(s => s.Json).FirstOrDefaultAsync(cancellationToken);
+                if (waiting.Tried.TryGetValue(before.Section, out var wrote) && wrote != now)
+                {
+                    settings.Pending!.Sections.Remove(before);
+                }
+            }
+
+            return new(settings, json, AddressRowState.DamagedWhileWaiting);
+        }
+
         return json is null ? new(settings, json, AddressRowState.Readable)
-            : waiting is not null && EndsNoWait(json) ? new(FromKnown(waiting, json), json, AddressRowState.DamagedWhileWaiting)
             : new(settings, json, SettingsCheck.CanBeRead(Section, json) ? AddressRowState.Readable : AddressRowState.Damaged);
     }
 

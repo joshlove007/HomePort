@@ -414,15 +414,16 @@ page first, or restores a backup.
 
 **A change is tried, not kept.** It works at once and is undone after two minutes (five once the new address is reached)
 unless an Admin keeps it on the page and confirms it's them. A token can't keep or undo one. That also goes for a change that
-only saves today's Compose values.
+only saves today's Compose values. Rights that go by the address, such as the names a trusted token may use or ask a
+certificate for, go by the settled values, not by a change that's on trial.
 
 - While a change waits, a token's next one is `409` `address.pending`. An Admin can undo it on the page, or save their own
   instead: that undoes the token's first.
 - After a token's change that nobody kept, all tokens wait 10 minutes before the next one: `429` `address.token-pause`, with
   `Retry-After`.
 - **Only an Admin accepts warnings**, such as a trusted network of more than one address. Moving the public address to
-  another host or port is one too, as links in emails lead there at once. So is a cookie domain while HomePort has no
-  public address to check it against. A direct change with one is `422`
+  another host or port is one too, as links in emails lead there at once. So is a cookie domain that reaches
+  more names than today's, or that HomePort has no public address to check against. A direct change with one is `422`
   `address.warnings`, with the `warnings`, and sending `acceptWarnings` is `422` too. Send the same fields as a
   [plan](#plans) with the step `address.update`.
 

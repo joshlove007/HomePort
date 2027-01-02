@@ -47,8 +47,9 @@ internal sealed partial class AddressChanges(
     // What each ITriedSetting has taken over.
     private readonly Dictionary<string, string?> _sections = new(StringComparer.Ordinal);
 
-    // With the section as it was last read, for when it can't be any more.
-    private sealed record WaitingChange(PendingAddress Change, long Seen, string Json);
+    private sealed record WaitingChange(PendingAddress Change, long Seen, KnownTrial Known);
+
+    private void Wait(WaitingChange? change) => (_pending, options.KnownTrial) = (change, change?.Known);
 
     // When this process first saw that a token's change ended without being kept, for the same reason.
     private volatile EndedTrial? _tokenTrial;
@@ -59,7 +60,7 @@ internal sealed partial class AddressChanges(
     /// The saved settings, for everything that asks for them: what they are, and whether they could be read. While a change waits
     /// and they can't be read any more, they are what HomePort last read, so the change is still undone.
     /// </summary>
-    public Task<AddressRow> ReadAsync(HomePortDb db, CancellationToken cancellationToken) => AddressSettings.ReadAsync(db, cancellationToken, _pending?.Json);
+    public Task<AddressRow> ReadAsync(HomePortDb db, CancellationToken cancellationToken) => AddressSettings.ReadAsync(db, cancellationToken, options.KnownTrial);
 
     /// <summary>The values in use changed, or a change was confirmed or undone.</summary>
     public event Action? Changed;
@@ -366,7 +367,7 @@ internal sealed partial class AddressChanges(
             await using (var scope = scopes.CreateAsyncScope())
             {
                 var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
-                (settings, json, state) = await AddressSettings.ReadAsync(db, cancellationToken, waiting?.Json);
+                (settings, json, state) = await AddressSettings.ReadAsync(db, cancellationToken, waiting?.Known);
                 foreach (var setting in tried)
                 {
                     sections.Add(new SectionBefore { Section = setting.Section, Json = await JsonAsync(db, setting.Section, cancellationToken) });
@@ -394,22 +395,25 @@ internal sealed partial class AddressChanges(
 
             if (settings.Pending is { } pending)
             {
-                var last = state == AddressRowState.DamagedWhileWaiting ? waiting!.Json : json!;
+                var seen = waiting?.Change.Id == pending.Id ? waiting : null;
+                var known = state == AddressRowState.DamagedWhileWaiting ? waiting!.Known
+                    : new KnownTrial(json!, sections.Where(now => pending.Sections.Exists(before => before.Section == now.Section))
+                        .ToDictionary(now => now.Section, now => seen?.Known.Tried.TryGetValue(now.Section, out var wrote) == true ? wrote : now.Json, StringComparer.Ordinal));
                 if (pending.Id == _undone || Expired(pending))
                 {
                     // Not brought back while the database still has it; TickAsync writes the undo.
                     _undone = pending.Id;
-                    _pending = new WaitingChange(pending, time.GetTimestamp(), last);
+                    Wait(new WaitingChange(pending, time.GetTimestamp(), known));
                     settings.Undo();
                 }
                 else
                 {
-                    _pending = new WaitingChange(pending, _pending is { } seen && seen.Change.Id == pending.Id ? seen.Seen : time.GetTimestamp(), last);
+                    Wait(new WaitingChange(pending, seen?.Seen ?? time.GetTimestamp(), known));
                 }
             }
             else
             {
-                _pending = null;
+                Wait(null);
             }
 
             await ApplyAsync(settings);
@@ -493,17 +497,17 @@ internal sealed partial class AddressChanges(
 
         await using (var scope = scopes.CreateAsyncScope())
         {
-            await UndoExpiredAsync(scope.ServiceProvider, pending.Id, time.GetUtcNow().UtcDateTime, cancellationToken, waiting.Json);
+            await UndoExpiredAsync(scope.ServiceProvider, pending.Id, time.GetUtcNow().UtcDateTime, cancellationToken, waiting.Known);
         }
 
         // Also puts a confirmation back that won the race for the row.
-        _pending = null;
+        Wait(null);
         await RefreshAsync(cancellationToken);
     }
 
     /// <summary>Writes down that the change <paramref name="id"/> ran out of time, unless it's gone already.</summary>
-    /// <param name="known">The section as it was last read, to go by when it can't be any more.</param>
-    internal static async Task UndoExpiredAsync(IServiceProvider services, string id, DateTime now, CancellationToken cancellationToken, string? known = null)
+    /// <param name="known">The change as it was last read, to go by when it can't be any more.</param>
+    internal static async Task UndoExpiredAsync(IServiceProvider services, string id, DateTime now, CancellationToken cancellationToken, KnownTrial? known = null)
     {
         var db = services.GetRequiredService<HomePortDb>();
         await AdminWrite.RunUpkeepAsync(db, async () =>

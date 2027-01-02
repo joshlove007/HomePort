@@ -8,6 +8,7 @@ using HomePort.Web.AdminApi;
 using HomePort.Web.ApiTokens;
 using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
+using HomePort.Web.Gate.Proxy;
 using HomePort.Web.Hosting;
 using HomePort.Web.Plans;
 using HomePort.Web.SecurityAlerts;
@@ -597,6 +598,98 @@ public sealed class AddressApiTests : IDisposable
         Assert.Equal((HttpStatusCode.UnprocessableEntity, "address.warnings"), (change.StatusCode, await CodeAsync(change)));
         Assert.Null((await RowAsync()).Pending);
     }
+
+    [Fact]
+    public async Task An_admin_s_change_is_tried_when_homeport_still_runs_on_the_same_values()
+    {
+        var owner = await OwnerAsync();
+        await StoreAsync("""{"saved":{"publicUrl":"https://moved.example.com"}}""");
+        await _factory.Services.GetRequiredService<AddressChanges>().RefreshAsync(Ct);
+        await StoreAsync("""{"saved":{}}""");
+
+        await TryAsync(owner, new AddressValues { PublicUrl = "https://moved.example.com" });
+        Assert.Equal("https://portal.example.com", (await RowAsync()).Pending!.OldPublicUrl);
+    }
+
+    /// <summary>A name that's only on trial gives nobody anything that would stay.</summary>
+    [Fact]
+    public async Task Rights_go_by_the_settled_values()
+    {
+        StartAgain(("HomePort:PublicUrl", "https://portal.example.com"));
+        var owner = await OwnerAsync();
+        var (trusted, _) = await TokenAsync(owner, ApiToken.KindService, [AgentScopes.Read, AgentScopes.ConfigPlan, AgentScopes.GateRead, AgentScopes.GateWrite, AgentScopes.CertificatesWrite],
+            token => (token.TrustedSince, token.OwnerScope) = (DateTime.UtcNow, "rigging"));
+        await TryAsync(owner, new AddressValues { CookieDomain = ".example.com", AdditionalHosts = ["tried.portal.example.com"] });
+
+        foreach (var host in new[] { "other.example.com", "tried.portal.example.com" })
+        {
+            using var refused = await ImportAsync(trusted, host);
+            Assert.Equal((HttpStatusCode.Forbidden, "auth.high-risk"), (refused.StatusCode, await CodeAsync(refused)));
+        }
+
+        using var certificate = await SendAsync(HttpMethod.Post, trusted, """{"id":"c1","names":["other.example.com"],"newKey":false}""", path: "/api/admin/v1/certificates/requests");
+        Assert.Equal("certificates.name-not-allowed", await CodeAsync(certificate));
+        using var own = await ImportAsync(trusted, "app.portal.example.com");
+        Assert.True(own.IsSuccessStatusCode, await own.Content.ReadAsStringAsync(Ct));
+
+        // Once an Admin keeps it, it counts.
+        Assert.Null(await ChangeAsync((changes, call, pending) => changes.ConfirmAsync(call, pending, Ct), await AdminAsync(owner)));
+        using var kept = await ImportAsync(trusted, "other.example.com");
+        Assert.Equal(HttpStatusCode.OK, kept.StatusCode);
+    }
+
+    [Fact]
+    public async Task HomePort_s_address_before_and_after_a_waiting_change_is_never_an_app_s()
+    {
+        var owner = await OwnerAsync();
+        var (token, _) = await TokenAsync(owner, ApiToken.KindScript, [AgentScopes.Read, AgentScopes.GateRead, AgentScopes.GateWrite, AgentScopes.AdminHigh]);
+        await TryAsync(owner, new AddressValues { PublicUrl = "https://moved.example.com" });
+        foreach (var host in new[] { "portal.example.com", "moved.example.com" })
+        {
+            using var refused = await ImportAsync(token, host);
+            Assert.Contains("HomePort's own host", (await refused.Content.ReadAsStringAsync(Ct)).Replace("\\u0027", "'", StringComparison.Ordinal), StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task The_gate_needs_an_address_that_stays()
+    {
+        StartAgain();
+        var owner = await OwnerAsync();
+        await TryAsync(owner, new AddressValues { PublicUrl = "https://portal.example.com" });
+        Assert.Contains("PublicUrl", (await TurnOnAsync())?.Message, StringComparison.Ordinal);
+        Assert.Null(await ChangeAsync((changes, call, pending) => changes.ConfirmAsync(call, pending, Ct), await AdminAsync(owner)));
+        Assert.Null(await TurnOnAsync());
+
+        async Task<AdminError?> TurnOnAsync() => await ChangeAsync((_, call, _) =>
+            GateAdmin.SaveSettingsAsync(call.Db, call.Caller, call.Time, Options, true, null, _ => Task.FromResult<AdminError?>(null)), await AdminAsync(owner));
+    }
+
+    [Theory]
+    [InlineData(".example.com", ".portal.example.com", false)]
+    [InlineData(".portal.example.com", ".example.com", true)]
+    [InlineData(null, ".portal.example.com", true)]
+    public async Task A_cookie_domain_that_reaches_more_names_needs_an_admin(string? now, string next, bool warns)
+    {
+        StartAgain([("HomePort:PublicUrl", "https://portal.example.com"), .. now is null ? Array.Empty<(string, string)>() : [("HomePort:CookieDomain", now)]]);
+        var (token, _) = await TokenAsync(await OwnerAsync(), ApiToken.KindScript, Direct);
+        using var change = await PatchAsync(token, $$"""{"cookieDomain":"{{next}}"}""");
+        Assert.Equal(warns ? HttpStatusCode.UnprocessableEntity : HttpStatusCode.OK, change.StatusCode);
+        if (warns)
+        {
+            Assert.Equal("address.warnings", await CodeAsync(change));
+        }
+    }
+
+    private async Task TryAsync(User owner, AddressValues values)
+    {
+        var edit = new AddressEdit(values, new HashSet<string>(), KeepOldHost: false, AcceptWarnings: true);
+        Assert.Null(await ChangeAsync(async (changes, call, _) => (await changes.SaveAsync(call, edit, "portal.example.com", null, Ct)).Error, await AdminAsync(owner)));
+        Assert.NotNull((await RowAsync()).Pending);
+    }
+
+    private Task<HttpResponseMessage> ImportAsync(string token, string host) => SendAsync(HttpMethod.Post, token,
+        $$"""{"format":"homeport-gate/1.1","apps":[{"host":"{{host}}","upstream":"http://192.168.0.30:8096","mode":"open"}]}""", path: "/api/admin/v1/gate/import?preview=false");
 
     [Fact]
     public async Task A_plan_that_only_saves_today_s_values_is_tried_too()

@@ -209,7 +209,7 @@ internal static class HttpsAdmin
     public static async Task<bool> ResetAsync(AdminCall call, CancellationToken cancellationToken)
     {
         var store = call.Services.GetRequiredService<SettingsStore>();
-        var (addresses, _, _) = await AddressSettings.ReadAsync(call.Db, cancellationToken);
+        var (addresses, _, state) = await AddressSettings.ReadAsync(call.Db, cancellationToken);
         var waiting = addresses.Pending?.Sections.Exists(section => section.Section == HttpsSettings.Section) == true;
         if (waiting)
         {
@@ -219,13 +219,14 @@ internal static class HttpsAdmin
         }
 
         var saved = HttpsSettings.Parse((await call.Db.Settings.FindAsync([HttpsSettings.Section], cancellationToken))?.Json);
-        if (saved is { State: HttpsState.Off, Address: null } && !waiting)
+        // With a damaged row nobody can tell here whether a change waits that would bring https back.
+        if (saved is { State: HttpsState.Off, Address: null } && !waiting && state == AddressRowState.Readable)
         {
             return false;
         }
 
         saved ??= new HttpsSettings();
-        (saved.State, saved.Address) = (HttpsState.Off, null);
+        (saved.State, saved.Address, saved.ResetAt) = (HttpsState.Off, null, call.Now);
         await store.SaveAsync(HttpsSettings.Section, saved, cancellationToken);
         AdminAudit.Add(call, ResetAction, "HomePort's own HTTPS off, and its http port open on every address again");
         await call.Db.SaveChangesAsync(cancellationToken);

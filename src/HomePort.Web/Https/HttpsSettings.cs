@@ -54,6 +54,9 @@ internal sealed class HttpsSettings
     /// </summary>
     public List<string>? Tunnels { get; set; }
 
+    /// <summary>When the <c>admin</c> command turned it off: so what's saved differs from a change that was waiting, which can't undo it then.</summary>
+    public DateTime? ResetAt { get; set; }
+
     /// <summary>Fields a later version adds.</summary>
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? Other { get; set; }
