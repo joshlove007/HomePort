@@ -175,6 +175,9 @@
     private ITimer? _clock;
     private ElementReference _keepForm;
 
+    // While the box asks for a second step to keep this change.
+    private (string Id, CancellationTokenSource Gone)? _keeping;
+
     // Without a public address HomePort can't tell which names are its own.
     private (string Label, string Help) UnknownWords => (Options.Address.PortalHost is null ? UnknownHostAnswer.Allow : Options.UnknownHosts) switch
     {
@@ -258,6 +261,11 @@
             await ReadSettingsAsync();
         }
 
+        if (_keeping is { } keeping && _settings?.Pending?.Id != keeping.Id)
+        {
+            await keeping.Gone.CancelAsync();
+        }
+
         StateHasChanged();
     });
 
@@ -307,6 +315,8 @@
 
         _busy = true;
         _result = null;
+        using var gone = new CancellationTokenSource();
+        _keeping = (id, gone);
         try
         {
             var error = await ConfirmBox.RunAsync(Dialogs, async () =>
@@ -314,17 +324,18 @@
                 await using var scope = Scopes.CreateAsyncScope();
                 return await SignInProof.RequireAndKeepAsync(AdminCall.ForPage(scope.ServiceProvider, Caller), ConfirmGroup.Addresses, null,
                     SignInProof.SettingsPurpose, CancellationToken.None, ConfirmNeed.SecondStep, justNow: true);
-            }, "This keeps the settings that a script changed.");
-            if (error is not null)
-            {
-                Snackbar.Add(error.Message, Severity.Error);
-                return;
-            }
+            }, "This keeps the settings that a script changed.", gone.Token);
 
-            // Undone while the box was open. Another one that came instead is something else to look at.
+            // Undone while the box was open, which closed it. Another one that came instead is something else to look at.
             if (_settings?.Pending?.Id != id)
             {
                 Snackbar.Add(ResultWords("expired"), Severity.Warning);
+                return;
+            }
+
+            if (error is not null)
+            {
+                Snackbar.Add(error.Message, Severity.Error);
                 return;
             }
 
@@ -337,6 +348,7 @@
         }
         finally
         {
+            _keeping = null;
             _busy = false;
         }
     }

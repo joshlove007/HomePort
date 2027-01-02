@@ -6,6 +6,7 @@ using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.AdminApi;
 using HomePort.Web.Auth;
+using HomePort.Web.Backups;
 using HomePort.Web.Gate;
 using HomePort.Web.Gate.Proxy;
 using HomePort.Web.Hosting;
@@ -90,7 +91,8 @@ internal static class AddressEndpoints
             .RequireAdminApi(AgentScopes.Read, GroupLevels.Admin)
             .WithName("address.get")
             .WithSummary("Read HomePort's address and network settings, where each value comes from, and a change waiting to be confirmed")
-            .Produces<AddressView>();
+            .Produces<AddressView>()
+            .ProducesProblem(StatusCodes.Status409Conflict);
         address.MapPatch("", PatchAsync)
             .RequireAdminApi(AgentScopes.AddressWrite, GroupLevels.Admin, AdminRisk.High)
             .WithName("address.update")
@@ -191,9 +193,21 @@ internal static class AddressEndpoints
 
     private static async Task<IResult> GetAsync(AdminCall call, CancellationToken cancellationToken)
     {
-        var view = await ViewAsync(call, cancellationToken);
-        return ETags.With(TypedResults.Ok(view), ETags.For(view));
+        try
+        {
+            var view = await ViewAsync(call, cancellationToken);
+            return ETags.With(TypedResults.Ok(view), ETags.For(view));
+        }
+        catch (JsonException)
+        {
+            return Unreadable.ToProblem();
+        }
     }
+
+    /// <summary>For a damaged section: nothing it holds is shown as if it were the Compose values, and no token writes over it.</summary>
+    private static readonly AdminError Unreadable = new(StatusCodes.Status409Conflict,
+        "The saved address and network settings can't be read. An Admin sets them up again on the Address and network page first, or restores a backup from when they could.",
+        Code: "settings.unreadable");
 
     private static async Task<IResult> PatchAsync(
         AdminCall call, HttpRequest request, AddressChanges changes, [FromHeader(Name = "If-Match")] string? ifMatch, CancellationToken cancellationToken)
@@ -231,9 +245,24 @@ internal static class AddressEndpoints
         AddressCheck? check = null;
         var error = await AdminWrite.RunAsync(call.Db, async () =>
         {
-            if ((await SignInChanges.CheckOwnerAsync(call, cancellationToken, What) ?? ETags.Mismatch(ETags.For(await ViewAsync(call, cancellationToken)), ifMatch)) is { } refused)
+            if (await SignInChanges.CheckOwnerAsync(call, cancellationToken, What) is { } refused)
             {
                 return refused;
+            }
+
+            string current;
+            try
+            {
+                current = ETags.For(await ViewAsync(call, cancellationToken));
+            }
+            catch (JsonException)
+            {
+                return Unreadable;
+            }
+
+            if (ETags.Mismatch(current, ifMatch) is { } changed)
+            {
+                return changed;
             }
 
             (var refusal, check) = await changes.SaveAsync(call, edit, requestHost: null, code: null, cancellationToken);
@@ -323,10 +352,16 @@ internal static class AddressEndpoints
         static AdminError Invalid(string message) => new(StatusCodes.Status422UnprocessableEntity, message, Code: "validation");
     }
 
+    /// <exception cref="JsonException">What's saved can't be read (<see cref="SettingsCheck.CanBeRead"/>).</exception>
     internal static async Task<AddressView> ViewAsync(AdminCall call, CancellationToken cancellationToken)
     {
         var compose = call.Services.GetRequiredService<HomePortOptions>().Compose;
-        var (settings, _, _) = await AddressSettings.ReadAsync(call.Db, cancellationToken);
+        var (settings, json, _) = await AddressSettings.ReadAsync(call.Db, cancellationToken);
+        if (json is not null && !SettingsCheck.CanBeRead(AddressSettings.Section, json))
+        {
+            throw new JsonException("The address settings can't be read.");
+        }
+
         var saved = settings.Saved;
         return new AddressView(
             View(saved.PublicUrl, compose.PublicUrl), View(saved.TrustedProxyNetworks, compose.TrustedProxyNetworks), View(saved.FrameAncestors, compose.FrameAncestors),

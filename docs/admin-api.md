@@ -409,6 +409,9 @@ hp_curl -s https://homeport.example.com/api/admin/v1/address -X PATCH -H "Conten
   --data '{ "frameAncestors": ["https://dashboard.example.com"] }'
 ```
 
+Saved settings that can't be read are `409` `settings.unreadable`, for both and for a plan. An Admin sets them up again on the
+page first, or restores a backup.
+
 **A change is tried, not kept.** It works at once and is undone after two minutes (five once the new address is reached)
 unless an Admin keeps it on the page and confirms it's them. A token can't keep or undo one. That also goes for a change that
 only saves today's Compose values.

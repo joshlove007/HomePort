@@ -31,6 +31,14 @@ internal sealed class AddressValues
     /// <summary>A copy that can be changed on its own (the lists are replaced, never edited).</summary>
     public AddressValues Copy() => (AddressValues)MemberwiseClone();
 
+    /// <summary>A null in a stored list says nothing, and would stay in the way of every later change.</summary>
+    internal void DropNulls()
+    {
+        TrustedProxyNetworks?.RemoveAll(entry => entry is null);
+        FrameAncestors?.RemoveAll(entry => entry is null);
+        AdditionalHosts?.RemoveAll(entry => entry is null);
+    }
+
     /// <summary>These values, with <paramref name="compose"/> where one isn't set here.</summary>
     public AddressValues Over(AddressValues compose) => new()
     {
@@ -201,12 +209,15 @@ internal sealed class AddressSettings
         {
             var settings = (AddressSettings?)SettingsStore.Deserialize(json, typeof(AddressSettings)) ?? new AddressSettings();
             settings.Saved ??= new AddressValues();
-            settings.FormerCookieDomains ??= [];
+            settings.Saved.DropNulls();
+            settings.FormerCookieDomains = [.. (settings.FormerCookieDomains ?? []).Where(domain => domain is not null)];
             settings.FormerHttp = [.. (settings.FormerHttp ?? []).Where(former => former?.Host is not null)];
             if (settings.Pending is { } pending)
             {
-                pending.OldHosts ??= [];
-                pending.Sections ??= [];
+                pending.Previous ??= new AddressValues();
+                pending.Previous.DropNulls();
+                pending.OldHosts = [.. (pending.OldHosts ?? []).Where(host => host is not null)];
+                pending.Sections = [.. (pending.Sections ?? []).Where(section => section?.Section is not null)];
             }
 
             return (settings, true);

@@ -501,6 +501,47 @@ public sealed class AddressApiTests : IDisposable
         Assert.Contains("API token 'address'", await _factory.QueryAsync(db => db.AuditLog.Where(a => a.Action == AddressChanges.UndoAction).OrderBy(a => a.Id).Select(a => a.Detail).FirstAsync(Ct)), StringComparison.Ordinal);
     }
 
+    /// <summary>Never shown as if nothing were saved, and never written over by a token, alone or in a plan.</summary>
+    [Theory]
+    [InlineData("""{"saved":7}""")]
+    [InlineData("""{"saved":null}""")]
+    [InlineData("""{"saved":{"frameAncestors":[null]}}""")]
+    [InlineData("""{"saved":{"trustedProxyNetworks":[null],"additionalHosts":[null]},"formerCookieDomains":[null]}""")]
+    [InlineData("not json")]
+    public async Task Saved_settings_that_can_t_be_read_are_answered_as_that(string damaged)
+    {
+        var owner = await OwnerAsync();
+        var (token, _) = await TokenAsync(owner, ApiToken.KindScript, Direct);
+        var (agent, _) = await TokenAsync(owner, ApiToken.KindAgent, [AgentScopes.Read, AgentScopes.ConfigPlan]);
+        using var made = await PlanAsync(agent, Frames);
+        Assert.Equal(HttpStatusCode.Created, made.StatusCode);
+        var plan = (await JsonAsync(made)).GetProperty("id").GetString()!;
+        using var read = await SendAsync(HttpMethod.Get, token);
+        var etag = read.Headers.ETag!.ToString();
+        await StoreAsync(damaged);
+
+        using var unreadable = await SendAsync(HttpMethod.Get, token);
+        using var change = await SendAsync(HttpMethod.Patch, token, Frames, etag);
+        using var planned = await PlanAsync(agent, Frames);
+        foreach (var response in new[] { unreadable, change, planned })
+        {
+            Assert.Equal((HttpStatusCode.Conflict, "settings.unreadable"), (response.StatusCode, await CodeAsync(response)));
+        }
+
+        var approved = await ApproveAsync(await AdminAsync(owner), plan, null);
+        Assert.False(approved.Applied);
+        Assert.Contains(PlanRunner.UnreadableSettings.Message, approved.Message, StringComparison.Ordinal);
+        Assert.Equal(damaged, await StoredAsync());
+        Assert.Empty(Options.FrameAncestors);
+
+        // An Admin sets them up again on the page.
+        Assert.Null(await ChangeAsync(async (changes, call, _) =>
+            (await changes.SaveAsync(call, new AddressEdit(new AddressValues { FrameAncestors = ["https://b.example.com"] }, new HashSet<string>(), true, AcceptWarnings: true), null, null, Ct)).Error,
+            await AdminAsync(owner)));
+        using var again = await SendAsync(HttpMethod.Get, token);
+        Assert.Equal(HttpStatusCode.OK, again.StatusCode);
+    }
+
     [Fact]
     public async Task A_plan_changes_the_address_alone_and_only_for_an_admin_s_token_that_reads()
     {
@@ -763,6 +804,15 @@ public sealed class AddressApiTests : IDisposable
         await changes.RefreshAsync(Ct);
         return error;
     }
+
+    private Task StoreAsync(string json) => _factory.UpdateAsync(async db =>
+    {
+        await db.Settings.Where(s => s.Name == AddressSettings.Section).ExecuteDeleteAsync(Ct);
+        db.Settings.Add(new SettingsSection { Name = AddressSettings.Section, Json = json, Updated = DateTime.UtcNow });
+        await db.SaveChangesAsync(Ct);
+    });
+
+    private Task<string> StoredAsync() => _factory.QueryAsync(db => db.Settings.Where(s => s.Name == AddressSettings.Section).Select(s => s.Json).SingleAsync(Ct));
 
     private async Task<AddressSettings> RowAsync()
     {
