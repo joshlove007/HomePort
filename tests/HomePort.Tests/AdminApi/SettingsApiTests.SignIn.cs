@@ -1063,14 +1063,14 @@ public sealed partial class SettingsApiTests
     [InlineData("""{"enabled":false}""", """{"enabled":true,"giveAdminRights":true,"changesWhoSignsIn":true}""", true)]
     [InlineData("""{"mode":"internal"}""", """{"mode":"both","giveAdminRights":true,"changesWhoSignsIn":true}""", false)]
     [InlineData("""{"mode":"internal"}""", """{"mode":"both","giveAdminRights":true,"changesWhoSignsIn":true}""", true)]
-    public async Task Another_directory_server_set_while_the_directory_is_off_alerts_when_it_is_used(string off, string on, bool byAnotherAfterARestart)
+    public async Task Another_part_of_the_directory_set_while_it_is_off_alerts_when_it_is_used(string off, string on, bool byAnotherAfterARestart)
     {
         var (first, firstId, _) = await SignInTokenAsync(high: true);
         var (second, secondId, _) = await SignInTokenAsync(high: true);
         var alerts = new TokenAlerts(this, [firstId, secondId]);
         Assert.Single(await alerts.ChangeAsync("directory", first, DirectorySetUp));
         Assert.Empty(await alerts.ChangeAsync("directory", first, off));
-        await alerts.ChangeAsync("directory", first, """{"hosts":["ldaps://other.example.com"],"bindPassword":"made-up"}""");
+        Assert.Empty(await alerts.ChangeAsync("directory", first, """{"baseDn":"dc=other,dc=example,dc=com"}"""));
 
         // Whoever turns it on, and after a restart too.
         if (byAnotherAfterARestart)
@@ -1083,16 +1083,16 @@ public sealed partial class SettingsApiTests
         }
 
         var used = Assert.Single(await alerts.ChangeAsync("directory", second, on));
-        Assert.Contains("directory hosts", used.Text, StringComparison.Ordinal);
+        Assert.Contains("directory baseDn", used.Text, StringComparison.Ordinal);
         Assert.DoesNotContain("#", used.Text, StringComparison.Ordinal);
 
         // As it is now has alerted, so off and on again says nothing new.
         Assert.Empty(await alerts.ChangeAsync("directory", second, off));
         Assert.Empty(await alerts.ChangeAsync("directory", second, on));
 
-        // A change of something else names nothing either, and a server changed back while it's used does alert.
+        // A change of something else names nothing either, and another server while it's used does alert.
         Assert.DoesNotContain("directory", Assert.Single(await alerts.ChangeAsync("sign-in", first, """{"maxLoginAttempts":20}""")).Text, StringComparison.Ordinal);
-        Assert.Contains("directory hosts", Assert.Single(await alerts.ChangeAsync("directory", first, """{"hosts":["ldaps://dc.example.com"],"bindPassword":"made-up","giveAdminRights":true,"changesWhoSignsIn":true}""")).Text, StringComparison.Ordinal);
+        Assert.Contains("directory hosts", Assert.Single(await alerts.ChangeAsync("directory", first, """{"hosts":["ldaps://other.example.com"],"bindPassword":"made-up","giveAdminRights":true,"changesWhoSignsIn":true}""")).Text, StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -1162,7 +1162,12 @@ public sealed partial class SettingsApiTests
                     Assert.True(sent.Count == 1 || (sent.Count == 0 && others.Select(TokenFields.KindOf).All(after.Contains)), $"seed {seed}, step {step}: {string.Join(", ", others)}");
                 }
 
-                if (sent.Count > 0)
+                if (sent.Count > 0 && !used && !fields.Exists(field => TokenFields.PartOf(field.Name) is not null))
+                {
+                    // Only another secret while the directory is off: the rest is still to be told once it's used.
+                    alertsOf[token].AddRange(sent);
+                }
+                else if (sent.Count > 0)
                 {
                     Assert.All(others, name => Assert.Contains(name, sent[0].Text, StringComparison.Ordinal));
                     (directoryThen, groupsThen) = (directory, groups);
@@ -1360,8 +1365,8 @@ public sealed partial class SettingsApiTests
             ("API key", await OfAsync(Entry(AuditAlerts.ApiKeyAction, "x", "first")), await OfAsync(Entry(AuditAlerts.ApiKeyAction, "x", "second")), ["second"]),
             ("gate", AuditAlerts.GateOff(Entry("gate.proxy", "x", "first"), now), AuditAlerts.GateOff(Entry("gate.proxy", "x", "second"), now), ["second"]),
             ("tls", AuditAlerts.TlsWeakened("Directory", now, "ldap", Entry("x", "x", "first")), AuditAlerts.TlsWeakened("Directory", now, "ldap", Entry("x", "x", "second")), ["Directory", "second"]),
-            ("new admin", await AuditAlerts.NewAdminAsync(db, admin.Id, admin.Username, GroupLevels.CoAdmin, "first", now, null, Cancel),
-                await AuditAlerts.NewAdminAsync(db, admin.Id, admin.Username, GroupLevels.Admin, "second", now, null, Cancel), ["summary-admin as an Admin", "second"]),
+            ("new admin", (await AuditAlerts.NewAdminAsync(db, admin.Id, admin.Username, GroupLevels.CoAdmin, "first", now, null, Cancel)).Alert,
+                (await AuditAlerts.NewAdminAsync(db, admin.Id, admin.Username, GroupLevels.Admin, "second", now, null, Cancel)).Alert, ["summary-admin as an Admin", "second"]),
         ];
 
         foreach (var (what, first, held, names) in pairs)

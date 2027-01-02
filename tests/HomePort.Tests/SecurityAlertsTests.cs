@@ -2004,7 +2004,7 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
     [InlineData("user.delete", "User 99998 '{1}'", "Another account with this user name was deleted on ", true)]
     public async Task What_waits_in_the_next_batch_is_told_once_with_the_new_admin(string action, string detail, string says, bool restart)
     {
-        await UseSettingsAsync();
+        await UseWebhookAsync();
         var user = await AddAheadOfItsEntriesAsync();
         await AuditAsync(action, string.Format(System.Globalization.CultureInfo.InvariantCulture, detail, user.Id, user.Username), action == "user.2fa.off" ? user : null);
         await AuditAsync("user.update", $"User {user.Id} '{user.Username}': password, group 1 to 0, from Organizr", null);
@@ -2029,6 +2029,35 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
             // The watcher the other tests share reads on from where it was.
             await ScanAsync();
         }
+    }
+
+    /// <summary>With no channel nobody is told, so a reset the next look comes to alerts once there is one. What was read long before doesn't.</summary>
+    [Fact]
+    public async Task A_reset_named_while_no_channel_was_on_is_told_by_itself_and_older_ones_are_not()
+    {
+        await UseSettingsAsync();
+        var old = await Factory.AddUserAsync("alerts-no-channel", GroupLevels.Admin);
+        await ScanAsync();
+        for (var day = 0; day < 5; day++)
+        {
+            await AuditAsync("user.password-reset", $"User {old.Id} 'alerts-no-channel'", null);
+            await ScanAsync();
+            _fixture.Clock.Advance(TimeSpan.FromDays(1));
+        }
+
+        var user = await AddAheadOfItsEntriesAsync();
+        await AuditAsync("user.update", $"User {user.Id} '{user.Username}': password, group 1 to 0, from Organizr", null);
+        using var sender = ActivatorUtilities.CreateInstance<SecurityAlertSender>(Factory.Services);
+        using var watcher = ActivatorUtilities.CreateInstance<SecurityAlertWatcher>(Factory.Services, new SecurityAlertThrottle(), sender);
+        Assert.Single(await watcher.ScanAsync(Ct), a => a.Title == $"{user.Username} is now an Admin");
+        Assert.Empty(SecurityAlertState.Load(Path.Combine(Factory.DataPath, SecurityAlertState.FileName))!.ToldResets);
+
+        await UseWebhookAsync();
+        var raised = await watcher.ScanAsync(Ct);
+        Assert.Single(raised, a => a.Title == $"Password set again for admin {user.Username}");
+        Assert.DoesNotContain(raised, a => a.Account == old.Username);
+        await ScanAsync();
+        await ScanAsync();
     }
 
     [Fact]

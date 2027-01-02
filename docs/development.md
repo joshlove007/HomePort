@@ -1659,7 +1659,7 @@ trailing slash aside) and query exactly: `SecurityAlertNetwork.SameServer`).
   only dropped once the backlog is read; at a start, every one before the cursor still within the window is counted
   again (read in pages), so failures either side of a restart add up. While it works through a backlog (batches of 500), the
   throttle's windows end by the time of the entries read so far, and by the clock once caught up.
-- **Events**: a new Admin or Co-Admin (naming a new email address, a linked sign-in, a password or second-step reset, a second step they turned off themselves, or a deleted account of the same name from the last 30 days: `AdminHistory`; the resets it names don't alert again when their entries are read later); N failed sign-ins (`signin.failed`) for one account or from one address within
+- **Events**: a new Admin or Co-Admin (naming a new email address, a linked sign-in, a password or second-step reset, a second step they turned off themselves, or a deleted account of the same name from the last 30 days: `AdminHistory`; once it's queued for a channel, the resets it names don't alert again when their entries are read later); N failed sign-ins (`signin.failed`) for one account or from one address within
   a window, and every lockout (`signin.blocked`, written by the sign-in for the key the failure locked: an account's
   entry names it and says `locked=account`, an address's names no account and says `locked=address`, and is alerted
   and throttled by the address); an Admin's sign-in (`signin.ok`, `signin.oidc`, whose entry names the session it

@@ -164,8 +164,8 @@ internal sealed partial class SecurityAlertWatcher(
                 raised = [.. raised.OrderByDescending(SecurityAlertSender.IsUrgent)];
                 foreach (var alert in raised)
                 {
-                    // One the throttle held back or that found no place hasn't told anybody: its resets then alert by themselves.
-                    if ((!settings.AnyChannel || sender.TryQueue(alert)) && named.TryGetValue(alert.Id, out var resets))
+                    // One the throttle held back, that found no place or that had no channel hasn't told anybody: its resets then alert by themselves.
+                    if (settings.AnyChannel && sender.TryQueue(alert) && named.TryGetValue(alert.Id, out var resets))
                     {
                         state.ToldResets.AddRange(resets);
                     }
