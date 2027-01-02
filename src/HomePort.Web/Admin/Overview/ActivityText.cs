@@ -19,6 +19,7 @@ internal static partial class ActivityText
         [Auth.LocalAccount.WrongCodeAction] = "typed the right password but a wrong code",
         [Auth.LocalAccount.DeletedAction] = "deleted the Local account",
         [Auth.LocalAccount.RenewedAction] = "set up the Local account again",
+        [Auth.LocalAccount.PasswordAction] = "changed the Local account's password",
         ["signin.blocked"] = "was locked out after failed sign-ins",
         ["signin.background"] = "changed the sign-in background",
         ["signin.directory-refused"] = "was refused by the directory",
