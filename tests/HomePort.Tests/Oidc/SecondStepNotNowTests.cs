@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using HomePort.Data;
 using HomePort.Web.Admin;
@@ -181,19 +182,34 @@ public sealed class SecondStepNotNowTests : IDisposable
         var user = await AtOtherAddressesAsync(providers);
         var session = await SessionAsync(user);
         _test.Idp.DiscoveryHangs = true;
-        var clock = System.Diagnostics.Stopwatch.StartNew();
         Assert.All(await OffersAsync(user, session), offer => Assert.True(offer is { Password: false, Providers.Count: 0, NotNow.Count: 3 }, $"{offer}"));
 
-        // All of that is one wait: one after the other would be three, and another three for each look.
-        Assert.InRange(clock.Elapsed, StepUp.AskLimit - TimeSpan.FromSeconds(0.5), 2 * StepUp.AskLimit);
+        // Each was asked once, by the first look only.
         Assert.Equal(3, _test.Idp.DiscoveryRequests);
+        var silent = NotedAsSilent();
+        Assert.True(silent == 3, $"{silent} providers were noted as not having answered in time, and it should be all 3.");
 
-        // A save asks again at once. Here every section is saved again with it.
+        // A save asks again at once. Here every section is saved again with it. None of them answers before all three are asked.
         _test.Idp.DiscoveryHangs = false;
+        _test.Idp.AnswerDiscoveryTogether(3);
         await SaveAsync("generic", p => p.DiscoveryUrl = "https://generic.example.com/.well-known/openid-configuration", DateTime.UtcNow.AddMinutes(-30));
         await OffersAsync(user, session);
+        AssertAskedTogether();
         Assert.Equal(6, _test.Idp.DiscoveryRequests);
     }
+
+    // One after the other, the last one waits for the limit of each before it. Together they're milliseconds apart, also on a
+    // busy machine. The half second is for a timer that's a little early.
+    private void AssertAskedTogether()
+    {
+        var apart = _test.Idp.DiscoveryApart;
+        Assert.True(apart is not null, $"The providers weren't all asked: the fake provider got {_test.Idp.DiscoveryRequests} requests for a discovery document in this test.");
+        Assert.True(apart < StepUp.AskLimit - TimeSpan.FromSeconds(0.5),
+            $"The providers were asked one after the other: the last one {apart.Value.TotalSeconds:0.0} s after the first, and the limit for all of them together is {StepUp.AskLimit.TotalSeconds:0} s.");
+    }
+
+    // How many providers the cache has as not having answered in time.
+    private int NotedAsSilent() => ((MemoryCache)_test.App.Services.GetRequiredService<IMemoryCache>()).Keys.OfType<(string, string, DateTime)>().Count();
 
     /// <summary>Both answer after the limit, while the first is still being decided about.</summary>
     [Fact]
@@ -207,7 +223,7 @@ public sealed class SecondStepNotNowTests : IDisposable
         _test.Reads.Before = _ =>
         {
             // Only once both are noted as silent, which is right after the answers were taken: other reads go on during the wait.
-            var late = ((MemoryCache)cache).Keys.OfType<(string, string, DateTime)>().Count() == providers.Length;
+            var late = NotedAsSilent() == providers.Length;
             foreach (var provider in late ? providers : [])
             {
                 cache.Set(OidcHttp.DiscoveryKey($"https://{provider}.example.com/.well-known/openid-configuration"), JsonSerializer.Deserialize<OidcDiscovery>(Whole.Replace("ISSUER", $"https://{provider}.example.com/realm", StringComparison.Ordinal))!);
@@ -297,17 +313,32 @@ public sealed class SecondStepNotNowTests : IDisposable
         await using var scope = _test.App.Services.CreateAsyncScope();
         var caller = new CurrentUser(user.Id, user.Username, user.GroupId, session);
 
-        _test.Idp.DiscoveryHangs = true;
-        var clock = System.Diagnostics.Stopwatch.StartNew();
-        await SignInProof.OfferAsync(scope.ServiceProvider, caller, Ct);
-        Assert.InRange(clock.Elapsed, StepUp.AskLimit - TimeSpan.FromSeconds(0.5), 1.8 * StepUp.AskLimit);
+        // Neither answers before both are asked, and not for half the limit: an offer that's there by then didn't wait for them.
+        // One that waits only comes without them once the limit is over, so how long it took tells that apart on a slow machine.
+        var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _test.Idp.AnswerDiscoveryTogether(2, hold.Task);
+        var started = Stopwatch.GetTimestamp();
+        var offer = SignInProof.OfferAsync(scope.ServiceProvider, caller, Ct);
+        await Task.WhenAny(offer, Task.Delay(StepUp.AskLimit / 2, Ct));
+        var early = offer.IsCompleted && Stopwatch.GetElapsedTime(started) < StepUp.AskLimit - TimeSpan.FromSeconds(0.5);
+        hold.SetResult();
+        await offer;
+        Assert.False(early, "The offer was there before any provider had answered and before the limit was over: it didn't wait for them.");
+        AssertAskedTogether();
         Assert.Equal(2, _test.Idp.DiscoveryRequests);
 
-        // Once they answer, the one without a second step still isn't one.
-        _test.Idp.DiscoveryHangs = false;
+        // Now that they answer, the one without a second step still isn't one. A slow machine may still be reading what the fake
+        // provider said, and that mustn't take the place of these.
+        var cache = scope.ServiceProvider.GetRequiredService<IMemoryCache>();
+        for (var tries = 0; providers.Any(provider => OidcHttp.CachedDiscovery(cache, $"https://{provider}.example.com/.well-known/openid-configuration") is null); tries++)
+        {
+            Assert.True(tries < 3000, "What the fake provider answered was never kept: reading it failed.");
+            await Task.Delay(20, Ct);
+        }
+
         foreach (var provider in providers)
         {
-            scope.ServiceProvider.GetRequiredService<IMemoryCache>().Set(OidcHttp.DiscoveryKey($"https://{provider}.example.com/.well-known/openid-configuration"),
+            cache.Set(OidcHttp.DiscoveryKey($"https://{provider}.example.com/.well-known/openid-configuration"),
                 JsonSerializer.Deserialize<OidcDiscovery>(Whole.Replace("ISSUER", $"https://{provider}.example.com/realm", StringComparison.Ordinal))!);
         }
 
