@@ -45,8 +45,13 @@ internal sealed record BrowserTimeZone(TimeZoneInfo Zone, string Label)
     }
 
     /// <summary>For example <c>Fri 18 Dec 2026, 14:05:32 (Europe/London)</c>.</summary>
-    public string Full(DateTime utc) =>
-        $"{TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(utc, DateTimeKind.Utc), Zone).ToString("ddd d MMM yyyy, HH:mm:ss", CultureInfo.InvariantCulture)} ({Label})";
+    public string Full(DateTime utc) => Text(utc, "ddd d MMM yyyy, HH:mm:ss");
+
+    /// <summary>For a sentence, without the seconds: <c>Fri 18 Dec 2026, 14:05 (Europe/London)</c>.</summary>
+    public string ToTheMinute(DateTime utc) => Text(utc, "ddd d MMM yyyy, HH:mm");
+
+    private string Text(DateTime utc, string format) =>
+        $"{TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(utc, DateTimeKind.Utc), Zone).ToString(format, CultureInfo.InvariantCulture)} ({Label})";
 }
 
 /// <summary>Times in words, the way people say them: "just now", "3 hours ago", "yesterday", "in 5 days".</summary>

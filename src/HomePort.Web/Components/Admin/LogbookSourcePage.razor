@@ -36,7 +36,7 @@ else
                 <div><dt>Registered</dt><dd><LocalTime Value="source.Registered" /></dd></div>
                 @if (source.LastHeard is { } heard)
                 {
-                    <div><dt>Last heard</dt><dd><LocalTime Value="heard" /></dd></div>
+                    <div><dt>Last heard</dt><dd><LocalTime Value="heard" />@QueuedWords(source.Queued)</dd></div>
                 }
                 <div><dt>Status</dt><dd><LogbookSourceStatus Source="source" Now="_now" /></dd></div>
             </dl>
@@ -84,10 +84,21 @@ else
     </MudStack>
 }
 </BrowserZone>
+<link rel="stylesheet" href="@Assets["css/plans.css"]" />
+<link rel="stylesheet" href="@Assets["css/api-tokens.css"]" />
 </ChildContent>
 </AdminPageShell>
 
 @code {
+    // What its last heartbeat said (§8.1).
+    private static string? QueuedWords(int? queued) => queued switch
+    {
+        null => null,
+        0 => ", with nothing waiting to be sent",
+        1 => ", with 1 event waiting to be sent",
+        { } count => $", with {count.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)} events waiting to be sent",
+    };
+
     [Parameter]
     public int Id { get; set; }
 

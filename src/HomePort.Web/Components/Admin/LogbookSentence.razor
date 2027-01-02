@@ -1,0 +1,62 @@
+@using HomePort.Web.Admin.Audit
+@using HomePort.Web.Logbook
+@* One Logbook entry in a sentence. HomePort's words, except the boxed ones: those are the source's, as text only (§2.5). *@
+
+@switch (_report)
+{
+    case LogbookReport.Lost lost:
+        <text>@App lost @LogbookReport.LostWords(lost) since @Zone.ToTheMinute(lost.Since). @(lost.Alerts + lost.Warnings + lost.Infos == 1 ? "It isn't" : "They aren't") in this Logbook.</text>
+        break;
+    case LogbookReport.Weakened weakened:
+        @if (weakened.By is null)
+        {
+            <text>A security setting in @App protects less than before. </text>
+        }
+        else if (!LogbookText.IsPlain(weakened.By))
+        {
+            <text>Someone whose name is hidden (it has unusual characters) changed a security setting in @App, and it protects less than before. </text>
+        }
+        else
+        {
+            <bdi class="hp-plan-untrusted">@LogbookPage.Shown(weakened.By)</bdi><text> changed a security setting in @App, and it protects less than before. </text>
+        }
+        @if (weakened.Before == weakened.After)
+        {
+            <text>The setting </text>@Word(weakened.Setting)<text> is still </text>@Word(weakened.After)<text>: what changed is a detail that isn't sent here.</text>
+        }
+        else
+        {
+            <text>The setting </text>@Word(weakened.Setting)<text> went from </text>@Word(weakened.Before)<text> to </text>@Word(weakened.After)<text>.</text>
+        }
+        @if (weakened.By is null)
+        {
+            <text> No name came with it, so it was changed in @(App)'s configuration or automatically.</text>
+        }
+        break;
+    case LogbookReport.Silent silent:
+        <text>@App stopped reporting. @(silent.LastHeard is { } heard ? $"HomePort last heard from it on {Zone.ToTheMinute(heard)}." : "HomePort hasn't heard from it since you approved it.")</text>
+        break;
+    case LogbookReport.Heard:
+        <text>@App is reporting again.</text>
+        break;
+    case LogbookReport.Rotated:
+        <text>@App replaced the key it signs its events with.</text>
+        break;
+}
+
+@code {
+    [CascadingParameter]
+    private BrowserTimeZone Zone { get; set; } = BrowserTimeZone.Utc;
+
+    /// <summary>The entry; nothing is shown for one without a <see cref="LogbookReport"/>.</summary>
+    [Parameter, EditorRequired]
+    public LogbookEntry Entry { get; set; } = null!;
+
+    private LogbookReport? _report;
+
+    private string App => LogbookNotifier.AppName(LogbookNotifier.KindOf(Entry.Source));
+
+    protected override void OnParametersSet() => _report = LogbookReport.Of(Entry);
+
+    private static RenderFragment Word(string word) => @<span class="hp-plan-untrusted">@LogbookPage.Shown(LogbookReport.Word(word))</span>;
+}

@@ -35,6 +35,10 @@ else if (Id is not null)
     else
     {
         <section class="hp-plan-card">
+            @if (_report is not null)
+            {
+                <p class="hp-logbook-sentence"><LogbookSentence Entry="entry" /></p>
+            }
             <dl class="hp-plan-facts">
                 <div><dt>Type</dt><dd><code>@entry.Type</code></dd></div>
                 <div><dt>Severity</dt><dd>@SeverityWords(entry)</dd></div>
@@ -57,7 +61,17 @@ else if (Id is not null)
         {
             <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">Its own words: HomePort checks the signature, not what they say.</MudText>
         }
-        <pre class="hp-plan-untrusted" style="white-space: pre-wrap; word-break: break-word">@_data</pre>
+        @if (_report is null)
+        {
+            <pre class="hp-plan-untrusted-block">@_data</pre>
+        }
+        else
+        {
+            <details class="hp-logbook-raw">
+                <summary>Show the data</summary>
+                <pre class="hp-plan-untrusted-block">@_data</pre>
+            </details>
+        }
     }
 }
 else
@@ -92,13 +106,22 @@ else
                 <MudTh>Time</MudTh>
                 <MudTh>Severity</MudTh>
                 <MudTh>From</MudTh>
-                <MudTh>Type</MudTh>
+                <MudTh>What happened</MudTh>
             </HeaderContent>
             <RowTemplate>
                 <MudTd DataLabel="Time"><MudLink Href="@($"{LogbookPages.Path}/{context.Id}")"><LocalTime Value="context.Time" /></MudLink></MudTd>
                 <MudTd DataLabel="Severity">@SeverityWords(context)</MudTd>
-                <MudTd DataLabel="From">@LogbookNotifier.AppName(LogbookNotifier.KindOf(context.Source)) · <code>@LogbookNotifier.Install(context.Source)</code></MudTd>
-                <MudTd DataLabel="Type"><code>@context.Type</code></MudTd>
+                <MudTd DataLabel="From"><span>@LogbookNotifier.AppName(LogbookNotifier.KindOf(context.Source)) · <code>@LogbookNotifier.Install(context.Source)</code></span></MudTd>
+                <MudTd DataLabel="What happened">
+                    @if (LogbookReport.Of(context) is not null)
+                    {
+                        <div><LogbookSentence Entry="context" /></div>
+                    }
+                    else
+                    {
+                        <code>@context.Type</code>
+                    }
+                </MudTd>
             </RowTemplate>
         </MudTable>
         @if (_more)
@@ -108,6 +131,7 @@ else
     }
 }
 </BrowserZone>
+<link rel="stylesheet" href="@Assets["css/plans.css"]" />
 </ChildContent>
 </AdminPageShell>
 
@@ -122,6 +146,7 @@ else
 
     private List<LogbookEntry> _entries = [];
     private LogbookEntry? _entry;
+    private LogbookReport? _report;
     private string? _data;
     private string? _link;
     private string _severity = string.Empty;
@@ -142,7 +167,7 @@ else
         // A page stays open as long as its connection: an Admin demoted or signed out since gets nothing more.
         if (await ReadAsync(db => ResolveCallerAsync(db, Caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None)) is not { GroupId: GroupLevels.Admin })
         {
-            (_ended, _loading, _entries, _entry, _data, _link, _sources, _more) = (true, false, [], null, null, null, [], false);
+            (_ended, _loading, _entries, _entry, _report, _data, _link, _sources, _more) = (true, false, [], null, null, null, null, [], false);
             return;
         }
 
@@ -155,7 +180,7 @@ else
             var link = await ReadAsync(db => HomePort.Web.Dock.DockApps.OutsideAsync(new SettingsStore(db, Time), entry is null ? null : Link(entry.Body, sourceUrl), CancellationToken.None));
             if (load == _loads)
             {
-                (_entry, _data, _link) = (entry, entry is null ? null : Data(entry.Body), link);
+                (_entry, _report, _data, _link) = (entry, entry is null ? null : LogbookReport.Of(entry), entry is null ? null : Data(entry.Body), link);
                 _loading = false;
             }
 
@@ -244,7 +269,7 @@ else
     };
 
     // Masked whole when only its percent-decoded form shows the secret.
-    private static string Shown(string value) =>
+    internal static string Shown(string value) =>
         Uri.UnescapeDataString(value) is var decoded && decoded != value && AuditRedaction.LooksSecret(decoded)
             ? AuditRedaction.Mask
             : AuditRedaction.Redact(value);
