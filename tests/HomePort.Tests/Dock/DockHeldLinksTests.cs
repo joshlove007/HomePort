@@ -117,12 +117,18 @@ public sealed class DockHeldLinksTests
     }
 
     [Fact]
-    public void A_card_that_isnt_offered_any_more_doesnt_let_its_link_out()
+    public void A_waiting_link_shows_once_its_card_isnt_offered_any_more_and_stays()
     {
         Take(links: "", cards: "", allowed: "");
         Take(links: GroupLink, cards: GroupCard, allowed: "");
-        Take(links: GroupLink, cards: "", allowed: "");
         Assert.Equal((null, null), Shown());
+
+        // Nothing is left to allow, so waiting would never end.
+        Take(links: GroupLink, cards: "", allowed: "");
+        Assert.Equal((null, "/groups/{id}"), Shown());
+
+        Take(links: GroupLink, cards: GroupCard, allowed: "");
+        Assert.Equal((null, "/groups/{id}"), Shown());
     }
 
     [Fact]

@@ -2,7 +2,7 @@ namespace HomePort.Web.Dock;
 
 /// <summary>
 /// Manage links that wait for a card (protocol 1.8.1 §11.5): one that's new in an update of a docked app, and belongs to a
-/// card an Admin hasn't allowed, stays hidden until that card is allowed. <see cref="DockApp.HeldLinks"/> has the cards
+/// card an Admin hasn't allowed, stays hidden until that card is allowed or the app no longer offers it. <see cref="DockApp.HeldLinks"/> has the cards
 /// whose link waits, <see cref="DockApp.ShownLinks"/> those whose link has ever shown: it never waits again, also when the
 /// app goes back to a version without it. Both are worked out with every manifest HomePort takes, and nothing else
 /// changes them.
@@ -32,7 +32,7 @@ internal static class DockHeldLinks
             // What the last manifest had without waiting has shown too: for apps docked before this, nothing else is known.
             var showed = last is not null && (DockRules.Tokens(last.ShownLinks).Contains(surface) || (link(old!.Manage) is not null && !waited));
             var has = link(fresh.Manage) is not null;
-            if (last is not null && has && !showed && !Allowed(docked, surface) && (waited || fresh.Surfaces.Any(s => s.Name == surface)))
+            if (last is not null && has && !showed && !Allowed(docked, surface) && fresh.Surfaces.Any(s => s.Name == surface))
             {
                 held.Add(surface);
             }

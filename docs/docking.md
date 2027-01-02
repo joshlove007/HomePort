@@ -161,7 +161,7 @@ group editor card, it's **Approve again**, and both admins confirm. If nothing c
 you haven't allowed, HomePort lists it there; **Change what it may do** lets you allow it.
 
 A new link to a person's or a group's page belongs to the user or group editor card. If you don't allow that card, the new
-link stays hidden until you do. Links you already had stay, whatever you allow.
+link stays hidden until you do, or until the app no longer has that card. Links you already had stay, whatever you allow.
 
 ## Account status
 
