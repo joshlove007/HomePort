@@ -395,7 +395,7 @@ internal static class PlansAdmin
             }
 
             var address = IsAddressChange(document);
-            if (address && call.Via.Kind != AdminVia.Ui)
+            if (address && (call.Via.Kind != AdminVia.Ui || call.RequestHost is null))
             {
                 return AddressOnPage;
             }
@@ -548,6 +548,7 @@ internal static class PlansAdmin
             new AdminVia(AdminVia.Plan, TokenName: maker?.Name, PlanId: plan.Id))
         {
             OwnerScope = ItemOwners.Parse(maker?.OwnerScope),
+            RequestHost = approver.RequestHost,
         };
 
     /// <summary>

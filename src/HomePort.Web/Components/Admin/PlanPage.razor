@@ -132,7 +132,7 @@ else
                         {
                             <div class="hp-plan-item">
                                 <div class="hp-plan-item-head">
-                                    @ActionWords(item.Action) @item.Kind.ToLowerInvariant() <span class="hp-plan-untrusted">@item.Name</span>
+                                    @ActionWords(item.Action) @PlanSnapshots.KindWords(item) <span class="hp-plan-untrusted">@item.Name</span>
                                 </div>
                                 @if (item.Fields.Count > 0)
                                 {
@@ -148,6 +148,15 @@ else
                                         <tbody>
                                             @foreach (var field in item.Fields)
                                             {
+                                                if (PlanSnapshots.OnlySource(item, field) is { } source)
+                                                {
+                                                    <tr>
+                                                        <th scope="row">@field.Label</th>
+                                                        <td colspan="2"><span class="hp-plan-value">@source.Value</span> @Address.AddressChanges.SourceWords(source.Saved)</td>
+                                                    </tr>
+                                                    continue;
+                                                }
+
                                                 <tr>
                                                     <th scope="row">@field.Label</th>
                                                     @if (item.Action != "add") {<td><span class="@($"hp-plan-value{(item.Action == "change" ? " hp-plan-before" : null)}")">@field.Before</span></td>}
@@ -286,6 +295,8 @@ else
 
     private bool CanApprove => !Blocked && !TokenGone && _confirmed;
 
+    private string CurrentHost => new Uri(Navigation.BaseUri).HostName();
+
     private int ChangeCount => _results.Sum(r => r.Changes.Count);
 
     private string StepsHeading => _stepCount == 1 ? "1 step" : $"{_stepCount} steps";
@@ -328,7 +339,7 @@ else
         // Worked out again on every load, from the data as it is now; only while it can still be approved.
         var previewed = plan is not null && PlansAdmin.StatusOf(plan, now) == PlansAdmin.Pending;
         List<StepResult> results = previewed
-            ? await PlansAdmin.PreviewAsync(AdminCall.ForPage(services, caller), plan!, CancellationToken.None)
+            ? await PlansAdmin.PreviewAsync(AdminCall.ForPage(services, caller) with { RequestHost = CurrentHost }, plan!, CancellationToken.None)
             : [.. (document?.Steps ?? []).Select((step, index) => new StepResult(index + 1, step, step.Precondition, false, null, step.Reasons, [], false))];
         if (load != _loads)
         {
@@ -375,7 +386,7 @@ else
             var error = await ConfirmBox.RunAsync(Dialogs, async () =>
             {
                 await using var scope = Scopes.CreateAsyncScope();
-                outcome = await PlansAdmin.ApproveAsync(AdminCall.ForPage(scope.ServiceProvider, Caller), id, hash, null, CancellationToken.None);
+                outcome = await PlansAdmin.ApproveAsync(AdminCall.ForPage(scope.ServiceProvider, Caller) with { RequestHost = CurrentHost }, id, hash, null, CancellationToken.None);
                 return outcome.Error;
             });
             if (error is not null)

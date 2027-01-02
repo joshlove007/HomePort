@@ -226,7 +226,7 @@ internal static class PlanSnapshots
                     found.Add(new(item, "Gate", "settings", [("LAN networks", lan)], lan));
                     break;
                 case ItemRef.Address:
-                    found.Add(new(item, "HomePort", "address and network settings", await AddressFieldsAsync(call, cancellationToken), await AddressIdentityAsync(call, settled: false, cancellationToken)));
+                    found.Add(new(item, HomePortItem, "address and network settings", await AddressFieldsAsync(call, cancellationToken), await AddressIdentityAsync(call, settled: false, cancellationToken)));
                     break;
             }
         }
@@ -249,8 +249,21 @@ internal static class PlanSnapshots
             ("Additional names", Value(string.Join("\n", values.AdditionalHosts), saved.AdditionalHosts)),
         ];
 
-        static string Value(string? value, object? saved) => (string.IsNullOrEmpty(value) ? None : value) + (saved is null ? " (from Compose)" : string.Empty);
+        static string Value(string? value, object? saved) => (string.IsNullOrEmpty(value) ? None : value) + (saved is null ? FromCompose : string.Empty);
     }
+
+    private const string HomePortItem = "HomePort";
+    private const string FromCompose = " (from Compose)";
+
+    /// <summary>For an address setting whose value stays and only comes from elsewhere: that value, and whether it's saved from now on.</summary>
+    public static (string Value, bool Saved)? OnlySource(ItemChange item, FieldChange field) =>
+        item.Kind != HomePortItem || field is not { Before: { } before, After: { } after } ? null
+        : before == after + FromCompose ? (after, true)
+        : after == before + FromCompose ? (before, false)
+        : null;
+
+    /// <summary>What a change is about: "tab", or "HomePort's" before "address and network settings".</summary>
+    public static string KindWords(ItemChange item) => item.Kind == HomePortItem ? "HomePort's" : item.Kind.ToLowerInvariant();
 
     /// <summary>
     /// The address settings as they are saved, over the Compose values: never the waiting change's own id or end, which a

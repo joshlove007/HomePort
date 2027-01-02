@@ -96,6 +96,7 @@ internal static class ConfirmedChanges
         new(ConfirmGroup.Addresses, "Addresses, certificates and the gate", ConfirmChoice.Follow,
             [
                 new("HomePort's address, https and certificates", "PAGE /admin/address", "PAGE /admin/gate/https", "PAGE /admin/gate/certificates"),
+                new("Keeping an address change that a script is trying", "POST /admin/address/confirm"),
                 new("Where gate apps lead and what HomePort sends them, more networks that count as the LAN, and forward auth",
                     "PAGE /admin/gate", "PATCH /api/admin/v1/gate/apps/{id:int}", "POST /api/admin/v1/gate/import", "PUT /api/admin/v1/gate/settings", "PAGE /admin/forward-auth"),
             ]),

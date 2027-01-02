@@ -38,6 +38,13 @@ internal sealed class ManualTimers : TimeProvider
         Interlocked.Add(ref _stoppedTicks, by.Ticks);
     }
 
+    private long _ranOn;
+
+    public override long GetTimestamp() => base.GetTimestamp() + Interlocked.Read(ref _ranOn);
+
+    /// <summary>Time passes without the clock showing it, as after it was set back.</summary>
+    public void RunOn(TimeSpan by) => Interlocked.Add(ref _ranOn, (long)(by.TotalSeconds * TimestampFrequency));
+
     /// <summary>Timers created so far, fired, disposed or not.</summary>
     public int Count
     {

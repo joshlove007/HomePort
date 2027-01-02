@@ -49,6 +49,11 @@ internal sealed partial class AddressChanges(
 
     private sealed record WaitingChange(PendingAddress Change, long Seen);
 
+    // When this process first saw that a token's change ended without being kept, for the same reason.
+    private volatile EndedTrial? _tokenTrial;
+
+    private sealed record EndedTrial(DateTime Ended, long Seen);
+
     /// <summary>The values in use changed, or a change was confirmed or undone.</summary>
     public event Action? Changed;
 
@@ -77,10 +82,17 @@ internal sealed partial class AddressChanges(
         var next = Merge(settings.Saved, edit);
         requestHost = requestHost is null ? null : GateSettings.NormalizeHostName(requestHost);
         var clientAddress = call.Caller.SessionId is { } sessionId ? (await call.Db.Sessions.FindAsync([sessionId], cancellationToken))?.IpAddress : null;
-        var check = await AddressRules.CheckAsync(call.Services, options, next, requestHost, clientAddress, cancellationToken, now);
+        var check = await AddressRules.CheckAsync(call.Services, options, next, requestHost, clientAddress, cancellationToken, now,
+            byToken: call.IsToken || IsPlanned(call));
         if (check.Errors.Count > 0)
         {
             return (new AdminError(StatusCodes.Status422UnprocessableEntity, string.Join(" ", check.Errors.Values), Code: "validation"), check);
+        }
+
+        if (check.CookieDomainUnchecked && call.IsToken && !IsPlanned(call))
+        {
+            // In a plan it's checked against the name the approver has HomePort open at.
+            check.Warnings.Add("HomePort has no public address, so it can't check here that the cookie domain covers its own name.");
         }
 
         if (check.Warnings.Count > 0 && !edit.AcceptWarnings && !IsPlanned(call))
@@ -103,11 +115,11 @@ internal sealed partial class AddressChanges(
             return (null, check);
         }
 
-        if (changes.Count > 0 && call.Via.TokenId is { } token && !IsPlanned(call) && settings.TokenTrials.Find(trial => trial.TokenId == token) is { } last &&
-            last.Ended + AddressSettings.TokenPause - call.Now is { Ticks: > 0 } wait)
+        var alone = call.IsToken && !IsPlanned(call);
+        if (alone && settings.TokenTrialEnded is { } ended && PauseLeft(ended, call.Now) is { Ticks: > 0 } wait)
         {
             return (new AdminError(StatusCodes.Status429TooManyRequests,
-                "Nobody kept this token's last change, so it waits 10 minutes before the next one. An Admin can make the change on Address and network now.",
+                "Nobody kept the last change a token tried, so tokens wait 10 minutes before the next one. An Admin can make the change on Address and network now.",
                 Code: "address.token-pause") { RetryAfter = wait }, check);
         }
 
@@ -117,8 +129,9 @@ internal sealed partial class AddressChanges(
             return (notThem, check);
         }
 
-        // Values that stay the same (only taken over from Compose, or given back) need nobody to try them.
-        if (changes.Count > 0)
+        // Values that stay the same (only taken over from Compose, or given back) need nobody to try them, but what a token
+        // does is always for an Admin to keep.
+        if (changes.Count > 0 || alone)
         {
             settings.Pending = Waiting(call, settings, requestHost,
                 checksConnection: movedTo.PublicUrl != now.PublicUrl || !movedTo.TrustedProxyNetworks.SequenceEqual(now.TrustedProxyNetworks),
@@ -137,9 +150,8 @@ internal sealed partial class AddressChanges(
             AdminAudit.Add(call, UndoAction, $"The change that API token '{replaced.TokenName}' was trying gave way to an Admin's");
         }
 
-        AdminAudit.Add(call, UpdateAction, changes.Count == 0
-            ? "Where the values come from changed; the values stay the same"
-            : $"{string.Join("; ", changes)}; undone in 2 minutes unless confirmed");
+        AdminAudit.Add(call, UpdateAction, (changes.Count == 0 ? "Where the values come from changed; the values stay the same" : string.Join("; ", changes)) +
+            (settings.Pending is null ? string.Empty : "; undone in 2 minutes unless confirmed"));
         await call.Services.GetRequiredService<SettingsStore>().SaveAsync(AddressSettings.Section, settings, cancellationToken);
         return (null, check);
     }
@@ -172,6 +184,7 @@ internal sealed partial class AddressChanges(
         }
 
         settings.Pending = Waiting(call, settings, requestHost is null ? null : GateSettings.NormalizeHostName(requestHost), checksConnection, options.Address);
+        settings.Pending.Detail = detail;
         settings.Pending.Sections = [new SectionBefore { Section = section, Json = await JsonAsync(call.Db, section, cancellationToken) }];
         AdminAudit.Add(call, action, $"{detail}; undone in 2 minutes unless confirmed");
         var store = call.Services.GetRequiredService<SettingsStore>();
@@ -241,7 +254,10 @@ internal sealed partial class AddressChanges(
     /// <summary>The values without a change that's waiting.</summary>
     internal AddressSnapshot Settled(AddressSettings settings) => AddressSnapshot.From(options.Compose, new AddressSettings { Saved = settings.Settled }).Snapshot;
 
-    /// <summary>Keeps the waiting change <paramref name="id"/>, in the caller's transaction. A person decides this, never a token.</summary>
+    /// <summary>
+    /// Keeps the waiting change <paramref name="id"/>, in the caller's transaction. A person decides this, never a token, and
+    /// confirms it's them when a token started it: nobody did that yet then.
+    /// </summary>
     public async Task<AdminError?> ConfirmAsync(AdminCall call, string? id, CancellationToken cancellationToken)
     {
         if (Refused(call) is { } refused)
@@ -253,6 +269,11 @@ internal sealed partial class AddressChanges(
         if (call.IsToken || settings.Pending is not { } pending || pending.Id != id || pending.Id == _undone || Expired(pending))
         {
             return new AdminError(StatusCodes.Status409Conflict, "That change was already undone.", Code: "address.expired");
+        }
+
+        if (pending.TokenId is not null && await call.ConfirmAsync(ConfirmGroup.Addresses, cancellationToken, need: ConfirmNeed.SecondStep) is { } notThem)
+        {
+            return notThem;
         }
 
         NoteFormerHttp(settings, pending.OldPublicUrl, PublicUrlOf(options, settings), call.Now);
@@ -338,6 +359,7 @@ internal sealed partial class AddressChanges(
             await ApplySectionsAsync(settings.Pending is { } change && (change.Id == _undone || Expired(change))
                 ? [.. change.Sections, .. sections.Where(section => !change.Sections.Exists(before => before.Section == section.Section))]
                 : sections);
+            SeeTokenTrial(settings.TokenTrialEnded);
             if (_loaded && json == _appliedJson)
             {
                 await ReloadGateAsync();
@@ -525,12 +547,23 @@ internal sealed partial class AddressChanges(
             Until = call.Now + AddressSettings.ConfirmWithin,
             By = call.Caller.Username,
             TokenId = call.Via.TokenId,
-            TokenName = call.Via.TokenId is null ? null : call.Via.TokenName,
+            TokenName = call.Via.TokenName,
+            PlanId = call.Via.PlanId,
             Previous = settings.Saved,
             OldHosts = [.. new[] { now.PortalHost ?? requestHost, alsoHost }.Concat(now.AdditionalHosts.Select(UnknownHosts.OwnName)).OfType<string>().Distinct()],
             OldPublicUrl = now.PublicUrl,
             ChecksConnection = checksConnection,
         };
+    }
+
+    private EndedTrial? SeeTokenTrial(DateTime? ended) =>
+        _tokenTrial = ended is not { } when ? null : _tokenTrial is { } seen && seen.Ended == when ? seen : new EndedTrial(when, time.GetTimestamp());
+
+    // By the clock, and never longer than the pause from when it was seen: a clock that was set back would stretch it.
+    private TimeSpan PauseLeft(DateTime ended, DateTime now)
+    {
+        var (byClock, bySeen) = (ended + AddressSettings.TokenPause - now, AddressSettings.TokenPause - time.GetElapsedTime(SeeTokenTrial(ended)!.Seen));
+        return byClock < bySeen ? byClock : bySeen;
     }
 
     private bool Expired(PendingAddress pending) =>
@@ -619,6 +652,39 @@ internal sealed partial class AddressChanges(
 
         static string? Text(List<string>? list) => list is null ? null : string.Join(", ", list);
     }
+
+    /// <summary>What the waiting change does, in words: other settings, values that differ, and values that only come from elsewhere now.</summary>
+    internal static List<string> WaitingWords(HomePortOptions options, AddressSettings settings)
+    {
+        var (was, saved) = (settings.Settled, settings.Saved);
+        var (before, after) = (From(was), From(saved));
+        var words = Differences(before, after);
+        Source("public address", was.PublicUrl, saved.PublicUrl, before.PublicUrl == after.PublicUrl);
+        Source("trusted proxies", was.TrustedProxyNetworks, saved.TrustedProxyNetworks, before.TrustedProxyNetworks.SequenceEqual(after.TrustedProxyNetworks));
+        Source("sites that may show HomePort", was.FrameAncestors, saved.FrameAncestors, before.FrameAncestors.SequenceEqual(after.FrameAncestors));
+        Source("cookie domain", was.CookieDomain, saved.CookieDomain, before.CookieDomain == after.CookieDomain);
+        Source("additional names", was.AdditionalHosts, saved.AdditionalHosts, before.AdditionalHosts.SequenceEqual(after.AdditionalHosts));
+        if (settings.Pending?.Detail is { Length: > 0 } detail)
+        {
+            words.Insert(0, settings.Pending.Sections.Exists(section => section.Section == Https.HttpsSettings.Section) ? $"HomePort's own HTTPS: {detail}" : detail);
+        }
+
+        return words;
+
+        AddressSnapshot From(AddressValues values) => AddressSnapshot.From(options.Compose, new AddressSettings { Saved = values }).Snapshot;
+
+        void Source(string what, object? from, object? to, bool same)
+        {
+            if (same && from is null != to is null)
+            {
+                words.Add($"{what}: {SourceWords(to is not null)}");
+            }
+        }
+    }
+
+    /// <summary>For a value that stays the same and only comes from elsewhere.</summary>
+    internal static string SourceWords(bool saved) =>
+        saved ? "stays the same, and is saved in HomePort instead of coming from Compose" : "stays the same, and comes from Compose again instead of being saved in HomePort";
 
     /// <summary>The settings whose value differs, in words ("public address https://a to https://b").</summary>
     internal static List<string> Differences(AddressSnapshot before, AddressSnapshot after)

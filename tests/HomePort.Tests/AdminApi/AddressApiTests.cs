@@ -30,15 +30,32 @@ public sealed class AddressApiTests : IDisposable
     private const string Wide = """{"trustedProxyNetworks":["10.0.0.0/8"]}""";
     private static readonly string[] Direct = [AgentScopes.Read, AgentScopes.AddressWrite, AgentScopes.AdminHigh];
 
-    private readonly TempDirectory _data = new();
-    private readonly HomePortFactory _factory;
+    private TempDirectory _data = null!;
+    private HomePortFactory _factory = null!;
 
-    public AddressApiTests() => _factory = new HomePortFactory
+    public AddressApiTests() =>
+        Start(("HomePort:PublicUrl", "https://portal.example.com"), ("HomePort:TrustedProxyNetworks:0", "10.9.0.1/32"), ("HomePort:CookieDomain", ".example.com"));
+
+    private void Start(params (string, string)[] compose)
     {
-        DataFolder = _data.Path,
-        Settings = [("HomePort:PublicUrl", "https://portal.example.com"), ("HomePort:TrustedProxyNetworks:0", "10.9.0.1/32"), ("HomePort:CookieDomain", ".example.com")],
-        TestServices = services => services.AddSingleton<TimeProvider>(new ManualTimers { StoppedAt = DateTimeOffset.UtcNow }),
-    };
+        _data = new TempDirectory();
+        _factory = new HomePortFactory
+        {
+            DataFolder = _data.Path,
+            Settings = compose,
+            TestServices = services => services.AddSingleton<TimeProvider>(new ManualTimers { StoppedAt = DateTimeOffset.UtcNow }),
+        };
+    }
+
+    /// <summary>A new HomePort with these Compose values instead.</summary>
+    private void StartAgain(params (string, string)[] compose)
+    {
+        Dispose();
+        Start(compose);
+    }
+
+    // The one a test's browser opens, for pages.
+    private void StartAtLocalhost() => StartAgain(("HomePort:PublicUrl", "http://localhost"), ("HomePort:TrustedProxyNetworks:0", "10.9.0.1/32"));
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -167,7 +184,7 @@ public sealed class AddressApiTests : IDisposable
     }
 
     [Fact]
-    public async Task A_token_waits_ten_minutes_after_a_change_nobody_kept()
+    public async Task Tokens_wait_ten_minutes_after_a_change_nobody_kept()
     {
         var owner = await OwnerAsync();
         var (token, _) = await TokenAsync(owner, ApiToken.KindScript, Direct);
@@ -194,12 +211,263 @@ public sealed class AddressApiTests : IDisposable
         using var next = await PatchAsync(token, Frames);
         Assert.Equal(HttpStatusCode.OK, next.StatusCode);
 
-        // An Admin's undo counts as not kept, for this token only.
+        // An Admin's undo counts as not kept, for every token.
         Assert.Null(await ChangeAsync((_, call, pending) => AddressChanges.UndoAsync(call, pending, Ct), admin));
         using var undone = await PatchAsync(token, Frames);
         Assert.Equal(HttpStatusCode.TooManyRequests, undone.StatusCode);
         using var byOther = await PatchAsync(other, """{"frameAncestors":["https://c.example.com"]}""");
-        Assert.Equal(HttpStatusCode.OK, byOther.StatusCode);
+        Assert.Equal((HttpStatusCode.TooManyRequests, "address.token-pause"), (byOther.StatusCode, await CodeAsync(byOther)));
+    }
+
+    [Fact]
+    public async Task The_pause_ends_after_ten_minutes_also_when_the_clock_was_set_back()
+    {
+        var (token, _) = await TokenAsync(await OwnerAsync(), ApiToken.KindScript, Direct);
+        using var first = await PatchAsync(token, Frames);
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        Clock.Advance(AddressSettings.ConfirmWithin + TimeSpan.FromSeconds(1));
+        await TickAsync();
+
+        Clock.Advance(TimeSpan.FromHours(-1));
+        using var paused = await PatchAsync(token, OtherFrames);
+        Assert.Equal(HttpStatusCode.TooManyRequests, paused.StatusCode);
+        Assert.InRange(paused.Headers.RetryAfter!.Delta!.Value, TimeSpan.FromMinutes(5), AddressSettings.TokenPause);
+
+        Clock.RunOn(AddressSettings.TokenPause);
+        using var again = await PatchAsync(token, OtherFrames);
+        Assert.Equal(HttpStatusCode.OK, again.StatusCode);
+    }
+
+    [Fact]
+    public async Task Keeping_a_token_s_change_asks_to_confirm_it_s_them_and_undoing_never_does()
+    {
+        await _factory.UpdateAsync(db => new SettingsStore(db, Clock).SaveAsync(StepUpSettings.Section, Confirmed.EveryTime(), Ct));
+        var owner = await OwnerAsync();
+        var (token, _) = await TokenAsync(owner, ApiToken.KindScript, Direct);
+        using var tried = await PatchAsync(token, Frames);
+        Assert.Equal(HttpStatusCode.OK, tried.StatusCode);
+        var session = await AdminAsync(owner, confirmed: false);
+
+        var asked = await ChangeAsync((changes, call, pending) => changes.ConfirmAsync(call, pending, Ct), session);
+        Assert.Equal((ConfirmGroup.Addresses, ConfirmNeed.SecondStep), (asked?.Ask?.Group, asked?.Ask?.Need));
+        Assert.NotNull((await RowAsync()).Pending);
+
+        // Confirmed once, it's used up by this change.
+        var confirmed = await AdminAsync(owner);
+        Assert.Null(await ChangeAsync((changes, call, pending) => changes.ConfirmAsync(call, pending, Ct), confirmed));
+        Assert.Null((await RowAsync()).Pending);
+        Assert.Equal(["https://a.example.com"], Options.FrameAncestors);
+
+        using var next = await PatchAsync(token, OtherFrames);
+        Assert.Equal(HttpStatusCode.OK, next.StatusCode);
+        Assert.NotNull((await ChangeAsync((changes, call, pending) => changes.ConfirmAsync(call, pending, Ct), session))?.Ask);
+        Assert.Null(await ChangeAsync((_, call, pending) => AddressChanges.UndoAsync(call, pending, Ct), session));
+        Assert.Equal(["https://a.example.com"], Options.FrameAncestors);
+    }
+
+    [Fact]
+    public async Task The_page_s_form_keeps_a_token_s_change_only_once_they_confirmed()
+    {
+        StartAtLocalhost();
+        await _factory.UpdateAsync(db => new SettingsStore(db, Clock).SaveAsync(StepUpSettings.Section, Confirmed.EveryTime(), Ct));
+        var owner = await OwnerAsync();
+        var (token, _) = await TokenAsync(owner, ApiToken.KindScript, Direct);
+        using var tried = await PatchAsync(token, Frames);
+        Assert.Equal(HttpStatusCode.OK, tried.StatusCode);
+        using var browser = await _factory.SignedInClientAsync(owner);
+        var html = await browser.GetStringAsync(new Uri("/admin/address", UriKind.Relative), Ct);
+        Assert.Contains("A script is trying new settings", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("Does HomePort still work?", html, StringComparison.Ordinal);
+        Assert.Contains("sites that may show HomePort: none -&gt; https://a.example.com", html, StringComparison.Ordinal);
+        var field = System.Text.RegularExpressions.Regex.Match(html, """name="__RequestVerificationToken" value="([^"]+)""").Groups[1].Value;
+        var id = (await RowAsync()).Pending!.Id;
+
+        Assert.EndsWith("confirmed=confirm", await KeepAsync(), StringComparison.Ordinal);
+        Assert.NotNull((await RowAsync()).Pending);
+
+        var (session, stamp) = await _factory.QueryAsync(async db =>
+            (await db.Sessions.Where(s => s.UserId == owner.Id).Select(s => s.Id).FirstAsync(Ct), await db.Users.Where(u => u.Id == owner.Id).Select(u => u.SecurityStamp).SingleAsync(Ct)));
+        SignInProof.Keep(_factory.Services, session, new SignInProof.FreshSignIn(stamp, "code", string.Empty));
+        Assert.EndsWith("confirmed=yes", await KeepAsync(), StringComparison.Ordinal);
+        Assert.Null((await RowAsync()).Pending);
+
+        async Task<string> KeepAsync()
+        {
+            using var form = new FormUrlEncodedContent([new("__RequestVerificationToken", field), new(AddressEndpoints.IdField, id)]);
+            using var answer = await browser.PostAsync(new Uri(AddressEndpoints.ConfirmPath, UriKind.Relative), form, Ct);
+            return answer.Headers.Location?.ToString() ?? answer.StatusCode.ToString();
+        }
+    }
+
+    [Theory]
+    [InlineData("https://new.example.com", true)]
+    [InlineData("https://portal.example.com:8443", true)]
+    [InlineData("http://portal.example.com:8443", true)]
+    [InlineData("https://portal.example.com", false)]
+    public async Task A_token_needs_a_plan_to_move_HomePort_to_another_address(string url, bool refused)
+    {
+        var owner = await OwnerAsync();
+        var (token, _) = await TokenAsync(owner, ApiToken.KindScript, Direct);
+        var body = $$"""{"publicUrl":"{{url}}"}""";
+        using var direct = await PatchAsync(token, body);
+        if (!refused)
+        {
+            Assert.Equal(HttpStatusCode.OK, direct.StatusCode);
+            return;
+        }
+
+        Assert.Equal((HttpStatusCode.UnprocessableEntity, "address.warnings"), (direct.StatusCode, await CodeAsync(direct)));
+        Assert.Equal("https://portal.example.com", Options.PublicUrl);
+
+        // In a plan the approver sees that; an Admin moving it on the page doesn't.
+        var (agent, _) = await TokenAsync(owner, ApiToken.KindAgent, [AgentScopes.Read, AgentScopes.ConfigPlan]);
+        using var made = await PlanAsync(agent, body);
+        var plan = await JsonAsync(made);
+        Assert.Contains("password resets", plan.GetProperty("steps")[0].GetProperty("warnings").ToString(), StringComparison.Ordinal);
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var check = await _factory.Services.GetRequiredService<AddressChanges>().CheckAsync(scope.ServiceProvider,
+            new AddressEdit(new AddressValues { PublicUrl = url }, new HashSet<string>(), false, false), "portal.example.com", null, Ct);
+        Assert.DoesNotContain(check.Warnings, warning => warning.Contains("password resets", StringComparison.Ordinal));
+
+        var done = await ApproveAsync(await AdminAsync(owner), plan.GetProperty("id").GetString()!, null);
+        Assert.True(done.Applied, done.Error?.Message);
+        Assert.Equal(url, Options.PublicUrl);
+    }
+
+    [Fact]
+    public async Task A_token_s_change_that_only_saves_today_s_values_is_tried_too()
+    {
+        StartAtLocalhost();
+        var owner = await OwnerAsync();
+        var (token, _) = await TokenAsync(owner, ApiToken.KindScript, Direct);
+        const string Pin = """{"trustedProxyNetworks":["10.9.0.1/32"]}""";
+        using var pinned = await PatchAsync(token, Pin);
+        Assert.Equal(HttpStatusCode.OK, pinned.StatusCode);
+        Assert.Equal(JsonValueKind.Object, (await JsonAsync(pinned)).GetProperty("pending").ValueKind);
+        using (var browser = await _factory.SignedInClientAsync(owner))
+        {
+            Assert.Contains("trusted proxies: stays the same, and is saved in HomePort instead of coming from Compose",
+                await browser.GetStringAsync(new Uri("/admin/address", UriKind.Relative), Ct), StringComparison.Ordinal);
+        }
+
+        Clock.Advance(AddressSettings.ConfirmWithin + TimeSpan.FromSeconds(1));
+        await TickAsync();
+        Assert.Null((await RowAsync()).Saved.TrustedProxyNetworks);
+        using var paused = await PatchAsync(token, Pin);
+        Assert.Equal(HttpStatusCode.TooManyRequests, paused.StatusCode);
+
+        // An Admin's own needs nobody to try it.
+        var edit = new AddressEdit(new AddressValues { TrustedProxyNetworks = ["10.9.0.1/32"] }, new HashSet<string>(), false, false);
+        Assert.Null(await ChangeAsync(async (changes, call, _) => (await changes.SaveAsync(call, edit, "portal.example.com", null, Ct)).Error, await AdminAsync(owner)));
+        Assert.NotNull((await RowAsync()).Saved.TrustedProxyNetworks);
+        Assert.Null((await RowAsync()).Pending);
+    }
+
+    [Fact]
+    public async Task The_plan_page_says_what_only_comes_from_elsewhere()
+    {
+        StartAtLocalhost();
+        var owner = await OwnerAsync();
+        var (agent, _) = await TokenAsync(owner, ApiToken.KindAgent, [AgentScopes.Read, AgentScopes.ConfigPlan]);
+        using var made = await PlanAsync(agent, """{"trustedProxyNetworks":["10.9.0.1/32"],"frameAncestors":["https://a.example.com"]}""");
+        var id = (await JsonAsync(made)).GetProperty("id").GetString()!;
+        using var browser = await _factory.SignedInClientAsync(owner);
+        var html = await browser.GetStringAsync(new Uri("/admin/plans/" + id, UriKind.Relative), Ct);
+
+        Assert.Matches("Changes HomePort(&#x27;|')s <span class=\"hp-plan-untrusted\">address and network settings</span>", html);
+        Assert.Contains("stays the same, and is saved in HomePort instead of coming from Compose", html, StringComparison.Ordinal);
+        Assert.Equal(1, html.Split("hp-plan-before").Length - 1);
+    }
+
+    [Fact]
+    public async Task Every_trial_s_page_says_what_changes_and_who_started_it()
+    {
+        StartAtLocalhost();
+        var owner = await OwnerAsync();
+        var (agent, _) = await TokenAsync(owner, ApiToken.KindAgent, [AgentScopes.Read, AgentScopes.ConfigPlan]);
+        using var made = await PlanAsync(agent, Frames);
+        var id = (await JsonAsync(made)).GetProperty("id").GetString()!;
+        var approver = await OwnerAsync();
+        var done = await ApproveAsync(await AdminAsync(approver), id, null);
+        Assert.True(done.Applied, done.Error?.Message);
+        await ShowsAsync($"{approver.Username} approved plan {id} of API token &quot;address&quot;.");
+
+        Assert.Null(await ChangeAsync((_, call, pending) => AddressChanges.UndoAsync(call, pending, Ct), await AdminAsync(owner)));
+        var edit = new AddressEdit(new AddressValues { FrameAncestors = ["https://a.example.com"] }, new HashSet<string>(), false, false);
+        Assert.Null(await ChangeAsync(async (changes, call, _) => (await changes.SaveAsync(call, edit, "portal.example.com", null, Ct)).Error, await AdminAsync(owner)));
+        await ShowsAsync($"{owner.Username} changed them.");
+
+        async Task ShowsAsync(string who)
+        {
+            using var browser = await _factory.SignedInClientAsync(owner);
+            var html = await browser.GetStringAsync(new Uri("/admin/address", UriKind.Relative), Ct);
+            Assert.Contains(who, html, StringComparison.Ordinal);
+            Assert.Contains("sites that may show HomePort: none -&gt; https://a.example.com", html, StringComparison.Ordinal);
+            Assert.Contains("Does HomePort still work?", html, StringComparison.Ordinal);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Without_a_public_address_every_name_goes_on_answering_while_the_first_one_waits(bool byPlan)
+    {
+        StartAgain();
+        var owner = await OwnerAsync();
+        await TryAsync();
+        Assert.Equal("http://new.example.com", Options.PublicUrl);
+        foreach (var host in new[] { "box.example.com", "other.example.com", "new.example.com" })
+        {
+            Assert.Equal(HttpStatusCode.OK, await StatusAsync(host));
+        }
+
+        Clock.Advance(AddressSettings.ConfirmWithin + TimeSpan.FromSeconds(1));
+        await TickAsync();
+        Assert.Null(Options.PublicUrl);
+
+        // Kept: only its own names, as ever.
+        await TryAsync();
+        Assert.Null(await ChangeAsync((changes, call, pending) => changes.ConfirmAsync(call, pending, Ct), await AdminAsync(owner)));
+        Assert.Equal((HttpStatusCode.NotFound, HttpStatusCode.OK), (await StatusAsync("other.example.com"), await StatusAsync("new.example.com")));
+
+        async Task TryAsync()
+        {
+            if (byPlan)
+            {
+                var done = await ApproveNewAsync(owner, """{"publicUrl":"http://new.example.com"}""", "box.example.com");
+                Assert.True(done.Applied, done.Error?.Message);
+                return;
+            }
+
+            var edit = new AddressEdit(new AddressValues { PublicUrl = "http://new.example.com" }, new HashSet<string>(), false, false);
+            Assert.Null(await ChangeAsync(async (changes, call, _) => (await changes.SaveAsync(call, edit, "box.example.com", null, Ct)).Error, await AdminAsync(owner)));
+        }
+
+        async Task<HttpStatusCode> StatusAsync(string host)
+        {
+            using var client = _factory.AnonymousClient();
+            using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("/signin", UriKind.Relative));
+            request.Headers.Host = host;
+            using var response = await client.SendAsync(request, Ct);
+            return response.StatusCode;
+        }
+    }
+
+    [Fact]
+    public async Task Without_a_public_address_a_cookie_domain_is_checked_against_the_approver_s_name()
+    {
+        StartAgain();
+        var owner = await OwnerAsync();
+        const string Body = """{"cookieDomain":".home.example.com"}""";
+        using var direct = await PatchAsync((await TokenAsync(owner, ApiToken.KindScript, Direct)).Token, Body);
+        Assert.Equal((HttpStatusCode.UnprocessableEntity, "address.warnings"), (direct.StatusCode, await CodeAsync(direct)));
+
+        Assert.Equal("plan.page-only", (await ApproveNewAsync(owner, Body, null)).Error?.Code);
+        Assert.Contains("isn't under .home.example.com", (await ApproveNewAsync(owner, Body, "box.example.com")).Error?.Message, StringComparison.Ordinal);
+        Assert.Null(Options.CookieDomain);
+        var done = await ApproveNewAsync(owner, Body, "portal.home.example.com");
+        Assert.True(done.Applied, done.Error?.Message);
+        Assert.Equal(".home.example.com", Options.CookieDomain);
     }
 
     [Fact]
@@ -293,7 +561,7 @@ public sealed class AddressApiTests : IDisposable
         Clock.Advance(AddressSettings.ConfirmWithin + TimeSpan.FromSeconds(1));
         await TickAsync();
         Assert.Equal(["10.9.0.1/32"], Options.TrustedProxyNetworks);
-        Assert.Empty((await RowAsync()).TokenTrials);
+        Assert.Null((await RowAsync()).TokenTrialEnded);
     }
 
     [Fact]
@@ -472,11 +740,18 @@ public sealed class AddressApiTests : IDisposable
     private Task<HttpResponseMessage> PlanAsync(string token, string body) =>
         SendAsync(HttpMethod.Post, token, $$"""{"steps":[{"op":"address.update","body":{{body}}}]}""", path: "/api/admin/v1/plans");
 
-    private async Task<PlansAdmin.Outcome> ApproveAsync(CurrentUser approver, string id, string? code, Func<IServiceProvider, AdminCall>? by = null)
+    /// <summary>A token's plan for <paramref name="body"/>, approved by <paramref name="owner"/> with HomePort open at <paramref name="host"/>.</summary>
+    private async Task<PlansAdmin.Outcome> ApproveNewAsync(User owner, string body, string? host)
+    {
+        using var made = await PlanAsync((await TokenAsync(owner, ApiToken.KindAgent, [AgentScopes.Read, AgentScopes.ConfigPlan])).Token, body);
+        return await ApproveAsync(await AdminAsync(owner), (await JsonAsync(made)).GetProperty("id").GetString()!, null, host: host);
+    }
+
+    private async Task<PlansAdmin.Outcome> ApproveAsync(CurrentUser approver, string id, string? code, Func<IServiceProvider, AdminCall>? by = null, string? host = "portal.example.com")
     {
         await using var scope = _factory.Services.CreateAsyncScope();
         var hash = await _factory.QueryAsync(db => db.AgentPlans.Where(p => p.Id == id).Select(p => p.Hash).SingleAsync(Ct));
-        return await PlansAdmin.ApproveAsync(by?.Invoke(scope.ServiceProvider) ?? AdminCall.ForPage(scope.ServiceProvider, approver), id, hash, code, Ct);
+        return await PlansAdmin.ApproveAsync(by?.Invoke(scope.ServiceProvider) ?? AdminCall.ForPage(scope.ServiceProvider, approver) with { RequestHost = host }, id, hash, code, Ct);
     }
 
     private async Task<AdminError?> ChangeAsync(Func<AddressChanges, AdminCall, string?, Task<AdminError?>> change, CurrentUser admin)

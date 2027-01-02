@@ -28,6 +28,9 @@ internal static class AddressEndpoints
     /// <summary><see cref="Problem"/>'s code for a request over a connection from before the change.</summary>
     public const string OldConnection = "connection";
 
+    /// <summary>The page's code when the person has to confirm it's them first (<see cref="AddressChanges.ConfirmAsync"/>).</summary>
+    public const string NotConfirmed = "confirm";
+
     private const string AgainParameter = "again";
 
     internal sealed record SettingView(object? Value, string Source, object? Compose);
@@ -94,7 +97,7 @@ internal static class AddressEndpoints
             .WithSummary("Change address and network settings; undone after 2 minutes unless an Admin keeps them on the admin page")
             .WithDescription("For a script's token with address:write, read and admin:high. Needs If-Match with the ETag you read. " +
                              "A change with warnings is refused (422 address.warnings): send it as a plan with the step address.update, and the Admin who approves it accepts them. " +
-                             "When nobody kept a token's last change, it waits 10 minutes before the next one (429 with Retry-After).")
+                             "After a token's change that nobody kept, all tokens wait 10 minutes before the next one (429 with Retry-After).")
             .Accepts<AddressBody>("application/json")
             .Produces<AddressView>()
             .ProducesProblem(StatusCodes.Status403Forbidden)
@@ -128,7 +131,7 @@ internal static class AddressEndpoints
         {
             var call = AdminCall.ForPage(http.RequestServices, CurrentUser.From(http));
             var error = await AdminWrite.RunAsync(db, () => changes.ConfirmAsync(call, id, CancellationToken.None), CancellationToken.None);
-            problem = error is null ? "yes" : "expired";
+            problem = error is null ? "yes" : error.Ask is null ? "expired" : NotConfirmed;
             if (error is null)
             {
                 await changes.RefreshAsync(CancellationToken.None);
@@ -315,7 +318,7 @@ internal static class AddressEndpoints
         var (edit, invalid) = EditOf(body, sent);
         return edit is null
             ? (Invalid(string.Join(" ", invalid!.Select(field => $"{field.Key}: {string.Join(" ", field.Value)}"))), null)
-            : await call.Services.GetRequiredService<AddressChanges>().SaveAsync(call, edit, requestHost: null, code: null, cancellationToken);
+            : await call.Services.GetRequiredService<AddressChanges>().SaveAsync(call, edit, call.RequestHost, code: null, cancellationToken);
 
         static AdminError Invalid(string message) => new(StatusCodes.Status422UnprocessableEntity, message, Code: "validation");
     }

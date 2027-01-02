@@ -16,7 +16,11 @@ namespace HomePort.Web.Address;
 /// <param name="Errors">By field (the API's names): the change is refused.</param>
 /// <param name="Warnings">The Admin has to accept these.</param>
 /// <param name="Notes">What else depends on the values, to look at.</param>
-internal sealed record AddressCheck(Dictionary<string, string> Errors, List<string> Warnings, List<string> Notes);
+internal sealed record AddressCheck(Dictionary<string, string> Errors, List<string> Warnings, List<string> Notes)
+{
+    /// <summary>A new cookie domain, and nothing says which name is HomePort's own, so nobody knows whether it covers that.</summary>
+    public bool CookieDomainUnchecked { get; init; }
+}
 
 /// <summary>What the address settings may be.</summary>
 internal static class AddressRules
@@ -153,7 +157,7 @@ internal static class AddressRules
     /// <param name="inUse">What to compare with, when that isn't what HomePort runs on now: a token's change that gives way.</param>
     public static async Task<AddressCheck> CheckAsync(
         IServiceProvider services, HomePortOptions options, AddressValues next, string? requestHost, string? clientAddress, CancellationToken cancellationToken,
-        AddressSnapshot? inUse = null)
+        AddressSnapshot? inUse = null, bool byToken = false)
     {
         var db = services.GetRequiredService<HomePortDb>();
         var store = services.GetRequiredService<SettingsStore>();
@@ -246,7 +250,9 @@ internal static class AddressRules
         }
 
         // The domain must cover HomePort's own host, or browsers drop the cookies.
-        if (domain is not null && (host ?? requestHost) is { } ownHost && (values.PublicUrl != now.PublicUrl || domain != now.CookieDomain))
+        var ownHost = host ?? requestHost;
+        var checksDomain = domain is not null && (values.PublicUrl != now.PublicUrl || domain != now.CookieDomain);
+        if (checksDomain && ownHost is not null)
         {
             if (!AppAddresses.CookieReaches(domain, GateSettings.NormalizeHostName(ownHost)))
             {
@@ -302,6 +308,12 @@ internal static class AddressRules
             warnings.Add("The address changes from https to http: sign-ins would travel unprotected, and browsers that remember https may refuse to open it.");
         }
 
+        // The person on the page moves it themselves; a token never decides where such links lead.
+        if (byToken && url is not null && (host != now.PortalHost || OwnPort(url) != (Uri.TryCreate(now.PublicUrl, UriKind.Absolute, out var before) ? OwnPort(before) : null)))
+        {
+            warnings.Add($"HomePort moves to another address. Links in emails, password resets too, lead to {origin} from the moment it's tried.");
+        }
+
         if (origin != now.PortalOrigin && url is not null)
         {
             var oidc = await OidcConfig.LoadAsync(store, cancellationToken);
@@ -323,8 +335,10 @@ internal static class AddressRules
             notes.Add("People who installed HomePort as an app install it again from the new address.");
         }
 
-        return new AddressCheck(errors, warnings, notes);
+        return new AddressCheck(errors, warnings, notes) { CookieDomainUnchecked = checksDomain && ownHost is null };
     }
+
+    private static int? OwnPort(Uri url) => url.IsDefaultPort ? null : url.Port;
 
     private static void Note(Dictionary<string, string> errors, string field, string? error)
     {

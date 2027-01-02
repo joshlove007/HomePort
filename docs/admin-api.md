@@ -410,13 +410,16 @@ hp_curl -s https://homeport.example.com/api/admin/v1/address -X PATCH -H "Conten
 ```
 
 **A change is tried, not kept.** It works at once and is undone after two minutes (five once the new address is reached)
-unless an Admin keeps it on the page. A token can't keep or undo one.
+unless an Admin keeps it on the page and confirms it's them. A token can't keep or undo one. That also goes for a change that
+only saves today's Compose values.
 
 - While a change waits, a token's next one is `409` `address.pending`. An Admin can undo it on the page, or save their own
   instead: that undoes the token's first.
-- When nobody kept a token's last change, that token waits 10 minutes before the next one: `429` `address.token-pause`, with
+- After a token's change that nobody kept, all tokens wait 10 minutes before the next one: `429` `address.token-pause`, with
   `Retry-After`.
-- **Only an Admin accepts warnings**, such as a trusted network of more than one address. A direct change with one is `422`
+- **Only an Admin accepts warnings**, such as a trusted network of more than one address. Moving the public address to
+  another host or port is one too, as links in emails lead there at once. So is a cookie domain while HomePort has no
+  public address to check it against. A direct change with one is `422`
   `address.warnings`, with the `warnings`, and sending `acceptWarnings` is `422` too. Send the same fields as a
   [plan](#plans) with the step `address.update`.
 
@@ -434,8 +437,8 @@ hp_curl -s https://homeport.example.com/api/admin/v1/plans -X POST -H "Content-T
 - An Admin approves it on the plan's page, never with `admin approve-plan`, and confirms it's them as for the same change on
   the page. That accepts the warnings and starts the two minutes; HomePort then opens the page where they keep or undo it.
 - It's checked again for the Admin who looks and approves: the values it started from, the warnings, and whether a network
-  covers the device they're using. If anything differs, it isn't applied.
-- It doesn't count for the token's 10 minutes, as an Admin started it.
+  covers the device they're using. Without a public address, a cookie domain has to cover the name they have HomePort open at. If anything differs, it isn't applied.
+- It doesn't count for the tokens' 10 minutes, as an Admin started it.
 
 ## Settings
 

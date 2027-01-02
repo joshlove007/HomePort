@@ -6,12 +6,14 @@
 @implements IDisposable
 @using HomePort.Web.Address
 @using HomePort.Web.Admin
+@using HomePort.Web.Auth.Oidc
 @using HomePort.Web.Gate
 @using HomePort.Web.Gate.Proxy
 @using HomePort.Web.Hosting
 @inject HomePortOptions Options
 @inject AddressChanges Address
 @inject NavigationManager Navigation
+@inject IJSRuntime JS
 
 @* The settings that used to be Compose-only. A change is tried live and undoes itself after two minutes (AddressChanges);
    confirming is a plain form post, so a real request through the proxy proves that the new values work. *@
@@ -30,36 +32,31 @@
             {
                 <MudAlert Severity="@(_result == "yes" ? Severity.Success : Severity.Warning)" id="hp-address-result">@ResultWords(_result)</MudAlert>
             }
-            @if (AddressRules.SharedCookieDomain(Options.CookieDomain) is { } shared)
-            {
-                <MudAlert Severity="Severity.Warning" id="hp-address-shared-domain">@shared</MudAlert>
-            }
             @if (_settings.Pending is { } pending)
             {
                 <MudPaper Outlined="true" Class="pa-4 hp-settings-card" id="hp-address-pending">
                     <div class="hp-settings-card-head">
-                        <MudText Typo="Typo.h6" HtmlTag="h2">Does HomePort still work?</MudText>
+                        <MudText Typo="Typo.h6" HtmlTag="h2">@(pending.TokenId is null ? "Does HomePort still work?" : "A script is trying new settings")</MudText>
                         <StatusBadge Status="AdminStatus.NeedsSetup" Label="@($"Undone in {Left(pending)}")" />
                     </div>
                     <MudText Class="hp-settings-card-help" role="status">
+                        <span id="hp-address-who">@WhoWords(pending)</span>
+                        The new settings are in use. Unless an Admin keeps them, HomePort goes back to the old ones by itself.
                         @if (pending.TokenId is not null)
                         {
-                            <span id="hp-address-by-token">API token "@pending.TokenName" of @pending.By is trying new settings. The fields below show the ones from before: what you save there takes the place of the token's change. </span>
+                            <span>The fields below show the old ones: what you save there takes the place of the script's change.</span>
                         }
-                        The new settings are in use. Unless an Admin confirms them, HomePort goes back to the old ones by itself.
                     </MudText>
-                    @if (pending.TokenId is not null)
-                    {
-                        <ul class="hp-plain-list ml-5 mb-3" id="hp-address-token-values">
-                            @foreach (var change in AddressChanges.Differences(Before, Options.Address))
-                            {
-                                <li>@change</li>
-                            }
-                        </ul>
-                    }
+                    <ul class="hp-plain-list ml-5 mb-3" id="hp-address-values">
+                        @foreach (var change in AddressChanges.WaitingWords(Options, _settings))
+                        {
+                            <li>@change</li>
+                        }
+                    </ul>
                     @if (OnNewAddress)
                     {
-                        <form method="post" action="@AddressEndpoints.ConfirmPath" data-enhance="false">
+                        @* What a script tries asks to confirm it's you first, on this page. Without the live page the server asks for it. *@
+                        <form method="post" action="@AddressEndpoints.ConfirmPath" data-enhance="false" @ref="_keepForm" @onsubmit="@OnKeep(pending)">
                             <AntiforgeryToken />
                             <input type="hidden" name="@AddressEndpoints.IdField" value="@pending.Id" />
                             <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" id="hp-address-confirm">Keep the new settings</MudButton>
@@ -73,6 +70,10 @@
                         <MudButton Variant="Variant.Outlined" Class="ml-2" Disabled="_busy" OnClick="() => UndoAsync(pending.Id)">Undo now</MudButton>
                     }
                 </MudPaper>
+            }
+            @if (AddressRules.SharedCookieDomain(Options.CookieDomain) is { } shared)
+            {
+                <MudAlert Severity="Severity.Warning" id="hp-address-shared-domain">@shared</MudAlert>
             }
 
             <AddressField Label="Public address" FieldLabel="Address" Value="_publicUrl" Edited="Changed" Disabled="Locked" Error="@ErrorFor(AddressRules.PublicUrlField)"
@@ -172,6 +173,7 @@
     private string? _result;
     private string? _waitingFor;
     private ITimer? _clock;
+    private ElementReference _keepForm;
 
     // Without a public address HomePort can't tell which names are its own.
     private (string Label, string Help) UnknownWords => (Options.Address.PortalHost is null ? UnknownHostAnswer.Allow : Options.UnknownHosts) switch
@@ -291,6 +293,59 @@
         }
     }
 
+    // Only for what a script tries. Otherwise the browser sends the form by itself, which any handler would stop.
+    private EventCallback<EventArgs> OnKeep(PendingAddress pending) =>
+        pending.TokenId is null ? default : EventCallback.Factory.Create<EventArgs>(this, () => KeepAsync(pending.Id));
+
+    // Whether they confirmed it's them is only looked at here; the form uses it up.
+    private async Task KeepAsync(string id)
+    {
+        if (_busy || _settings?.Pending?.Id != id)
+        {
+            return;
+        }
+
+        _busy = true;
+        _result = null;
+        try
+        {
+            var error = await ConfirmBox.RunAsync(Dialogs, async () =>
+            {
+                await using var scope = Scopes.CreateAsyncScope();
+                return await SignInProof.RequireAndKeepAsync(AdminCall.ForPage(scope.ServiceProvider, Caller), ConfirmGroup.Addresses, null,
+                    SignInProof.SettingsPurpose, CancellationToken.None, ConfirmNeed.SecondStep, justNow: true);
+            }, "This keeps the settings that a script changed.");
+            if (error is not null)
+            {
+                Snackbar.Add(error.Message, Severity.Error);
+                return;
+            }
+
+            // Undone while the box was open. Another one that came instead is something else to look at.
+            if (_settings?.Pending?.Id != id)
+            {
+                Snackbar.Add(ResultWords("expired"), Severity.Warning);
+                return;
+            }
+
+            await using var module = await JS.InvokeAsync<IJSObjectReference>("import", $"./{Assets["js/send-form.js"]}");
+            await module.InvokeVoidAsync("send", _keepForm);
+        }
+        catch (Exception exception) when (exception is JSException or JSDisconnectedException or OperationCanceledException)
+        {
+            // The page is leaving, or the form stays for another try.
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private static string WhoWords(PendingAddress pending) =>
+        pending.TokenId is not null ? $"API token \"{pending.TokenName}\" of {pending.By} changed them by itself."
+        : pending.PlanId is { } plan ? $"{pending.By} approved plan {plan}{(pending.TokenName is { } token ? $" of API token \"{token}\"" : null)}."
+        : $"{pending.By ?? "An Admin"} changed them.";
+
     private async Task UndoAsync(string id)
     {
         _busy = true;
@@ -353,6 +408,7 @@
     private static string ResultWords(string result) => result switch
     {
         "yes" => "Confirmed. The new settings are kept.",
+        AddressEndpoints.NotConfirmed => "Confirm it's you first: press Keep the new settings again.",
         "host" => "That wasn't HomePort's new public address. Open it there and confirm again.",
         "https" => "HomePort didn't see that request as https. Undo this change, then set the public address together with your proxy under Trusted proxies.",
         "connection" => "Your browser was still using its old connection, which doesn't show that the new settings work. Close this tab, open HomePort in a new one and confirm there.",

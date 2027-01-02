@@ -57,7 +57,14 @@ internal sealed class PendingAddress
     /// <summary>The API token that started it by itself. Null for an Admin's, which includes a plan they approved.</summary>
     public int? TokenId { get; set; }
 
+    /// <summary>That token's name, or that of the token whose plan an Admin approved.</summary>
     public string? TokenName { get; set; }
+
+    /// <summary>The plan it came from; <see cref="By"/> approved it.</summary>
+    public string? PlanId { get; set; }
+
+    /// <summary>What changes in <see cref="Sections"/>, in words.</summary>
+    public string? Detail { get; set; }
 
     /// <summary>What was saved before, to go back to.</summary>
     public AddressValues Previous { get; set; } = new();
@@ -81,9 +88,6 @@ internal sealed class PendingAddress
 /// <summary>A public host HomePort used over plain http until it moved to https, which was confirmed at <see cref="Until"/>.</summary>
 internal sealed record FormerHttpHost(string Host, DateTime Until);
 
-/// <summary>A change that a token started by itself ended at <see cref="Ended"/>, and nobody had kept it.</summary>
-internal sealed record TokenTrial(int TokenId, DateTime Ended);
-
 /// <summary>
 /// Settings section <c>address</c> (Admin &gt; Address and network, docs/deploy.md "Address and network"): one row, so the
 /// values and the change waiting to be confirmed are always saved together. Fields this version doesn't know are kept.
@@ -101,7 +105,7 @@ internal sealed class AddressSettings
     /// </summary>
     public static readonly TimeSpan ConfirmWithinOnceReached = TimeSpan.FromMinutes(5);
 
-    /// <summary>How long a token waits after a change of its own that nobody kept, so it can't string them together.</summary>
+    /// <summary>How long tokens wait, all of them, after a change one started by itself and nobody kept, so they can't be strung together.</summary>
     public static readonly TimeSpan TokenPause = TimeSpan.FromMinutes(10);
 
     public const int MaxFormerCookieDomains = 5;
@@ -116,8 +120,8 @@ internal sealed class AddressSettings
     /// <summary>Written when a move from http to https is confirmed: what was issued there until then doesn't count any more (<see cref="SessionCookie.PlainCounts"/>).</summary>
     public List<FormerHttpHost> FormerHttp { get; set; } = [];
 
-    /// <summary>Each token's last change that nobody kept, for <see cref="TokenPause"/>.</summary>
-    public List<TokenTrial> TokenTrials { get; set; } = [];
+    /// <summary>When the last change that a token started by itself ended without being kept, for <see cref="TokenPause"/>.</summary>
+    public DateTime? TokenTrialEnded { get; set; }
 
     /// <summary>The saved values without a waiting change.</summary>
     [JsonIgnore]
@@ -157,9 +161,9 @@ internal sealed class AddressSettings
             }
         }
 
-        if (Pending?.TokenId is { } token)
+        if (Pending?.TokenId is not null)
         {
-            TokenTrials = [new(token, now), .. TokenTrials.Where(trial => trial.TokenId != token && now - trial.Ended < TokenPause)];
+            TokenTrialEnded = now;
         }
 
         Undo();
@@ -199,7 +203,6 @@ internal sealed class AddressSettings
             settings.Saved ??= new AddressValues();
             settings.FormerCookieDomains ??= [];
             settings.FormerHttp = [.. (settings.FormerHttp ?? []).Where(former => former?.Host is not null)];
-            settings.TokenTrials = [.. (settings.TokenTrials ?? []).Where(trial => trial is not null)];
             if (settings.Pending is { } pending)
             {
                 pending.OldHosts ??= [];
@@ -296,6 +299,12 @@ internal sealed class AddressSnapshot
 
     /// <summary>A change waits to be confirmed.</summary>
     public bool Waiting { get; }
+
+    /// <summary>
+    /// HomePort had no public address before the waiting change, so it answered on any name and goes on doing that: nobody
+    /// can say which ones people use.
+    /// </summary>
+    public bool AnyNameWaiting => Waiting && _pendingHost is null;
 
     /// <summary>The old public address, only while a change waits (<see cref="PendingAddress.OldPublicUrl"/>).</summary>
     public string? PendingUrl { get; }

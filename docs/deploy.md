@@ -186,8 +186,8 @@ sets one on the page, and *Use the Compose value* goes back to it. `HomePort__Un
 **A change is tried for two minutes.** It works at once, and HomePort goes back to the old values by itself unless an
 Admin presses *Keep the new settings*. When the public address changes, that has to happen at the new address: open it,
 sign in there and confirm. HomePort also checks that the confirming request came over https (if the address is https) and
-through a proxy it trusts. The old address keeps answering while the change waits, so *Undo now* works there too. A
-restart doesn't stop the clock. Once a page is asked for at the new address and arrives as it should, there are five
+through a proxy it trusts. The old address keeps answering while the change waits, so *Undo now* works there too. If
+there was no public address before, every name does. A restart doesn't stop the clock. Once a page is asked for at the new address and arrives as it should, there are five
 minutes in all, once, so there's time for a two-factor sign-in.
 
 **Moving between http and https** gives each address its own sign-in while the change waits: refreshing, signing out and
@@ -206,7 +206,7 @@ back to http, clear HomePort's cookies in a browser whose apps ask to sign in ag
 - A trusted proxy is believed about who is connecting. HomePort refuses networks that cover far more than a proxy, and
   asks before it takes any other network than a single address.
 - A script or an agent can ask for a change through the [admin API](admin-api.md#address-and-network). Only an Admin keeps it,
-  here, and while a script's change is being tried you can undo it or save your own instead.
+  here, after confirming it's them, and while a script's change is being tried you can undo it or save your own instead.
 - Only Admins can change these, after confirming it's them. Every step is in the audit log, and a change raises a
   security alert.
 
