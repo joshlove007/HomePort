@@ -35,7 +35,7 @@
   cursor: pointer;
 }
 
-@media (max-width: 959.95px) {
+@media (max-width: 959.95px), (max-width: 59.996875rem) {
   .hp-ship-more {
     display: block;
   }
@@ -242,7 +242,7 @@
   min-height: 200px;
 }
 
-@media (max-width: 599.98px) {
+@media (max-width: 599.98px), (max-width: 37.49875rem) {
   .hp-ship-card .hp-dock-surface {
     min-height: 340px;
   }

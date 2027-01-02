@@ -62,9 +62,11 @@
   background: var(--mud-palette-background-gray);
   font-size: .8125rem;
   font-weight: 600;
+  overflow-wrap: anywhere;
 }
 
 .hp-list-group-head span {
+  flex-shrink: 0;
   color: var(--mud-palette-text-secondary);
   font-weight: 400;
 }
@@ -562,7 +564,7 @@
   margin: 0 0 4px 36px;
 }
 
-@media (max-width: 599.98px) {
+@media (max-width: 599.98px), (max-width: 37.49875rem) {
   .hp-choice-warning {
     margin-left: 0;
   }
@@ -570,7 +572,7 @@
 
 /* Tabs: handle, logo, name and address, opens, who sees it, switch, menu. */
 .hp-tab-list {
-  --hp-list-grid: 20px 32px minmax(0, 1fr) 8.5rem 11rem 52px 40px;
+  --hp-list-grid: 20px 32px minmax(0, 1fr) 8.5rem 11rem 52px 2.5rem;
 }
 
 /* Two views of one page (Tabs | Categories), each its own address: links drawn as a tab strip, the open one underlined. */
@@ -608,16 +610,16 @@
 }
 
 .hp-category-list {
-  --hp-list-grid: 20px 32px minmax(0, 1fr) 7rem 40px;
+  --hp-list-grid: 20px 32px minmax(0, 1fr) 7rem 2.5rem;
 }
 
 .hp-group-list {
-  --hp-list-grid: 32px minmax(0, 1fr) 7rem 7rem 40px;
+  --hp-list-grid: 32px minmax(0, 1fr) 7rem 7rem 2.5rem;
 }
 
 /* Plugins: icon, name and what it does, status, switch, chevron to its settings. */
 .hp-plugin-list {
-  --hp-list-grid: 32px minmax(0, 1fr) 11rem 52px 24px;
+  --hp-list-grid: 32px minmax(0, 1fr) 11rem 52px 1.5rem;
 }
 
 .hp-plugin-list .hp-list-row {
@@ -629,10 +631,10 @@ a.hp-list-title {
 }
 
 /* Narrow lists (a small window, or the drawer taking room): no "who sees it" column. */
-@container hp-list (max-width: 759.98px) {
+@container hp-list (max-width: 759.98px) or (max-width: 47.49875rem) {
   .hp-tab-list .hp-list-columns,
   .hp-tab-list .hp-list-row {
-    --hp-list-grid: 20px 32px minmax(0, 1fr) 8.5rem 52px 40px;
+    --hp-list-grid: 20px 32px minmax(0, 1fr) 8.5rem 52px 2.5rem;
   }
 
   .hp-tab-list .hp-col-who {
@@ -641,24 +643,24 @@ a.hp-list-title {
 }
 
 /* Phone-narrow lists: two lines per row (name, then category and how it opens), no columns, no drag handle. */
-@container hp-list (max-width: 519.98px) {
+@container hp-list (max-width: 519.98px) or (max-width: 32.49875rem) {
   .hp-tab-list .hp-list-columns,
   .hp-tab-list .hp-list-row {
-    --hp-list-grid: 32px minmax(0, 1fr) 52px 40px;
+    --hp-list-grid: 32px minmax(0, 1fr) 52px 2.5rem;
   }
 
   .hp-category-list .hp-list-columns,
   .hp-category-list .hp-list-row {
-    --hp-list-grid: 32px minmax(0, 1fr) 40px;
+    --hp-list-grid: 32px minmax(0, 1fr) 2.5rem;
   }
 
   .hp-group-list .hp-list-columns,
   .hp-group-list .hp-list-row {
-    --hp-list-grid: 32px minmax(0, 1fr) 40px;
+    --hp-list-grid: 32px minmax(0, 1fr) 2.5rem;
   }
 
   .hp-plugin-list .hp-list-row {
-    --hp-list-grid: 32px minmax(0, 1fr) 52px 24px;
+    --hp-list-grid: 32px minmax(0, 1fr) 52px 1.5rem;
   }
 
   .hp-list-columns,
@@ -681,7 +683,47 @@ a.hp-list-title {
   }
 }
 
-@media (max-width: 599.98px) {
+/* About 300px of room at 100%, or 600px at 200%: the names get the logo's place, and more lines. */
+@media (max-width: 19rem) {
+  .hp-tab-list .hp-list-row {
+    --hp-list-grid: minmax(0, 1fr) 52px 2.5rem;
+  }
+
+  :is(.hp-category-list, .hp-group-list) .hp-list-row {
+    --hp-list-grid: minmax(0, 1fr) 2.5rem;
+  }
+
+  .hp-plugin-list .hp-list-row {
+    --hp-list-grid: minmax(0, 1fr) 52px 1.5rem;
+  }
+
+  .hp-list-row > :is(.hp-list-tile, span:empty) {
+    display: none;
+  }
+
+  .hp-list-title .hp-chip {
+    height: auto;
+  }
+
+  .hp-list-row {
+    gap: 6px;
+    padding-inline: 8px;
+  }
+
+  .hp-list-title {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+
+  .hp-list-title-text,
+  .hp-list-title .hp-chip,
+  .hp-list-sub {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
+@media (max-width: 599.98px), (max-width: 37.49875rem) {
   .hp-list-search {
     flex-basis: 100%;
   }
@@ -773,7 +815,7 @@ a.hp-list-title {
   padding-left: 1.25rem;
 }
 
-@media (max-width: 599.98px) {
+@media (max-width: 599.98px), (max-width: 37.49875rem) {
   .hp-confirm-group {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -807,14 +849,14 @@ a.hp-list-title {
 }
 
 /* In the table a long one must not squeeze the others until their words break. */
-@media (min-width: 600px) {
+@media (min-width: 600px) and (min-width: 37.5rem) {
   .hp-logbook-name {
     display: inline-block;
     min-width: 6rem;
   }
 }
 
-@media (min-width: 960px) {
+@media (min-width: 960px) and (min-width: 60rem) {
   .hp-logbook-address {
     display: inline-block;
     min-width: 12rem;

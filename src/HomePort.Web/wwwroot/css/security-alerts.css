@@ -96,7 +96,7 @@
   font-size: 0.8125rem;
 }
 
-@media (max-width: 599.98px) {
+@media (max-width: 599.98px), (max-width: 37.49875rem) {
   .hp-alert-threshold {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

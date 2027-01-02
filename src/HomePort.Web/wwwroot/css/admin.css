@@ -195,7 +195,29 @@
   white-space: nowrap;
 }
 
-/* Phones: the sidebar becomes a drawer behind the menu button, and the header keeps only what fits. */
+/* The menu is as wide as its text needs, which is 260px until somebody makes their text larger. */
+.hp-admin {
+  --mud-drawer-width-left: max(260px, min(16.25rem, 30vw));
+}
+
+/* Large text on a screen that leaves it no more room than a phone: the names take the place of the icons. */
+@media (min-width: 600px) and (max-width: 37.49rem), (max-width: 19rem) {
+  .hp-admin-nav .mud-nav-link .mud-nav-link-icon,
+  .hp-admin-nav .hp-admin-nav-logo {
+    display: none;
+  }
+
+  .hp-admin-nav .mud-nav-link .mud-nav-link-text {
+    margin-inline-start: 0;
+  }
+
+  .hp-admin .hp-admin-nav .mud-nav-link {
+    padding-inline: 6px;
+  }
+}
+
+/* Phones: the sidebar becomes a drawer behind the menu button, and the header keeps only what fits. By the screen alone, like
+   MudDrawer, which knows nothing of the text size (the other widths here are written in rem too: docs/development.md). */
 @media (max-width: 599.98px) {
   .hp-admin-menu-button.hp-icon-button {
     display: inline-flex;
@@ -275,14 +297,114 @@
   flex-wrap: wrap;
 }
 
+/* In a card (a table on a small screen) a long name or address takes more lines. Its label stays whole. */
+@media (max-width: 960px), (max-width: 60rem) {
+  .mud-sm-table .mud-table-root {
+    table-layout: fixed;
+  }
+
+  .mud-sm-table .mud-table-body .mud-table-cell,
+  .mud-sm-table .mud-table-body .mud-table-cell > * {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .mud-sm-table .mud-table-body .mud-table-cell::before {
+    overflow-wrap: break-word;
+  }
+}
+
+/* MudBlazor makes the cards at 960px of screen. Large text needs them on a wider one: its own rules for them (the "sm" ones),
+   from there to where 60rem ends. That's nowhere at 100%. */
+@media (min-width: 960.02px) and (max-width: 60rem) {
+  .mud-sm-table .mud-table-root :is(.mud-table-head .mud-table-row, .mud-table-foot, colgroup) {
+    display: none;
+  }
+
+  .mud-sm-table .mud-table-body {
+    border-top: 1px solid var(--mud-palette-table-lines);
+  }
+
+  .mud-sm-table .mud-table-row {
+    display: revert;
+  }
+
+  .mud-sm-table .mud-table-cell {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 14px 16px;
+    border: none;
+    text-align: start !important;
+  }
+
+  .mud-sm-table.mud-table-dense .mud-table-cell {
+    padding: 6px 16px;
+  }
+
+  .mud-sm-table .mud-table-row .mud-table-cell:last-child {
+    border-bottom: 1px solid var(--mud-palette-table-lines);
+  }
+
+  .mud-sm-table .mud-table-cell::before {
+    content: attr(data-label);
+    padding-inline-end: 16px;
+    font-weight: 500;
+  }
+}
+
+/* A help text can hold an address, and a dropdown's value a whole sentence or a list of names. Neither may be cut off on a
+   phone, where there's no mouse to show the rest. */
+.mud-input-helper-text,
+.mud-input-helper-text .me-auto {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 600px), (max-width: 37.5rem) {
+  .hp-admin .mud-select .mud-select-input div.mud-input-slot {
+    height: auto;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
+/* A field's label sits on its border, half a line up: half of its own line, so it stays clear of the value in large text. */
+.hp-admin .mud-shrink ~ label.mud-input-label.mud-input-label-inputcontrol.mud-input-label-outlined,
+.hp-admin .mud-input:focus-within ~ label.mud-input-label.mud-input-label-inputcontrol.mud-input-label-outlined {
+  transform: translate(14px, -.375rem) scale(.75);
+}
+
 /* About 300px of room at 100%, or 600px at 200%: a table shown as cards puts each label above its value. */
 @media (max-width: 19rem) {
+  /* A field's label has the line above the field to itself, and as many more as it needs. */
+  .hp-admin .mud-input-control-input-container:has(> .mud-input-label-outlined) {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .hp-admin .mud-input-control-input-container > label.mud-input-label.mud-input-label-inputcontrol.mud-input-label-outlined {
+    position: static;
+    order: -1;
+    max-width: 100%;
+    padding: 0 !important;
+    font-size: .75rem;
+    line-height: 1.4;
+    white-space: normal;
+    transform: none;
+  }
+
+  .hp-admin .mud-input-control-input-container > .mud-input .mud-input-outlined-border > legend {
+    width: 0;
+    padding: 0;
+  }
+
   #hp-admin-main .mud-table-body .mud-table-cell {
     flex-wrap: wrap;
     overflow-wrap: anywhere;
   }
 
-  #hp-admin-main :is(.ow-status, .hp-scope-id) {
+  #hp-admin-main :is(.ow-status, .hp-scope-id, .hp-access-time, .hp-access-person-email) {
     white-space: normal;
   }
 
@@ -351,7 +473,7 @@
   list-style: none;
 }
 
-@media (min-width: 1200px) {
+@media (min-width: 1200px) and (min-width: 75rem) {
   .hp-gallery {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
@@ -470,7 +592,7 @@
 
 /* A status with a detail can be a whole sentence ("Problem · its two-factor sign-in is missing, ..."). With little room it
    takes more lines instead of pushing the page or its card wider than the screen. */
-@media (max-width: 960px) {
+@media (max-width: 960px), (max-width: 60rem) {
   .ow-status:has(.ow-status-detail) {
     display: inline;
     white-space: normal;

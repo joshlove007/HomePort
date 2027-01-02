@@ -345,7 +345,7 @@
     }
 
     private static RenderFragment SectionTitle(string name, string hint) =>
-        @<span class="hp-gate-section-title"><span class="hp-gate-section-name">@name</span><span class="hp-gate-section-hint">@hint</span></span>;
+        @<span class="hp-gate-section-title"><span class="hp-gate-section-name">@name</span><span class="hp-gate-section-hint"><BreakableName Value="@hint" /></span></span>;
 
     private string RulesHint => Form.PathRules.Count == 0 ? "None" : HomePort.Web.Admin.Overview.HumanText.Count(Form.PathRules.Count, "rule");
 

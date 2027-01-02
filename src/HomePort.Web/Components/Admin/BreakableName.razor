@@ -1,0 +1,29 @@
+@* An address, a host or a scope in text that may run out of room: it then breaks after a dot, slash, colon or hyphen (sonarr. |
+   example.com) before it breaks inside a word. Copying it gives the same text. *@
+@foreach (var part in Parts(Value))
+{
+    @part<wbr />
+}
+@code {
+    [Parameter, EditorRequired]
+    public string? Value { get; set; }
+
+    internal static IEnumerable<string> Parts(string? value)
+    {
+        var start = 0;
+        for (var i = 0; i < value?.Length - 1; i++)
+        {
+            // Not between the slashes of https://, and not before the last character.
+            if (value![i] is '.' or '/' or ':' or '-' && value[i + 1] is not ('/' or ' '))
+            {
+                yield return value[start..(i + 1)];
+                start = i + 1;
+            }
+        }
+
+        if (value?.Length > start)
+        {
+            yield return value[start..];
+        }
+    }
+}

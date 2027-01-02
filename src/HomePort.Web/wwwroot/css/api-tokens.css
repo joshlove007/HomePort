@@ -155,7 +155,7 @@
 }
 
 /* Next to the admin menu on a small laptop: the end date goes under the status, and the short columns get what they need. */
-@media (max-width: 1279.98px) {
+@media (max-width: 1279.98px), (max-width: 79.99875rem) {
   .hp-token-table th:first-child { width: auto; }
   .hp-token-table th:nth-child(2) { width: 27%; }
   .hp-token-table th:nth-child(3) { width: 136px; }
@@ -166,13 +166,13 @@
 }
 
 /* Just above the cards there's room for one permission and a number. */
-@media (max-width: 1079.98px) {
+@media (max-width: 1079.98px), (max-width: 67.49875rem) {
   .hp-token-table .hp-token-second, .hp-token-table .hp-token-extra { display: none; }
   .hp-token-table .hp-token-extra-phone { display: inline; }
 }
 
 /* From here down the rows are cards. */
-@media (max-width: 959.98px) {
+@media (max-width: 959.98px), (max-width: 60rem) {
   .hp-token-table, .hp-token-table tbody { display: block; }
   .hp-token-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .hp-token-table tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) auto 20px; grid-template-rows: 19px 16px 18px; align-items: center; min-height: 74px; gap: 2px 6px; padding: 8px 10px; }
