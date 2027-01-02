@@ -54,6 +54,12 @@
   // must not be broken off), and the least time between two tries that the window's focus or the network brings on.
   const RETRY_WAITS = [5000, 10000, 20000, 40000];
   const NO_LOAD_MS = 60000;
+  // A card's connection that hangs is told like an app that says nothing: after this long that it isn't answering, and that
+  // it didn't once the tries of a silent one would be over. Only the words: the frame goes on loading, and still counts.
+  const SLOW_MS = 8000;
+  const ROUND_MS = 95000;
+  // When the page says what a card is waiting for (app.css, hp-dock-late).
+  const WAITING_MS = 1000;
   const RETRY_GAP_MS = 5000;
   // Somebody typing in HomePort: no try until they've stopped for this long, and what was typed this recently shows that a
   // frame took the focus and wasn't clicked into.
@@ -180,7 +186,14 @@
         // Try again had the focus: the card gets it once it's there to see.
         focusNext: false,
         noLoad: 0,
-        // Trying again: null, or { tries, timer, due, over, loading, at }.
+        // A card's frame that hasn't loaded anything yet, whether that's for longer than SLOW_MS, and the end of its tries.
+        slow: 0,
+        isSlow: false,
+        round: 0,
+        // Saying what a card is waiting for, once for each start.
+        waiting: 0,
+        saysWaiting: false,
+        // Trying again: null, or { tries, timer, due, over, loading, at, since, late }; late once ROUND_MS are over.
         retry: null,
         // Counts the times somebody gave the frame an address, so an answer about an earlier one is dropped.
         starts: 0,
@@ -317,6 +330,7 @@
     pane.dataset.drawn = '';
     expectRest(pane);
     const s = state(pane);
+    stopWaiting(pane);
     if (s.focusNext && (!document.activeElement || document.activeElement === document.body)) {
       frameOf(pane).focus({ preventScroll: true });
     }
@@ -331,8 +345,8 @@
       remember(pane);
     }, AT_REST_MS);
   };
-  // Ready, but HomePort's own words still stand in its place.
-  const isCovered = pane => pane.dataset.drawn === undefined && pane.querySelector('.hp-dock-meanwhile') !== null;
+  // HomePort's own words stand in its place: it's ready but hasn't drawn anything, or a new page is on its way.
+  const isCovered = pane => (pane.dataset.drawn === undefined || pane.dataset.state !== 'ready') && pane.querySelector('.hp-dock-meanwhile') !== null;
   // How tall the cards on the account pages were in this browser: next time the page keeps that much room from the start,
   // so what's below doesn't move. (dock-host.js runs before the page is drawn.) Only the height, for these two names.
   const REMEMBERED = ['account.profile', 'account.security'];
@@ -375,11 +389,19 @@
     clearTimeout(s.resting);
     delete pane.dataset.drawn;
     delete pane.dataset.rested;
-    delete pane.dataset.small;
+    setSmall(pane, false);
     s.height = 0;
     s.drawnBy = performance.now() + wait;
     s.settling = false;
     s.drawing = setTimeout(() => drawn(pane), wait);
+    waitAgain(pane);
+  };
+  // HomePort's words are back, after a card that was drawn or that gave no answer: they're said again, unless they are
+  // already or that second is still running.
+  const waitAgain = pane => {
+    if (isCovered(pane) && !state(pane).saysWaiting && !state(pane).waiting) {
+      expectWaiting(pane);
+    }
   };
 
   // The kinds only one surface takes (§8.3).
@@ -427,10 +449,14 @@
             expectDrawing(pane, Math.max(REDRAWN_MS, state(pane).signedInBy - performance.now()));
           }
           sendContext(pane);
+          // The window of a card that was loaded in advance opens now.
+          if (pane.dataset.dockSubject && pane.dataset.state !== 'nohello' && !state(pane).saysWaiting) {
+            expectWaiting(pane);
+          }
           // A card that was loaded in advance and got no answer: now somebody wants it. One whose app no longer knows
           // HomePort says so already, and waits for Try again.
           if (pane.dataset.dockSubject && state(pane).retry && !isForgotten(pane)) {
-            askAgain(pane);
+            askAgain(pane, state(pane).noLoad !== 0);
           }
         }
       });
@@ -564,7 +590,6 @@
         clearTimeout(s.drawing);
         s.drawing = setTimeout(() => drawn(pane), SETTLED_MS);
         s.settling = true;
-        delete pane.dataset.small;
       } else if (pane.dataset.drawn === undefined) {
         // Small, or small again: that's SHIP's page for signing in, or a line that says no. It waits for what's left.
         if (s.settling) {
@@ -572,7 +597,7 @@
           clearTimeout(s.drawing);
           s.drawing = setTimeout(() => drawn(pane), Math.max(0, s.drawnBy - performance.now()));
         }
-        pane.dataset.small = '';
+        setSmall(pane, true);
       }
     },
     'dock:open': (pane, data, s) => {
@@ -674,6 +699,7 @@
     pane.toggleAttribute('data-dock-trying', trying);
     if (isSurface(pane)) {
       pane.dataset.state = 'nohello';
+      setSays(pane, false);
       const said = pane.querySelector('[data-dock-said]');
       const text = trying ? said?.dataset.trying : isForgotten(pane) ? said?.dataset.forgotten : said?.dataset.gaveUp;
       // Only a change is written, so a screen reader hears it once and not at every try.
@@ -686,7 +712,9 @@
   const forgetTries = pane => {
     const s = state(pane);
     clearTimeout(s.retry?.timer);
-    clearTimeout(s.noLoad);
+    clearTimeout(s.round);
+    s.round = 0;
+    stopLoad(s);
     s.retry = null;
     pane.removeAttribute('data-dock-trying');
   };
@@ -696,7 +724,8 @@
     // The button that had the focus goes, so the card that takes its place gets it.
     const focused = said?.parentElement.contains(document.activeElement);
     pane.dataset.state = 'ready';
-    if (said) {
+    // While HomePort's own words still stand there, they're still true.
+    if (said && !state(pane).saysWaiting) {
       said.textContent = '';
     }
     if (focused && pane.querySelector('.hp-dock-meanwhile')) {
@@ -708,18 +737,116 @@
 
   const mayTry = pane => isSurface(pane) || (!state(pane).spoke && !state(pane).touched);
 
-  const giveUp = pane => {
-    const { retry } = state(pane);
-    clearTimeout(retry.timer);
-    Object.assign(retry, { over: true, due: false, loading: false });
+  // With isLoading the time is up while something still loads: only the words change. That load keeps its NO_LOAD_MS, and
+  // until they're over nobody who comes back breaks it off (cameBack).
+  const giveUp = (pane, isLoading = false) => {
+    const s = state(pane);
+    clearTimeout(s.retry.timer);
+    clearTimeout(s.round);
+    if (!isLoading) {
+      stopLoad(s);
+    }
+    Object.assign(s.retry, { over: true, due: false, loading: isLoading });
     say(pane, false);
   };
 
   // Nothing loaded at all: browsers differ in whether their own error page counts as a load.
   const expectLoad = pane => {
     const s = state(pane);
-    clearTimeout(s.noLoad);
+    stopLoad(s);
     s.noLoad = setTimeout(() => noHello(pane), NO_LOAD_MS);
+    if (isSurface(pane)) {
+      s.slow = setTimeout(() => slow(pane), SLOW_MS);
+    }
+  };
+  const stopLoad = s => {
+    clearTimeout(s.noLoad);
+    clearTimeout(s.slow);
+    Object.assign(s, { noLoad: 0, slow: 0, isSlow: false });
+  };
+  const newRetry = loading => ({ tries: 0, timer: 0, due: false, over: false, loading, at: performance.now(), since: performance.now(), late: false });
+  const slow = pane => {
+    const s = state(pane);
+    s.isSlow = true;
+    if (!s.retry) {
+      s.retry = newRetry(true);
+      say(pane, true);
+    } else if (s.retry.late && !s.retry.over) {
+      giveUp(pane, true);
+    } else if (!s.round && !s.retry.over) {
+      // It worked before, and then stopped.
+      newRound(pane, Math.max(0, ROUND_MS - (performance.now() - s.retry.since)));
+    }
+  };
+  // An app that does load finishes its tries, also when that takes longer.
+  const newRound = (pane, wait = ROUND_MS) => {
+    const s = state(pane);
+    clearTimeout(s.round);
+    s.round = setTimeout(() => {
+      if (s.retry && !s.retry.over) {
+        s.retry.late = true;
+        if (s.isSlow) {
+          giveUp(pane, true);
+        }
+      }
+    }, wait);
+  };
+
+  // Screen readers hear what's written into the status line, not what the page came with. It's always the line that shows:
+  // data-small says which of DockWaiting's two that is (app.css), and setSmall is the only one to change it.
+  const sayWaiting = pane => {
+    const said = pane.querySelector('[data-dock-said]');
+    const text = pane.querySelector(pane.dataset.small === undefined ? '.hp-dock-waiting p' : '.hp-dock-waiting .hp-dock-again')?.textContent;
+    if (said && text && pane.dataset.state !== 'nohello' && isCovered(pane)) {
+      setSays(pane, true);
+      if (said.textContent !== text) {
+        said.textContent = text;
+      }
+    }
+  };
+  // Only while the status line has the words are they left out where they show, so they're never read twice, nor not at all.
+  const setSays = (pane, says) => {
+    state(pane).saysWaiting = says;
+    pane.querySelectorAll('.hp-dock-waiting p').forEach(line => {
+      if (says) {
+        line.setAttribute('aria-hidden', 'true');
+      } else {
+        line.removeAttribute('aria-hidden');
+      }
+    });
+  };
+  const setSmall = (pane, small) => {
+    if (small) {
+      pane.dataset.small = '';
+    } else {
+      delete pane.dataset.small;
+    }
+    if (state(pane).saysWaiting) {
+      sayWaiting(pane);
+    }
+  };
+  const expectWaiting = pane => {
+    const s = state(pane);
+    clearTimeout(s.waiting);
+    setSays(pane, false);
+    s.waiting = setTimeout(() => {
+      s.waiting = 0;
+      if (!isShut(pane)) {
+        sayWaiting(pane);
+      } else if (pane.dataset.dockSubject) {
+        // Its window is about to open. Nobody hears what's written before that.
+        expectWaiting(pane);
+      }
+    }, WAITING_MS);
+  };
+  const stopWaiting = pane => {
+    const s = state(pane);
+    clearTimeout(s.waiting);
+    s.waiting = 0;
+    if (s.saysWaiting) {
+      setSays(pane, false);
+      pane.querySelector('[data-dock-said]').textContent = '';
+    }
   };
 
   // --- Whose keyboard it is: an app that puts the cursor in its own field takes it from whoever is typing in HomePort.
@@ -865,11 +992,11 @@
   const noHello = pane => {
     const s = state(pane);
     clearTimeout(s.noHello);
-    clearTimeout(s.noLoad);
+    stopLoad(s);
     forgetAsking(pane);
     s.welcomed = false;
     s.location = null;
-    s.retry ??= { tries: 0, timer: 0, due: false, over: false, loading: false, at: performance.now() };
+    s.retry ??= newRetry(false);
     const { retry } = s;
     retry.loading = false;
     if (retry.over || retry.tries >= RETRY_WAITS.length || !mayTry(pane)) {
@@ -904,6 +1031,10 @@
     const src = frameOf(pane)?.getAttribute('src');
     if (src && src !== 'about:blank') {
       expectLoad(pane);
+      if (isSurface(pane)) {
+        newRound(pane);
+        expectWaiting(pane);
+      }
     }
   };
 
@@ -943,12 +1074,16 @@
     }
   };
 
-  // Somebody asks for it: the tries start over, the first one now.
-  const askAgain = pane => {
+  // Somebody asks for it: the tries start over, the first one now, or with what's still loading.
+  const askAgain = (pane, isLoading = false) => {
     const { retry } = state(pane);
-    Object.assign(retry, { tries: 0, over: false });
+    Object.assign(retry, { tries: 0, over: false, late: false });
+    newRound(pane);
     say(pane, true);
     // A click may have brought the window's focus back too, and that has just started a try.
+    if (isLoading) {
+      return;
+    }
     if (!retry.loading || performance.now() - retry.at > 1000) {
       tryNow(pane);
     }
@@ -974,7 +1109,7 @@
     s.loads += 1;
     s.hellos = 0;
     clearTimeout(s.noHello);
-    clearTimeout(s.noLoad);
+    stopLoad(s);
     const src = frame.getAttribute('src');
     // Every load ends the dimming (§8.2), also one without a hello, such as an error page. A box opened before its own
     // page's load loses it too, until the page's next true.
@@ -994,6 +1129,7 @@
     // While trying again the card keeps saying so.
     if (isSurface(pane) && !s.retry) {
       pane.dataset.state = 'pending';
+      waitAgain(pane);
     }
     // No hello within 4 s: no handshake for this document, so nothing more is sent to it or taken from it, and the
     // tab offers "Open in a new window" (§7.6).

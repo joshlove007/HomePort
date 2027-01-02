@@ -4,11 +4,14 @@
 
 /* Until Inter has arrived, text is drawn in a font the device has, scaled to Inter's width and height, so lines break in the
    same places and nothing moves when it comes. size-adjust is how much wider Inter is on HomePort's own sentences; the
-   other two are Inter's 96.875% and 24.12% divided by it. Where neither font exists, the next in --ow-font does. */
+   other two are Inter's 96.875% and 24.12% divided by it. Where neither font exists, the next in --ow-font does.
+   The range is the letters Inter has: others, such as Arabic and Hebrew, always come from the device and keep its size. A
+   Mac's own font can't be scaled, since no name reaches it here, and unscaled the lines would break elsewhere again. */
 @font-face {
   font-family: "Inter from Segoe UI";
   font-weight: 100 549;
   src: local("Segoe UI");
+  unicode-range: U+0-52F, U+1D00-218F;
   size-adjust: 107.3%;
   ascent-override: 90.28%;
   descent-override: 22.48%;
@@ -19,6 +22,7 @@
   font-family: "Inter from Segoe UI";
   font-weight: 550 680;
   src: local("Segoe UI Semibold");
+  unicode-range: U+0-52F, U+1D00-218F;
   size-adjust: 106.2%;
   ascent-override: 91.22%;
   descent-override: 22.71%;
@@ -29,6 +33,7 @@
   font-family: "Inter from Segoe UI";
   font-weight: 681 900;
   src: local("Segoe UI Bold");
+  unicode-range: U+0-52F, U+1D00-218F;
   size-adjust: 103.3%;
   ascent-override: 93.78%;
   descent-override: 23.35%;
@@ -39,6 +44,7 @@
   font-family: "Inter from Arial";
   font-weight: 100 549;
   src: local("Arial");
+  unicode-range: U+0-52F, U+1D00-218F;
   size-adjust: 107%;
   ascent-override: 90.54%;
   descent-override: 22.54%;
@@ -49,6 +55,7 @@
   font-family: "Inter from Arial";
   font-weight: 550 900;
   src: local("Arial Bold");
+  unicode-range: U+0-52F, U+1D00-218F;
   size-adjust: 101.9%;
   ascent-override: 95.07%;
   descent-override: 23.67%;
@@ -526,6 +533,16 @@ h1:focus {
 
 .hp-dock-surface-fallback p {
   margin: 0;
+}
+
+/* What the card is waiting for is on the page already; the status line says it to screen readers. */
+.hp-dock-surface:not([data-state="nohello"]) [data-dock-said] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .hp-dock-surface:not([data-frame-hint="forgotten"]) .hp-dock-surface-pair,
