@@ -109,9 +109,28 @@ public sealed record HomeNetwork(string? Network, string Text)
     /// <summary><paramref name="lan"/> (the field's text) with the suggestion on a line of its own.</summary>
     public string AddTo(string? lan) => string.IsNullOrWhiteSpace(lan) ? Network! : lan.TrimEnd() + Environment.NewLine + Network;
 
-    /// <summary>Whether one of <paramref name="networks"/> holds all of <paramref name="network"/>.</summary>
-    internal static bool Covers(IEnumerable<IPNetwork> networks, IPNetwork network) =>
-        networks.Any(own => own.PrefixLength <= network.PrefixLength && own.Contains(network.BaseAddress));
+    /// <summary>
+    /// Whether <paramref name="networks"/> together hold every address of <paramref name="network"/>: two halves count as the
+    /// whole. IPv4 and IPv6 are apart, as the gate sees them (<see cref="GateRules.ParseNetworks"/> has IPv4 in its own form).
+    /// </summary>
+    internal static bool Covers(IReadOnlyList<IPNetwork> networks, IPNetwork network)
+    {
+        if (networks.Any(own => own.PrefixLength <= network.PrefixLength && own.Contains(network.BaseAddress)))
+        {
+            return true;
+        }
+
+        // Only smaller ones can still add up to it, each half by itself.
+        IPNetwork[] inside = [.. networks.Where(own => own.PrefixLength > network.PrefixLength && network.Contains(own.BaseAddress))];
+        if (inside.Length < 2)
+        {
+            return false;
+        }
+
+        var (length, upper) = (network.PrefixLength + 1, network.BaseAddress.GetAddressBytes());
+        upper[network.PrefixLength / 8] |= (byte)(0x80 >> (network.PrefixLength % 8));
+        return Covers(inside, new IPNetwork(network.BaseAddress, length)) && Covers(inside, new IPNetwork(new IPAddress(upper), length));
+    }
 
     private static HomeNetwork Found(IPAddress address, IPNetwork network) => new(network.ToString(), $"You're at {address}, on the network {network}.");
 

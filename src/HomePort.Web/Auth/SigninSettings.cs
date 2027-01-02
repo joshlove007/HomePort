@@ -1,5 +1,4 @@
-using System.Text.Json;
-using System.Text.Json.Serialization;
+using HomePort.Data;
 
 namespace HomePort.Web.Auth;
 
@@ -7,7 +6,7 @@ namespace HomePort.Web.Auth;
 /// The sign-in page and session rules (settings section <c>signin</c>, the names docs/import.md uses). Which passwords
 /// are checked lives in <see cref="LdapSettings.Mode"/>.
 /// </summary>
-internal sealed class SigninSettings
+internal sealed class SigninSettings : ReadableWhenDamaged
 {
     public const string Section = "signin";
 
@@ -97,10 +96,6 @@ internal sealed class SigninSettings
     /// </summary>
     public List<string> ReturnHosts { get; set; } = [];
 
-    /// <summary>Properties other code (or a newer version) wrote, kept when this section is saved again.</summary>
-    [JsonExtensionData]
-    public Dictionary<string, JsonElement>? Other { get; set; }
-
     public TimeSpan RememberedLifetime => TimeSpan.FromDays(Math.Clamp(RememberMeDays, 1, 365));
 
     public TimeSpan LockoutLength => TimeSpan.FromMilliseconds(Math.Max(LockoutMs, 0));
@@ -121,4 +116,7 @@ internal sealed class SigninSettings
         RegisterText = other.RegisterText;
         NewTab = other.NewTab;
     }
+
+    protected override void BeStrict() =>
+        (Layout, MatchUserAgent, MatchUserIp, OrganizrCookieForwardAuthOnly, OrganizrCookieHostOnly, RetireLegacySessionCookie) = (LayoutClassic, true, true, true, true, true);
 }

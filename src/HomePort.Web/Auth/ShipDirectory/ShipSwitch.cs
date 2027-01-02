@@ -208,7 +208,7 @@ internal static partial class ShipSwitch
 
             var db = services.GetRequiredService<HomePortDb>();
             var store = services.GetRequiredService<SettingsStore>();
-            var settings = await store.GetAsync<ShipDirectorySettings>(ShipDirectorySettings.Section, cancellationToken);
+            var settings = await ShipMode.StoredAsync(store, cancellationToken);
             if (settings.On)
             {
                 return new(StatusCodes.Status409Conflict, "HomePort already follows SHIP.");
@@ -308,7 +308,7 @@ internal static partial class ShipSwitch
             await ShipCopy.ClearAsync(db, cancellationToken);
             var copy = await ShipCopy.CompareAsync(db, snapshot, now, cancellationToken);
             await ShipCopy.WriteAsync(db, copy, cancellationToken);
-            var settings = await store.GetAsync<ShipDirectorySettings>(ShipDirectorySettings.Section, cancellationToken);
+            var settings = await ShipMode.StoredAsync(store, cancellationToken);
             (settings.On, settings.Issuer) = (true, issuer);
             ShipCopy.RememberNested(settings, copy.Groups!);
             await store.SaveAsync(ShipDirectorySettings.Section, settings, cancellationToken);
@@ -422,10 +422,11 @@ internal static partial class ShipSwitch
         return null;
     }
 
-    /// <summary>What "Put back as before" would do. With <paramref name="apply"/>, it does it, for the ticked accounts too.</summary>
+    /// <summary>What "Put back as before" would do. With <paramref name="by"/>, the Admin who asked for it, it does it, for the ticked accounts too.</summary>
     public static async Task<List<ShipUndoRow>> UndoAsync(
-        HomePortDb db, IReadOnlyList<Group> groups, IReadOnlySet<int> ticks, DateTime now, bool apply, CancellationToken cancellationToken)
+        HomePortDb db, IReadOnlyList<Group> groups, IReadOnlySet<int> ticks, DateTime now, CurrentUser? by, CancellationToken cancellationToken)
     {
+        var apply = by is not null;
         var rows = new List<ShipUndoRow>();
         var followed = await db.ShipAccounts.ToListAsync(cancellationToken);
         var users = await db.Users.Where(u => !u.IsLocalAccount && db.ShipAccounts.Any(a => a.UserId == u.Id)).ToDictionaryAsync(u => u.Id, cancellationToken);
@@ -496,7 +497,9 @@ internal static partial class ShipSwitch
                     what.Add("gets the old email address back");
                     if (apply)
                     {
-                        await UserRules.SetEmailAsync(db, user, account.BeforeEmail, cancellationToken);
+                        var changed = AdminEmailChanges.InEntry(user.Email, account.BeforeEmail);
+                        await UserRules.SetEmailAsync(db, user, account.BeforeEmail, by, cancellationToken);
+                        db.AuditLog.Add(new AuditEntry { Time = now, Action = "user.attributes", Detail = $"{AdminAudit.Describe("User", user.Id, user.Username, [changed])}, as before SHIP" });
                     }
                 }
             }
@@ -552,7 +555,7 @@ internal static partial class ShipSwitch
 
         var db = services.GetRequiredService<HomePortDb>();
         var store = services.GetRequiredService<SettingsStore>();
-        var settings = await store.GetAsync<ShipDirectorySettings>(ShipDirectorySettings.Section, cancellationToken);
+        var settings = await ShipMode.StoredAsync(store, cancellationToken);
         if (!settings.On)
         {
             return new(StatusCodes.Status409Conflict, "HomePort already doesn't follow SHIP.");
@@ -560,7 +563,7 @@ internal static partial class ShipSwitch
 
         var now = time.GetUtcNow().UtcDateTime;
         var groups = await db.Groups.AsNoTracking().ToListAsync(cancellationToken);
-        if (seen is not null && !(await UndoAsync(db, groups, ticks, now, false, cancellationToken)).SequenceEqual(seen))
+        if (seen is not null && !(await UndoAsync(db, groups, ticks, now, by: null, cancellationToken)).SequenceEqual(seen))
         {
             return new(StatusCodes.Status409Conflict, LooksDifferent);
         }
@@ -582,7 +585,7 @@ internal static partial class ShipSwitch
         await ShipCopy.ClearAsync(db, cancellationToken);
         if (seen is not null)
         {
-            await UndoAsync(db, groups, ticks, now, true, cancellationToken);
+            await UndoAsync(db, groups, ticks, now, caller, cancellationToken);
             await db.SaveChangesAsync(cancellationToken);
             // Who stays blocked because of SHIP is remembered, so the page can say why. And an
             // account nobody in SHIP had, so it never goes by itself to somebody new with its user name.

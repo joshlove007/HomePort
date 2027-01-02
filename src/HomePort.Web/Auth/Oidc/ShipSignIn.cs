@@ -240,6 +240,11 @@ internal static class ShipSignIn
         var store = services.GetRequiredService<SettingsStore>();
         var addresses = await AddressesAsync(services.GetRequiredService<HomePortDb>(), store, cancellationToken);
         var config = await OidcConfig.LoadAsync(store, cancellationToken);
+        if (config.Global.Damaged)
+        {
+            return "The stored single sign-on settings can't be read. Save them again on Admin > Single sign-on first.";
+        }
+
         if (Find(config, [.. addresses, origin]) is { } other && other.Id != OidcPresets.Ship)
         {
             return $"SHIP sign-in is already set up through {other.NameFor(config.GetProvider(other.Id))}. Manage it there.";

@@ -690,6 +690,35 @@ public sealed partial class ShipActivityTests : IDisposable
         Assert.Equal(["sid-2"], Assert.Single(_calls).Keys);
     }
 
+    /// <summary>One that isn't a time is replaced too, and the audit log says so. Another provider that can't be read is left as it is.</summary>
+    [Fact]
+    public async Task A_time_that_cant_be_read_is_set_at_the_start_and_recorded()
+    {
+        using var client = await SignedInAsync();
+        const string Broken = """{"enabled":true,"clientId":"homeport","twoFactor":7}""";
+        await _test.WithDbAsync(async db =>
+        {
+            var row = await db.Settings.SingleAsync(s => s.Name == "oidc.ship", Ct);
+            var json = System.Text.Json.Nodes.JsonNode.Parse(row.Json)!;
+            json[OidcConnection.Property] = new System.Text.Json.Nodes.JsonObject { ["at"] = 1 };
+            row.Json = json.ToJsonString();
+            db.Settings.Add(new SettingsSection { Name = "oidc.generic", Json = Broken, Updated = DateTime.UtcNow });
+            db.Settings.Add(new SettingsSection { Name = "oidc.google", Json = """{"\ud800":1}""", Updated = DateTime.UtcNow });
+            return await db.SaveChangesAsync(Ct);
+        });
+
+        await OidcConnection.StartAsync(_test.App.Services, Ct);
+        await OidcConnection.StartAsync(_test.App.Services, Ct);
+
+        var (ship, google, entries) = await _test.WithDbAsync(async db => (
+            await db.Settings.AsNoTracking().Where(s => s.Name == "oidc.ship").Select(s => s.Json).SingleAsync(Ct),
+            await db.Settings.AsNoTracking().Where(s => s.Name == "oidc.google").Select(s => s.Json).SingleAsync(Ct),
+            await db.AuditLog.Where(a => a.Action == "settings.repair").Select(a => a.Detail).ToListAsync(Ct)));
+        Assert.Equal(System.Text.Json.JsonValueKind.String, System.Text.Json.JsonElement.Parse(ship).GetProperty(OidcConnection.Property).ValueKind);
+        Assert.Equal("""{"\ud800":1}""", google);
+        Assert.StartsWith("Saved 'oidc.ship' again, which couldn't be read (connectionChanged)", Assert.Single(entries), StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task A_change_while_homeport_gathers_who_to_name_sends_nothing()
     {

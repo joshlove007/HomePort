@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using HomePort.Data;
 
 namespace HomePort.Web.Mail;
 
@@ -7,7 +8,7 @@ namespace HomePort.Web.Mail;
 /// The SMTP server HomePort sends email through (settings section <c>mail</c>, edited on <c>/admin/email</c>). The
 /// password is the secret <see cref="PasswordSecret"/>, or a <c>file:</c> reference in <see cref="PasswordFile"/>.
 /// </summary>
-internal sealed class MailSettings
+internal sealed class MailSettings : ReadableWhenDamaged
 {
     public const string Section = "mail";
     public const string PasswordSecret = "mail.password";
@@ -22,7 +23,22 @@ internal sealed class MailSettings
     public int Port { get; set; } = 587;
 
     /// <summary><see cref="SecurityStartTls"/> (port 587), <see cref="SecurityTls"/> (port 465) or <see cref="SecurityNone"/>.</summary>
+    [Decides]
     public string Security { get; set; } = SecurityStartTls;
+
+    /// <summary>Whether <paramref name="security"/> is a kind of connection HomePort can make. It never guesses at any other: that would be one without TLS.</summary>
+    public static bool KnowsSecurity(string? security) => security is SecurityNone or SecurityStartTls or SecurityTls;
+
+    protected override bool IsWhole(JsonElement stored) => KnowsSecurity(Security);
+
+    protected override void StayStrict(IReadOnlySet<string> missing)
+    {
+        if (!KnowsSecurity(Security))
+        {
+            NotKnown(nameof(Security));
+            Security = SecurityStartTls;
+        }
+    }
 
     /// <summary>Sign in to the server as this user; empty sends without signing in (a relay that trusts HomePort's address).</summary>
     public string Username { get; set; } = string.Empty;
@@ -47,13 +63,9 @@ internal sealed class MailSettings
     /// </summary>
     public string PortalUrl { get; set; } = string.Empty;
 
-    /// <summary>Properties other code (or a newer version) wrote, kept when this section is saved again.</summary>
-    [JsonExtensionData]
-    public Dictionary<string, JsonElement>? Other { get; set; }
-
     /// <summary>A server and a sender: enough to send.</summary>
     [JsonIgnore]
-    public bool IsConfigured => Host.Trim().Length > 0 && MailAddresses.IsUsable(FromAddress);
+    public bool IsConfigured => Host?.Trim().Length > 0 && MailAddresses.IsUsable(FromAddress);
 
     /// <summary>Where links in emails point: <see cref="PortalUrl"/>, else <paramref name="publicUrl"/>; null when neither is an http(s) address.</summary>
     public Uri? LinkBase(string? publicUrl) => ParseBase(PortalUrl) ?? ParseBase(publicUrl);

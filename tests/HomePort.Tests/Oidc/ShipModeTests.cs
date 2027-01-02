@@ -106,6 +106,68 @@ public sealed partial class ShipModeTests : IDisposable
         Assert.Equal(0, await _test.WithDbAsync(db => db.Sessions.CountAsync(s => s.UserId == user.Id, Ct)));
     }
 
+    /// <summary>
+    /// Nobody comes in, or up, while HomePort can't tell whether it follows SHIP: not with SHIP, another provider or a password, and no
+    /// Admin enables or promotes anybody by hand.
+    /// </summary>
+    [Theory]
+    [InlineData("{")]
+    [InlineData("""{"on":"yes","issuer":"https://id.example.test"}""")]
+    [InlineData("""{"on":true,"links":[]}""")]
+    public async Task While_its_settings_cant_be_read_nobody_gets_in_or_up(string json)
+    {
+        var (here, gone) = (Ship.Person("alex"), Ship.Person("robin"));
+        var local = await _test.AddUserAsync("emergency", GroupLevels.Admin, change: u => u.IsLocalAccount = true);
+        var boss = await _test.AddUserAsync("boss", GroupLevels.Admin);
+        var alex = await _test.AddUserAsync("alex", GroupLevels.User, change: u => u.DirectoryObjectId = here);
+        var robin = await _test.AddUserAsync("robin", GroupLevels.User, change: u => (u.DirectoryObjectId, u.Disabled) = (gone, true));
+        // An Admin's own block, where SHIP would say yes.
+        var blocked = Ship.Person("pat");
+        var pat = await _test.AddUserAsync("pat", GroupLevels.User, change: u => (u.DirectoryObjectId, u.Disabled) = (blocked, true));
+        await _test.ConfigureAsync("keycloak");
+        await StartAsync();
+        await _test.WithDbAsync(async db =>
+        {
+            // In the providers' own mapping everybody would be an Admin.
+            var store = new SettingsStore(db, _test.Time);
+            var global = await store.GetAsync<OidcSettings>(OidcSettings.Section, Ct);
+            (global.UpdateGroupsOnLogin, global.DefaultGroupId, global.AutoCreateUsers) = (true, GroupLevels.Admin, true);
+            await store.SaveAsync(OidcSettings.Section, global, Ct);
+            await db.ShipAccounts.Where(a => a.UserId == robin.Id).ExecuteDeleteAsync(Ct);
+            db.ShipAccounts.Add(new ShipAccount { UserId = robin.Id, ShipId = gone, BlockedReason = ShipReasons.Disabled });
+            await db.Settings.Where(s => s.Name == ShipDirectorySettings.Section).ExecuteUpdateAsync(s => s.SetProperty(x => x.Json, json), Ct);
+            return await db.SaveChangesAsync(Ct);
+        });
+        await LinkAsync(alex.Id, here);
+        await LinkAsync(alex.Id, here, "keycloak");
+        await LinkAsync(robin.Id, gone);
+
+        Assert.Null(await SignInAsync(here, "alex"));
+        Assert.Null(await SignInAsync(gone, "robin"));
+        Assert.Null(await SignInAsync(Guid.NewGuid(), "somebody"));
+        _test.SignIns.Clear();
+        _test.Idp.Claims = FakeIdp.Person(here.ToString(), "alex", null);
+        using (var client = _test.Client())
+        using (await _test.SignInAsync(client, "keycloak"))
+        {
+            Assert.Empty(_test.SignIns);
+        }
+
+        await _test.WithDbAsync(async db =>
+        {
+            Assert.True(await ShipMode.IsOnAsync(db, Ct));
+            var enables = await ShipFollower.EnablesAsync(db, _test.Time, Ct);
+            Assert.NotNull(enables[robin.Id].Refusal);
+            Assert.Contains("can't read", enables[pat.Id].Refusal!.Message, StringComparison.Ordinal);
+            Assert.Equal(ShipMode.KeepLocalAccount, await ShipMode.CheckDeleteAsync(db, await db.Users.SingleAsync(u => u.Id == local.Id, Ct), Ct));
+            return true;
+        });
+        Assert.Equal((GroupLevels.User, false), await UserAsync(alex.Id) is var a ? (a.GroupId, a.Disabled) : default);
+        Assert.Equal((GroupLevels.User, true), await UserAsync(robin.Id) is var r ? (r.GroupId, r.Disabled) : default);
+        Assert.Equal(GroupLevels.Admin, (await UserAsync(boss.Id)).GroupId);
+        Assert.Equal(5, await _test.WithDbAsync(db => db.Users.CountAsync(Ct)));
+    }
+
     [Fact]
     public async Task With_ship_feed_down_the_last_good_copy_still_lets_people_in()
     {

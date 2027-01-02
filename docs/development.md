@@ -232,7 +232,8 @@ nothing else. Existing examples: `Hosting/HostingSetup.cs`, `Auth/AuthSetup.cs`,
   are told to change it in the directory; accounts without a HomePort password (single sign-on) are told how they sign
   in. Both see the sign-in page's "forgot password" link when one is set. A wrong current password counts towards the
   sign-in lockout (`SignInThrottle`, same account and address keys). A change ends every other session and keeps the
-  current one, and is audited as `user.password_change` (`user.password_change.failed` for a wrong current password).
+  current one, and is audited as `user.password_change`, or `user.local-account-password` for the Local account, which
+  also sends a security alert (`user.password_change.failed` for a wrong current password).
 
 ### Group labels
 
@@ -567,13 +568,15 @@ refused; old tickets are never renewed as they are and expire within the 7-day i
   moment, so the admin stylesheets and scripts are in `App.razor`'s static head. So is a stylesheet that several pages
   share (`css/admin-access.css`, `css/ship-lists.css`): linked in a page's body it arrives after the first paint, and the
   page jumps. Only a page with a stylesheet all its own links it in its body (as Gate does with `css/gate-admin.css`).
+- A date in text is `d MMM yyyy` ("5 Jan 2027"), with the day of the week where there is room (`<LocalDate>`). The pages people
+  see outside Admin write times in the browser's own short style (`js/account.js`, `js/speedtest.js`).
 - Times on admin pages: wrap the page in `<BrowserZone>` and show each time with `<LocalTime Value="..." />` ("3 hours
   ago", the full date and time in the viewer's own time zone on hover and focus; UTC until the browser has answered).
   "Yesterday" and "3 days ago" count calendar days in that zone, and the words move on once a minute while the page is
   live (one timer per `BrowserZone`). `Focusable="false"` keeps a time out of the Tab order (screen readers still get
   the full time): Backups does that, so its rows aren't a string of stops that do nothing.
 - **Keyboard.** Escape closes every admin dialog (`MudDialogProvider CloseOnEscapeKey` in AdminLayout; closing counts
-  as Cancel). A dialog with fields implements `IUnsavedEdits` (`UnsavedDialogs.cs`), so closing it with edits asks first; Escape inside a field counts what was just typed there (`admin-focus.js`). A form or panel that opens in place on an `AdminPage` moves focus with `Focus` (`PageFocus.cs`,
+  as Cancel). A dialog with fields implements `IUnsavedEdits` (`UnsavedDialogs.cs`), so closing it with edits asks first; Escape inside a field counts what was just typed there (`admin-focus.js`). The same class keeps one dialog of each kind open at a time, so a double-click or a held Enter never stacks them: show dialogs through `IDialogService`, and give an editor `EditorParameters` with the id of what it edits. A question asked twice gets its yes once; only "Confirm it's you" and "Discard unsaved changes?" give everybody who asked the same answer. A form or panel that opens in place on an `AdminPage` moves focus with `Focus` (`PageFocus.cs`,
   `wwwroot/js/admin-focus.js`): `Focus.Open("#form-id")` when it opens (the first field gets focus, the button that
   opened it is remembered, even if it disables itself), `Focus.Move("#button-id")` for the next step of the same flow
   (a new token's Copy button), and `Focus.Return()` on Cancel, Done or Save (back to that button). The moves run after
@@ -610,6 +613,8 @@ refused; old tickets are never renewed as they are and expire within the 7-day i
   ring in the primary colour (`#1d4ed8` light, `#60a5fa` dark), field outlines `--hp-input-border` (3:1), corners 12px
   on cards and 8px on buttons and fields, monospace text in `--hp-font-mono`. The font is
   Inter, self-hosted by the library (SIL OFL 1.1, license beside it); there is no second heading font.
+  Until it has arrived, `app.css` draws text in Segoe UI or Arial scaled to Inter's width and height ("Inter from ..."), so
+  lines break in the same places and the page doesn't jump. Put those names after "Inter" wherever you name it.
   `.hp-stack` spaces its direct children evenly (`--hp-stack-space`, default 1rem).
 - **Empty states** look the same everywhere: `<EmptyState Icon="@Icons.Material.Outlined.Bookmarks" Text="No bookmarks
   yet. …" />` (the shared library's, plain HTML so static and MudBlazor pages can both use it) draws a
@@ -759,7 +764,13 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   `UnsavedChangesBar` sticks to the bottom of the window, only while the form differs from what was loaded, with
   "Unsaved changes · Discard · Save". Leaving the page with changes asks first (a dialog inside the admin, the
   browser's own prompt for a reload or another site). Actions that apply at once (uploads, generating a key, test
-  buttons) stay where they are and aren't part of the form. To adopt it:
+  buttons) stay where they are and aren't part of the form. For a `ReadableWhenDamaged` section pass its `Damaged` as
+  `Repair`: the bar then says the saved settings can't be read, and saves without a change. Load them, and read them again in the save,
+  with `GetToRepairAsync`, so fields the page doesn't show aren't lost, and add `SettingsRepair.Audit`, which refuses
+  anybody but an Admin. A stored secret stays only if `CredentialBindings.NeedsSecretsAgain` says so: give it the settings as they were
+  read, not a copy, since a copy doesn't say what couldn't be read. Code that looks at a section's JSON itself parses it with
+  `SettingsJson` and nothing else (`SettingsJsonTests` looks for it): .NET reads names and texts late, so half a character
+  (`\ud800` alone) or a name that's there twice would only throw somewhere later. To adopt it:
 
   ```razor
   <UnsavedChangesBar Dirty="_saved.IsDirty(_settings)" Busy="_busy" OnSave="SaveAsync" OnDiscard="Discard" />
@@ -875,7 +886,9 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   300ms (logo, "Opening <app>…", a 2px bar), `loaded`, or `failed` with `data-reason`. `js/portal-start.js` runs before
   the markup so an app that loads before `portal.js` still counts. The failure panel offers Open in a new window, Edit
   tab (Co-Admin and up) and, when the app isn't answering (`down`, `local`), Try again and Show the page anyway; an app
-  known not to show here (`blocked`, `insecure`) gets no Try again, since that can't change. A
+  that refuses to be shown (`blocked`) gets Try again too, which for a Co-Admin has HomePort check the app first. That check
+  can be wrong, so their card also has Show the page anyway: it loads the app this once, with the "Not loading?" bar, and
+  keeps the mark. An `insecure` one gets neither, since that can't change. A
   browser can't see into another site's frame (an app refusing to be framed, and Chromium's own error page for an app
   that is down, fire `load` like any other), so the detectable reasons are: `down` (the server says the app isn't
   answering, below), `insecure` (http:// app in an https:// portal, except loopback hosts browsers trust:
@@ -1608,10 +1621,17 @@ Record who did what in `AuditLog` (`AuditEntry`), in the same `SaveChanges` (and
 
 The audit log is at `/admin/audit` (Admin and Co-Admin; only admins export CSV or change retention). The `audit`
 settings section holds `retentionDays` (default 365, 0 keeps everything); a background job deletes older entries daily
-in small batches and leaves an `audit.prune` entry. It, the Logbook's and the chat's first ask `Hosting/CleanUpGuard.cs`, so
+in small batches and leaves an `audit.prune` entry. It and the other jobs that delete by age (the Logbook,
+the chat, HealthChecks results, the list of sent alerts) first ask `Hosting/CleanUpGuard.cs`, so
 a server whose clock is wrong doesn't take new entries for old: nothing is deleted in the first hour after a start, and
-when the clock is more than two days away from the last look (settings section `cleanup.clock`), or there was none yet,
-nothing for another 24 hours, with a line in the log. A new job that deletes by age asks it too.
+when the clock went more than two days further or less than HomePort was running since (settings section `cleanup.clock`), all
+gaps together and measured from where the clock was furthest back or ahead (so a step back doesn't hide later steps ahead), or nothing was known yet, nothing until HomePort has run for another 24 hours, with a line in the log. A server that's off for days again before those are over (on for an
+evening a week, say) cleans up at its next start, with ages counted from the start before. That only happens
+at the first look after a start: when the clock jumps by more than two days in all while HomePort runs, or the server slept, it waits
+again. Two starts with a clock that's far ahead, also days apart, can still delete too early. It only sees the clock when a job asks, so a jump there and back between two looks goes unnoticed.
+A clock that stays wrong for the whole 24 hours is believed afterwards. Entries written while the clock was far behind keep
+that date, so they go early once it's right again. A server that always restarts within its first hour never cleans up.
+A new job that deletes by age asks it too.
 
 The page shows each entry in words (`Components/Admin/Audit/AuditText.cs`): the action as a phrase ("Changed homepage
 widget") with an icon for its area, and the detail without ids, `True`/`False` or group numbers (a widget's type is its
@@ -1663,14 +1683,15 @@ trailing slash aside) and query exactly: `SecurityAlertNetwork.SameServer`).
   only dropped once the backlog is read; at a start, every one before the cursor still within the window is counted
   again (read in pages), so failures either side of a restart add up. While it works through a backlog (batches of 500), the
   throttle's windows end by the time of the entries read so far, and by the clock once caught up.
-- **Events**: a new Admin or Co-Admin; N failed sign-ins (`signin.failed`) for one account or from one address within
+- **Events**: a new Admin or Co-Admin (naming a new email address, a linked sign-in or a deleted account of the same name from the last 30 days: `AdminHistory`); N failed sign-ins (`signin.failed`) for one account or from one address within
   a window, and every lockout (`signin.blocked`, written by the sign-in for the key the failure locked: an account's
   entry names it and says `locked=account`, an address's names no account and says `locked=address`, and is alerted
   and throttled by the address); an Admin's sign-in (`signin.ok`, `signin.oidc`, whose entry names the session it
   started in `AuditEntry.SessionId`) with that session's browser family and network (IPv4 /24, IPv6 /64) not in
   `KnownDevices` for them (the first check seeds it from their sessions started before that one, and an admin with
   nothing to go on learns the first one quietly; a sign-in whose session can't be read, from before entries named it
-  or deleted since, is skipped: no alert and nothing learned, since its browser is unknown); two-factor sign-in removed from an Admin (`user.2fa.off`, `user.2fa.reset`), their new recovery codes (`user.2fa.codes`), the built-in gate switched
+  or deleted since, is skipped: no alert and nothing learned, since its browser is unknown); two-factor sign-in removed from an Admin (`user.2fa.off`, `user.2fa.reset`), their new recovery codes (`user.2fa.codes`), a new email address of an
+  Admin or Co-Admin, also one from the last 30 days (`user.admin-email`, which `HomePortDb` writes with any save that changes one; those of one sync are one alert), the built-in gate switched
   from on to off, a new API key (`config.apikey`, or `organizrAPI` through the config API); an Organizr
   import (`import.organizr`); an app made public (`gate.app.public`, written next to a gated app's create or update entry
   whenever that save leaves it public and it wasn't before, by the gate page, the tab editor, the admin API, an import

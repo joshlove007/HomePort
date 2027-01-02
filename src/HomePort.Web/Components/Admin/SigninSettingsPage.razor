@@ -128,6 +128,12 @@
                         A photo behind the sign-in card: JPEG, PNG or WebP, at most 8 MB. Everyone sees it, also before
                         signing in. Without one, the page shows a quiet brand gradient.
                     </MudText>
+                    @if (_backgroundDamaged)
+                    {
+                        <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3" id="hp-background-damaged">
+                            The saved background can't be read, so the sign-in page shows the default one. Here's what's left of it: Save puts it back.
+                        </MudAlert>
+                    }
                     @* A small picture of the sign-in page: the photo (or the default), the dim overlay and the frosted card. *@
                     <div role="img" aria-label="@(_backgroundUrl is null ? "Preview: the default background" : "Preview: the uploaded photo behind the sign-in card")"
                          style="@PreviewStyle">
@@ -169,7 +175,19 @@
                     }
                     @* The directory's fields only matter while it's on, so they fold away until then (what's saved stays saved). *@
                     <MudCollapse Expanded="_ldap.Enabled">
-                    @if (_hasDirectoryLinks && _savedIssuer is not null && IssuerOf(_hosts, _ldap) != _savedIssuer)
+                    @if (_storedLdap is { Damaged: true })
+                    {
+                        @* Nobody can tell what the address was, but the accounts' links do. *@
+                        if (!string.IsNullOrWhiteSpace(_hosts) && _linkedTo.Find(issuer => !DirectoryLinks.IsSameDirectory(issuer, IssuerOf(_hosts, _ldap))) is { } other)
+                        {
+                            <MudAlert Severity="Severity.Warning" Class="my-3" id="hp-signin-other-directory">
+                                Accounts are linked to the directory at <code>@other</code>. With other servers or another base
+                                DN they stay linked to that one, and its Admins and Co-Admins can't sign in with this one. If
+                                the directory has moved, save it with the address it had first, and change it after that.
+                            </MudAlert>
+                        }
+                    }
+                    else if (_hasDirectoryLinks && _savedIssuer is not null && IssuerOf(_hosts, _ldap) != _savedIssuer)
                     {
                         <MudAlert Severity="Severity.Warning" Class="my-3">
                             You changed the servers or base DN. When you save, every account linked to the directory (admins
@@ -313,7 +331,7 @@
         </MudCard>
 
     </MudStack>
-    <UnsavedChangesBar Dirty="_saved.IsDirty(CurrentForm)" Busy="_busy" OnSave="SaveAsync" OnDiscard="Discard" />
+    <UnsavedChangesBar Dirty="_saved.IsDirty(CurrentForm)" Repair="@(_isAdmin && (_damaged || _backgroundDamaged))" RepairNote="@_repairNote" Busy="_busy" OnSave="SaveAsync" OnDiscard="Discard" />
 }
 </AdminPageShell>
 
@@ -333,6 +351,8 @@
     private string? _savedIssuer;
     // Accounts a change of servers or base DN would move; none in a first setup.
     private bool _hasDirectoryLinks;
+    // The addresses the accounts are linked to, the newest first.
+    private List<string> _linkedTo = [];
     private CurrentUser _caller = CurrentUser.Guest;
     private string? _suggestedCookieDomain;
 
@@ -346,12 +366,13 @@
     private int _dim = SigninBackgroundSettings.DefaultDim;
     private readonly FormSnapshot _saved = new();
     private LdapSettings? _storedLdap;
+    private bool _damaged;
     private bool _hasBindPassword;
     private SigninSettings? _storedSignin;
 
     internal const string ReenterBindPassword =
         "Enter the lookup account password again, or clear it. You changed the servers or weakened TLS (LDAPS, StartTLS or " +
-        "the certificate check), and HomePort only sends a stored password to the directory it was saved for, as securely as then.";
+        "the certificate check), or they can't be read any more, and HomePort only sends a stored password to the directory it was saved for, as securely as then.";
 
     /// <summary>The form's directory settings now point elsewhere, or with weaker TLS, than the stored password was saved for.</summary>
     private bool DirectoryMoved
@@ -379,7 +400,7 @@
         !SecretStore.KeepsStored(bindPassword) ||
         !await secrets.ExistsAsync(LdapSettings.BindPasswordSecret, cancellationToken) ||
         !HomePort.Web.Settings.CredentialBindings.NeedsSecretsAgain(
-            LdapSettings.Section, await settings.GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken), form);
+            LdapSettings.Section, await settings.GetToRepairAsync<LdapSettings>(LdapSettings.Section, cancellationToken), form);
 
     /// <summary>Everything Save writes, for the unsaved-changes bar. Uploads and the API key apply at once and aren't in it.</summary>
     private sealed record Form(SigninSettings Signin, LdapSettings Ldap, string? BindPassword, string? ReturnHosts, string? Hosts, int Dim);
@@ -404,13 +425,19 @@
 
     protected override async Task OnInitializedAsync()
     {
-        _signin = await Settings.GetAsync<SigninSettings>(SigninSettings.Section);
-        _ldap = await Settings.GetAsync<LdapSettings>(LdapSettings.Section);
+        _signin = await Settings.GetToRepairAsync<SigninSettings>(SigninSettings.Section);
+        _ldap = await Settings.GetToRepairAsync<LdapSettings>(LdapSettings.Section);
         _returnHosts = string.Join(", ", _signin.ReturnHosts);
         _hosts = string.Join(", ", _ldap.Hosts);
         _savedIssuer = PasswordSignIn.DirectoryIssuer(_ldap);
-        _hasDirectoryLinks = await Db.ExternalLogins.AnyAsync(l => l.Provider == DirectoryIdentity.Provider);
-        _storedLdap = FormSnapshot.Copy(_ldap);
+        _linkedTo = await Db.ExternalLogins.Where(l => l.Provider == DirectoryIdentity.Provider)
+            .GroupBy(l => l.Issuer).OrderByDescending(same => same.Max(l => l.Linked)).Select(same => same.Key).ToListAsync();
+        _hasDirectoryLinks = _linkedTo.Count > 0;
+        // Saving turns a mode HomePort doesn't know into the one it stood for.
+        _ldap.Mode = _ldap.ModeInUse;
+        _damaged = _signin.Damaged || _ldap.Damaged;
+        // As it was read, since a copy doesn't say what couldn't be.
+        _storedLdap = await Settings.GetToRepairAsync<LdapSettings>(LdapSettings.Section);
         _storedSignin = FormSnapshot.Copy(_signin);
         _hasBindPassword = await Secrets.ExistsAsync(LdapSettings.BindPasswordSecret);
         _bindPassword = await Secrets.GetAsync(LdapSettings.BindPasswordSecret) is null ? string.Empty : SecretStore.Masked;
@@ -420,14 +447,20 @@
         _ldapCa = LdapCa.GetConnectionTrust();
         _suggestedCookieDomain = CompatCookies.UsableCookieDomainSuggestion(new Uri(Navigation.BaseUri).HostName());
         await LoadBackgroundAsync();
+        _repairNote = string.Join(' ', new[]
+        {
+            SettingsRepair.Names(_signin, _ldap, _background),
+            _ldap.LdapsTurnedOn ? LdapsTurnedOn : null,
+            _ldap.GroupsLost ? GroupsLost : null,
+        }.OfType<string>());
         _saved.Take(CurrentForm!);
     }
 
     private async Task LoadBackgroundAsync()
     {
-        var background = await Background.GetSettingsAsync(CancellationToken.None);
-        _backgroundUrl = Background.UrlFor(background);
-        _dim = background.EffectiveDim;
+        _background = await Background.GetToRepairAsync(CancellationToken.None);
+        _backgroundUrl = Background.UrlFor(_background);
+        _dim = _background.EffectiveDim;
     }
 
     internal enum SettingsAccess
@@ -454,6 +487,19 @@
     private Task<SettingsAccess> AccessNowAsync() => AccessAsync(Db, _caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None);
 
     private const string SavedMessage = "Sign-in settings saved";
+
+    private SigninBackgroundSettings? _background;
+
+    // Only an Admin's save repairs it.
+    private bool _backgroundDamaged => _isAdmin && _background is { Damaged: true };
+
+    private string? _repairNote;
+
+    internal const string LdapsTurnedOn =
+        "HomePort can't tell whether the connection to the directory was encrypted, so LDAPS is switched on here: check that your directory has it.";
+
+    internal const string GroupsLost =
+        "The directory groups can't be read either. Set them again on Directory groups first: until then nobody they don't name can sign in through the directory.";
 
     private async Task SaveAsync()
     {
@@ -513,10 +559,12 @@
 
             _signin!.OrganizrCookieHostOnlySince = form.Signin.OrganizrCookieHostOnlySince;
             _storedSignin = FormSnapshot.Copy(form.Signin);
+            _damaged = false;
 
-            if (_backgroundUrl is not null)
+            if (_backgroundUrl is not null || _backgroundDamaged)
             {
                 await SaveBackgroundDimAsync(Db, _caller, Time, Background, form.Dim, CancellationToken.None);
+                _background = await Background.GetToRepairAsync(CancellationToken.None);
             }
 
             // Where the Organizr cookie goes decides which gated apps sign in with the handshake.
@@ -745,9 +793,11 @@
             return "Only admins can do that.";
         }
 
+        var before = await background.GetSettingsAsync(cancellationToken);
         var error = await background.SaveAsync(upload, cancellationToken);
         if (error is null)
         {
+            SettingsRepair.Audit(db, caller, time, SigninBackgroundSettings.Section, before);
             AdminAudit.Add(db, caller, time, "signin.background", "Sign-in background uploaded");
             await db.SaveChangesAsync(cancellationToken);
         }
@@ -764,8 +814,10 @@
             return "Only admins can do that.";
         }
 
+        var before = await background.GetSettingsAsync(cancellationToken);
         if (await background.SaveDimAsync(dim, cancellationToken) is { } change)
         {
+            SettingsRepair.Audit(db, caller, time, SigninBackgroundSettings.Section, before);
             AdminAudit.Add(db, caller, time, "signin.background", $"Sign-in background dim: {change.From}% -> {change.To}%");
             await db.SaveChangesAsync(cancellationToken);
         }
@@ -782,6 +834,7 @@
             return "Only admins can do that.";
         }
 
+        SettingsRepair.Audit(db, caller, time, SigninBackgroundSettings.Section, await background.GetSettingsAsync(cancellationToken));
         await background.RemoveAsync(cancellationToken);
         AdminAudit.Add(db, caller, time, "signin.background", "Sign-in background removed");
         await db.SaveChangesAsync(cancellationToken);

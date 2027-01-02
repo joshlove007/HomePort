@@ -153,6 +153,155 @@ public sealed class LastWayInTests : IDisposable
         Assert.Null(await ChangeAsync(await CallerAsync(await _test.AddUserAsync("alice", GroupLevels.Admin)), "single sign-on off"));
     }
 
+    /// <summary>
+    /// A repair starts from strict choices, often with sign-in switched off. Saved like that it leaves nobody, so it waits until an Admin
+    /// has switched it on, or has the Local account.
+    /// </summary>
+    [Theory]
+    [InlineData("the provider", "groupMappings")]
+    [InlineData("the provider", "twoFactor")]
+    [InlineData("single sign-on", "groupMappings")]
+    [InlineData("single sign-on", "defaultGroupId")]
+    public async Task A_repair_leaves_an_Admin_who_can_sign_in(string what, string field)
+    {
+        var admin = await OnlyByProviderAsync();
+        var section = what == "the provider" ? OidcProviderSettings.SectionFor(Provider) : OidcSettings.Section;
+        var whole = await JsonAsync(section);
+        await DamageAsync(section, field);
+
+        Assert.Equal(SignInMethods.RepairNeedsAnAdmin.Message, await RepairAsync(on: false));
+        Assert.True(await IsDamagedAsync(section));
+        Assert.Null(await RepairAsync(on: true));
+        Assert.False(await IsDamagedAsync(section));
+
+        await StoreAsync(section, whole);
+        await DamageAsync(section, field);
+        await AddLocalAccountAsync();
+        Assert.Null(await RepairAsync(on: false));
+        Assert.False(await IsDamagedAsync(section));
+
+        Task<string?> RepairAsync(bool on) => what == "the provider" ? RepairProviderAsync(admin, on) : RepairGlobalAsync(admin, on);
+    }
+
+    /// <summary>Single sign-on and its provider are two pages, so one is saved first. In either order the second save closes it.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_repair_on_two_pages_gets_there_in_either_order(bool providerFirst)
+    {
+        var admin = await OnlyByProviderAsync();
+        var sections = new[] { OidcProviderSettings.SectionFor(Provider), OidcSettings.Section };
+        await DamageAsync(sections[0], "twoFactor");
+        await DamageAsync(sections[1], "groupMappings");
+
+        foreach (var provider in new[] { providerFirst, !providerFirst })
+        {
+            Assert.Equal(SignInMethods.RepairNeedsAnAdmin.Message, await RepairAsync(provider, on: false));
+            Assert.Null(await RepairAsync(provider, on: true));
+        }
+
+        Assert.False(await IsDamagedAsync(sections[0]) || await IsDamagedAsync(sections[1]));
+        await using var scope = _test.App.Services.CreateAsyncScope();
+        Assert.True(await SignInMethods.AnyAdminCanAsync(scope.ServiceProvider, SecretFiles.UnknownCount, Ct));
+
+        Task<string?> RepairAsync(bool provider, bool on) => provider ? RepairProviderAsync(admin, on) : RepairGlobalAsync(admin, on);
+    }
+
+    /// <summary>A provider no Admin has a link with is no reason to wait for its page.</summary>
+    [Fact]
+    public async Task A_repair_doesnt_count_on_a_provider_no_Admin_comes_through()
+    {
+        var admin = await OnlyByProviderAsync();
+        await DamageAsync(OidcProviderSettings.SectionFor(Provider), "twoFactor");
+        await StoreAsync(OidcProviderSettings.SectionFor("google"), "{");
+        await DamageAsync(OidcSettings.Section, "groupMappings");
+        await _test.WithDbAsync(db => db.ExternalLogins.ExecuteDeleteAsync(Ct));
+
+        Assert.Equal(SignInMethods.RepairNeedsAnAdmin.Message, await RepairGlobalAsync(admin, on: true));
+        await AddLocalAccountAsync();
+        Assert.Null(await RepairGlobalAsync(admin, on: true));
+    }
+
+    [Theory]
+    [InlineData(LdapSettings.Both)]
+    [InlineData(LdapSettings.External)]
+    public async Task A_repaired_directory_leaves_an_Admin_who_can_sign_in(string mode)
+    {
+        var admin = await DirectoryAdminAsync();
+        var ldap = Directory(mode);
+        await SaveAsync(LdapSettings.Section, ldap);
+        await DamageAsync(LdapSettings.Section, "useStartTls");
+
+        Assert.Equal(SignInMethods.NoAdminLeftCode, (await RepairDirectoryAsync(l => l.Enabled = false))?.Code);
+        Assert.True(await IsDamagedAsync(LdapSettings.Section));
+        // The address is another one for HomePort now, and the links go along.
+        Assert.Null(await RepairDirectoryAsync(l => (l.UseSsl, l.Hosts) = (true, ["dc.example.test"])));
+        Assert.False(await IsDamagedAsync(LdapSettings.Section));
+
+        async Task<AdminError?> RepairDirectoryAsync(Action<LdapSettings> change)
+        {
+            var left = FormSnapshot.Copy(await ToRepairAsync<LdapSettings>(LdapSettings.Section));
+            change(left);
+            await using var scope = _test.Scopes.CreateAsyncScope();
+            return await AdminPage.RunAsCallerAsync(_test.Scopes, admin, TimeProvider.System, async (services, current) =>
+            {
+                Confirmed.WithPassword(services, admin.SessionId!, await _test.StampAsync(admin.Id!.Value));
+                return await SigninSettingsAdmin.SaveAsync(AdminCall.ForPage(services, current), await services.GetRequiredService<SettingsStore>().GetToRepairAsync<SigninSettings>(SigninSettings.Section, Ct),
+                    left, SecretStore.Masked, null, "again", _ => { }, Ct);
+            });
+        }
+    }
+
+    private async Task<string?> RepairGlobalAsync(CurrentUser admin, bool on)
+    {
+        var form = FormSnapshot.Copy(await ToRepairAsync<OidcSettings>(OidcSettings.Section));
+        // Nobody can tell which group people got, so the page shows it off.
+        Assert.False(form.Enabled);
+        form.Enabled = on;
+        return await OidcAdminActions.SaveGlobalAsync(_test.Scopes, admin, form, Confirmed.Passed, Ct);
+    }
+
+    private async Task<string?> RepairProviderAsync(CurrentUser admin, bool on)
+    {
+        var form = FormSnapshot.Copy(await ToRepairAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(Provider)));
+        Assert.False(form.Enabled);
+        // The strict choice is a second step for everybody, which this Admin doesn't have.
+        (form.Enabled, form.TwoFactor) = (on, OidcProviderSettings.TwoFactorNone);
+        return await OidcAdminActions.SaveProviderAsync(_test.Scopes, admin, Provider, form, SecretStore.Masked, Confirmed.Passed, Ct);
+    }
+
+    private async Task AddLocalAccountAsync()
+    {
+        var local = await _test.AddUserAsync("emergency", GroupLevels.Admin, change: u => (u.PasswordHash, u.IsLocalAccount, u.DirectorySignInDisabled) = ("x", true, true));
+        await SetSecretAsync(PasswordSignIn.TotpSecretName(local.Id), Code);
+    }
+
+    private Task<string> JsonAsync(string section) => _test.WithDbAsync(db => db.Settings.Where(s => s.Name == section).Select(s => s.Json).SingleAsync(Ct));
+
+    private Task<int> StoreAsync(string section, string json) => _test.WithDbAsync(async db =>
+    {
+        await db.Settings.Where(s => s.Name == section).ExecuteDeleteAsync(Ct);
+        db.Settings.Add(new SettingsSection { Name = section, Json = json, Updated = DateTime.UtcNow.AddDays(-1) });
+        return await db.SaveChangesAsync(Ct);
+    });
+
+    private async Task DamageAsync(string section, string field)
+    {
+        var json = System.Text.Json.Nodes.JsonNode.Parse(await JsonAsync(section))!;
+        json[field] = new System.Text.Json.Nodes.JsonArray(new System.Text.Json.Nodes.JsonArray());
+        await StoreAsync(section, json.ToJsonString());
+        Assert.True(await IsDamagedAsync(section));
+    }
+
+    private async Task<bool> IsDamagedAsync(string section) => !HomePort.Web.Backups.SettingsCheck.CanBeRead(section, await JsonAsync(section));
+
+    private async Task<T> ToRepairAsync<T>(string section)
+        where T : ReadableWhenDamaged, new()
+    {
+        await using var scope = _test.App.Services.CreateAsyncScope();
+        return await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetToRepairAsync<T>(section, Ct);
+    }
+
     [Theory]
     [InlineData("directory off", true)]
     [InlineData("no servers", true)]
@@ -383,6 +532,49 @@ public sealed class LastWayInTests : IDisposable
         var provider = await SettingsAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(Provider));
         change(provider);
         await SaveAsync(OidcProviderSettings.SectionFor(Provider), provider);
+    }
+
+    /// <summary>
+    /// Mappings that can't be read say nothing about who's an Admin, so the directory signs in the last one only when nothing else
+    /// does. Whatever it decides, it takes nothing from them.
+    /// </summary>
+    [Theory]
+    [InlineData("nothing else", true)]
+    [InlineData("single sign-on", false)]
+    [InlineData("single sign-on that's off", true)]
+    [InlineData("a Local account", false)]
+    public async Task Unreadable_directory_groups_let_the_last_Admin_in_only_when_its_the_only_way(string other, bool signsIn)
+    {
+        var admin = await DirectoryAdminAsync();
+        var ldap = Directory(LdapSettings.Both);
+        ldap.Groups = new() { Enabled = true, DenyWhenNoMatch = true, Unreadable = true };
+        await SaveAsync(LdapSettings.Section, ldap);
+        _test.Ldap.Accounts["alice"] = "Dir-pass-1";
+        _test.Ldap.People["alice"] = new("alice@example.com", "Alice", null, Groups: new LdapGroups([]));
+        await _test.WithDbAsync(db => db.Users.Where(u => u.Id == admin.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.PasswordHash, "copy"), Ct));
+        if (other.StartsWith("single sign-on", StringComparison.Ordinal))
+        {
+            await _test.ConfigureAsync(Provider, provider: p => (p.Enabled, p.TwoFactor) = (other == "single sign-on", OidcProviderSettings.TwoFactorNone));
+            await _test.WithDbAsync(async db =>
+            {
+                db.ExternalLogins.Add(new ExternalLogin { Provider = Provider, Issuer = FakeIdp.Issuer, Subject = "alice", UserId = admin.Id!.Value, Linked = DateTime.UtcNow });
+                return await db.SaveChangesAsync(Ct);
+            });
+        }
+        else if (other == "a Local account")
+        {
+            await AddLocalAccountAsync();
+        }
+
+        var sessions = await _test.WithDbAsync(db => db.Sessions.CountAsync(s => s.UserId == admin.Id && !s.Revoked, Ct));
+        using var client = _test.Client();
+        using var response = await SigninFixture.PostSignInPageAsync(client, SigninFixture.NewIp(), "", "signin", ("Username", "alice"), ("Password", "Dir-pass-1"));
+
+        Assert.Equal(signsIn, SigninFixture.FindCookie(response, AuthSetup.CookieName) is not null);
+        Assert.Equal(signsIn ? 1 : 0, await _test.WithDbAsync(db => db.AuditLog.CountAsync(a => a.Action == "ldap.lastAdminKept", Ct)));
+        Assert.True(await _test.WithDbAsync(db => db.Sessions.CountAsync(s => s.UserId == admin.Id && !s.Revoked, Ct)) >= sessions);
+        var after = await _test.WithDbAsync(db => db.Users.AsNoTracking().SingleAsync(u => u.Id == admin.Id, Ct));
+        Assert.Equal((GroupLevels.Admin, "copy"), (after.GroupId, signsIn ? "copy" : after.PasswordHash));
     }
 
     private async Task<CurrentUser> OnlyByProviderAsync()

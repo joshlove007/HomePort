@@ -89,6 +89,24 @@ class FakeSurface extends FakePane {
   // In a window that isn't open.
   shut = false;
 
+  // What HomePort shows in its place until it's drawn.
+  waitsFor = '';
+
+  // The two lines in its place, of which one shows.
+  lines = [0, 1].map(() => ({
+    hidden: null,
+    setAttribute(name, value) { this.hidden = name === 'aria-hidden' ? value : this.hidden; },
+    removeAttribute(name) { this.hidden = name === 'aria-hidden' ? null : this.hidden; },
+  }));
+
+  get hidesLines() {
+    return this.lines.every(line => line.hidden === 'true');
+  }
+
+  querySelectorAll(selector) {
+    return selector === '.hp-dock-waiting p' ? this.lines : [];
+  }
+
   closest(selector) {
     return selector === 'dialog:not([open])' && this.shut ? {} : null;
   }
@@ -96,6 +114,12 @@ class FakeSurface extends FakePane {
   querySelector(selector) {
     if (selector === '[data-dock-said]') {
       return this.said;
+    }
+    if (this.waitsFor && selector === '.hp-dock-waiting .hp-dock-again') {
+      return { textContent: 'Signing you in again' };
+    }
+    if (this.waitsFor && (selector === '.hp-dock-waiting p' || selector === '.hp-dock-meanwhile')) {
+      return { textContent: this.waitsFor };
     }
     return selector === 'iframe.hp-dock-surface-frame' ? this.frame : null;
   }
@@ -142,6 +166,12 @@ const pageWith = ({ accent = '', stored = new Map(), answers = {} }, ...panes) =
     const target = Object.assign(new FakeElement(), { closest: () => pane });
     observers.at(-1)([{ target }, { target }]);
   };
+  // The page draws its tabs and cards.
+  const appear = () => observers.at(-2)([{ type: 'childList', addedNodes: [{}] }]);
+  const readdress = (pane, src) => {
+    pane.frame.src = src;
+    observers.at(-2)([{ type: 'attributes', addedNodes: [], target: pane.frame }]);
+  };
   const localStorage = { getItem: key => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value), removeItem: key => stored.delete(key) };
   const context = vm.createContext({
     window, document, localStorage, CustomEvent, Event, EventTarget, TextEncoder, URL, performance, crypto, getComputedStyle, fetch, Element: FakeElement,
@@ -172,7 +202,7 @@ const pageWith = ({ accent = '', stored = new Map(), answers = {} }, ...panes) =
       callback();
     }
   });
-  return { tellSubject, waiting, runAfter, window, document, kept, events, dock, receive, load, runTimers, assigned, posts, of: kind => events.filter(e => e.kind === kind) };
+  return { tellSubject, appear, readdress, waiting, runAfter, window, document, kept, events, dock, receive, load, runTimers, assigned, posts, of: kind => events.filter(e => e.kind === kind) };
 };
 
 const hello = (extra = {}) => ({
@@ -767,7 +797,8 @@ const ASKING_MS = 5 * 60 * 1000;
 
 // A card in a window with HomePort's own buttons beside it, and a clock the test moves. `say` leaves room for the rate.
 const asking = (t, setUp = [new FakeSurface('admin.user', 'theme surfaces', GUID)]) => {
-  let now = performance.now();
+  // Whole milliseconds: with a fraction, adding 500 can come out a hair under 500 later, which the limit rightly refuses.
+  let now = Math.ceil(performance.now());
   t.mock.method(performance, 'now', () => now);
   const surface = setUp.at(-1);
   surface.parentElement = {};
@@ -1041,6 +1072,86 @@ test('a forgotten app is left alone when the window or the network comes back, u
   same(loads.map(count => count()), [0, 1]);
 });
 
+test('the page keeps no room for a card whose app no longer knew HomePort last time, until it says hello', async () => {
+  const stored = new Map();
+  const visitWith = state => {
+    const surface = new FakeSurface('account.security');
+    surface.dataset.tabId = '7';
+    const host = pageWith({ stored, answers: { '/api/dock/7/known': () => knownAnswer(state) } }, surface);
+    host.appear();
+    return { surface, host, isAway: () => surface.attributes.has('data-dock-away') };
+  };
+
+  const first = visitWith('forgotten');
+  assert.equal(first.isAway(), false);
+  first.host.load(first.surface);
+  first.host.runAfter(4000);
+  await settle();
+  assert.equal(first.isAway(), true);
+
+  const next = visitWith('unknown');
+  assert.equal(next.isAway(), true);
+  next.host.receive(surfaceHello(), { source: next.surface.frame.contentWindow });
+  assert.equal(next.isAway(), false);
+  assert.equal(stored.size, 0);
+
+  // An app that only doesn't answer may be back next time.
+  const down = visitWith('unknown');
+  down.host.load(down.surface);
+  down.host.runAfter(4000);
+  await settle();
+  assert.equal(down.isAway(), false);
+  assert.equal(stored.size, 0);
+});
+
+test('each app is remembered by itself, and one that is paired again starts anew', async () => {
+  const stored = new Map();
+  const OTHER = 'https://other.example.com';
+  const visitWith = (profilePairing = '1') => {
+    const profile = new FakeSurface('account.profile');
+    Object.assign(profile.dataset, { tabId: '8', dockOrigin: OTHER, dockPaired: profilePairing });
+    const security = new FakeSurface('account.security');
+    Object.assign(security.dataset, { tabId: '7', dockPaired: '5' });
+    const host = pageWith({ stored, answers: { '/api/dock/8/known': () => knownAnswer('forgotten'), '/api/dock/7/known': () => knownAnswer('known') } }, profile, security);
+    host.appear();
+    return { profile, security, host, away: () => [profile, security].map(pane => pane.attributes.has('data-dock-away')) };
+  };
+
+  const first = visitWith();
+  first.host.load(first.profile);
+  first.host.runAfter(4000);
+  await settle();
+  assert.deepEqual(first.away(), [true, false]);
+
+  // The healthy app keeps its room, and its hello leaves the other's absence.
+  const next = visitWith();
+  assert.deepEqual(next.away(), [true, false]);
+  next.host.receive(surfaceHello(), { source: next.security.frame.contentWindow });
+  assert.deepEqual(visitWith().away(), [true, false]);
+
+  // Paired again: its room is there before it says anything.
+  assert.deepEqual(visitWith('2').away(), [false, false]);
+
+  // One entry per app, and never many.
+  for (let app = 0; app < 20; app++) {
+    const surface = new FakeSurface('account.security');
+    Object.assign(surface.dataset, { tabId: '7', dockOrigin: `https://app${app}.example.com`, dockPaired: '1' });
+    const host = pageWith({ stored, answers: { '/api/dock/7/known': () => knownAnswer('forgotten') } }, surface);
+    host.appear();
+    host.load(surface);
+    host.runAfter(4000);
+    await settle();
+  }
+  assert.equal(stored.size, 1);
+  assert.equal(JSON.parse(stored.get('hp-dock-away')).length, 8);
+
+  // What can't be read counts as nothing.
+  for (const odd of ['1', 'x', 'null', '[null,1]', '{}']) {
+    stored.set('hp-dock-away', odd);
+    assert.deepEqual(visitWith().away(), [false, false]);
+  }
+});
+
 test('any other answer, and one that comes after a hello, changes nothing', async () => {
   for (const state of ['known', 'unknown']) {
     const surface = new FakeSurface('account.security');
@@ -1120,7 +1231,318 @@ test('a try that never loads anything counts as failed, and Try again starts ove
   assert.equal(surface.said.textContent, 'Trying again');
   host.load(surface);
   host.runAfter(4000);
-  same(host.waiting(), [10000]);
+  same(host.waiting(), [95000, 10000]);
+});
+
+test('a card whose connection hangs is told as soon as a silent one, and ends as soon, without breaking off what loads', () => {
+  const surface = new FakeSurface('account.security');
+  surface.frame.src = `${APP}/card`;
+  const host = page(surface);
+  const loads = countLoads(surface);
+  host.appear();
+
+  host.runAfter(1000);
+  host.runAfter(8000);
+  assert.equal(surface.said.textContent, 'Trying again');
+  assert.ok(surface.attributes.has('data-dock-trying'));
+  assert.equal(loads(), 0);
+  host.runAfter(60000);
+  host.runAfter(5000);
+  assert.equal(loads(), 1);
+  host.runAfter(8000);
+  host.runAfter(95000);
+  assert.equal(surface.said.textContent, 'No answer');
+  assert.ok(!surface.attributes.has('data-dock-trying'));
+  // What still loads keeps its time.
+  same(host.waiting(), [60000]);
+  same(surface.said.writes, ['Trying again', 'No answer']);
+
+  // It loads after all.
+  host.receive(surfaceHello(), { source: surface.frame.contentWindow });
+  assert.equal(surface.dataset.state, 'ready');
+});
+
+test('coming back after "no answer" leaves what still loads alone, and replaces it once it hung for its whole time', t => {
+  const surface = new FakeSurface('account.security');
+  surface.frame.src = `${APP}/card`;
+  const host = page(surface);
+  const loads = countLoads(surface);
+  let now = performance.now();
+  t.mock.method(performance, 'now', () => now);
+  const comeBack = () => {
+    now += 6000;
+    host.window.dispatchEvent(new Event('focus'));
+    host.window.dispatchEvent(new Event('online'));
+  };
+  host.appear();
+  host.runAfter(8000);
+  host.runAfter(60000);
+  host.runAfter(5000);
+  assert.equal(loads(), 1);
+  host.runAfter(8000);
+  host.runAfter(95000);
+  assert.equal(surface.said.textContent, 'No answer');
+  comeBack();
+  comeBack();
+  assert.equal(loads(), 1);
+
+  // Its own time is over: one new load, however often somebody comes back.
+  host.runAfter(60000);
+  assert.equal(loads(), 1);
+  comeBack();
+  comeBack();
+  comeBack();
+  assert.equal(loads(), 2);
+  same(surface.said.writes, ['Trying again', 'No answer']);
+  host.receive(surfaceHello(), { source: surface.frame.contentWindow });
+  assert.equal(surface.dataset.state, 'ready');
+});
+
+test('a card that worked and then hangs ends as soon too', t => {
+  const surface = new FakeSurface('account.security');
+  const host = page(surface);
+  countLoads(surface);
+  const now = performance.now();
+  t.mock.method(performance, 'now', () => now);
+  host.receive(surfaceHello(), { source: surface.frame.contentWindow });
+  host.load(surface);
+  host.load(surface);
+  host.runAfter(4000);
+  assert.equal(surface.said.textContent, 'Trying again');
+  host.runAfter(5000);
+  host.runAfter(8000);
+  host.runAfter(95000);
+  assert.equal(surface.said.textContent, 'No answer');
+});
+
+test('a try that has only just begun when the time is up gets its chance', () => {
+  const surface = new FakeSurface('account.security');
+  surface.frame.src = `${APP}/card`;
+  const host = page(surface);
+  countLoads(surface);
+  host.appear();
+  host.load(surface);
+  host.runAfter(4000);
+  host.runAfter(5000);
+  host.runAfter(95000);
+  assert.equal(surface.said.textContent, 'Trying again');
+  host.runAfter(8000);
+  assert.equal(surface.said.textContent, 'No answer');
+});
+
+test('opening somebody while their card still loads starts the time over, not the load', () => {
+  const surface = new FakeSurface('admin.user');
+  surface.frame.src = `${APP}/card`;
+  const host = page(surface);
+  const loads = countLoads(surface);
+  host.appear();
+  host.runAfter(1000);
+  host.runAfter(8000);
+  host.tellSubject(surface, PERSON);
+  assert.equal(loads(), 0);
+  same(host.waiting(), [60000, 95000]);
+});
+
+test('what a card waits for is said once, until the card is there to read', () => {
+  const surface = new FakeSurface('account.security');
+  surface.waitsFor = 'Getting your password';
+  surface.frame.src = `${APP}/card`;
+  const host = page(surface);
+  const from = { source: surface.frame.contentWindow };
+  host.appear();
+  same(surface.said.writes, []);
+  host.runAfter(1000);
+  host.receive(surfaceHello(), from);
+  assert.equal(surface.said.textContent, 'Getting your password');
+  host.receive(resize(300), from);
+  host.runAfter(80);
+  assert.equal(surface.dataset.drawn, '');
+  same(surface.said.writes, ['Getting your password', '']);
+});
+
+test('the status line says what the page says while the app signs in again', () => {
+  const surface = new FakeSurface('account.security');
+  surface.waitsFor = 'Getting your password';
+  surface.frame.src = `${APP}/card`;
+  const host = page(surface);
+  const from = { source: surface.frame.contentWindow };
+  host.appear();
+  host.receive(surfaceHello(), from);
+  host.receive(resize(25), from);
+  host.runAfter(1000);
+  assert.equal(surface.said.textContent, 'Signing you in again');
+
+  // A second page for signing in, and then the one with the card: nothing new to say.
+  host.receive(surfaceHello(), from);
+  host.receive(resize(25), from);
+  host.runAfter(80);
+  host.receive(surfaceHello(), from);
+  host.receive(resize(25), from);
+  host.receive(resize(300), from);
+  host.runAfter(80);
+  same(surface.said.writes.filter(Boolean), ['Signing you in again']);
+  assert.equal(surface.said.textContent, '');
+});
+
+test('the status line only changes to signing in once the card stays small', () => {
+  const surface = new FakeSurface('account.security');
+  surface.waitsFor = 'Getting your password';
+  surface.frame.src = `${APP}/card`;
+  const host = page(surface);
+  const from = { source: surface.frame.contentWindow };
+  host.appear();
+  host.receive(surfaceHello(), from);
+  host.runAfter(1000);
+  host.receive(resize(25), from);
+  host.receive(surfaceHello(), from);
+  host.runAfter(80);
+  same(surface.said.writes.filter(Boolean), ['Getting your password']);
+
+  host.receive(resize(25), from);
+  host.runAfter(80);
+  same(surface.said.writes.filter(Boolean), ['Getting your password', 'Signing you in again']);
+  assert.equal(surface.dataset.small, '');
+
+  // The card that comes straight after its first small height takes the place of the words as they are.
+  const next = new FakeSurface('account.security');
+  next.waitsFor = 'Getting your password';
+  next.frame.src = `${APP}/card`;
+  const other = page(next);
+  other.appear();
+  other.receive(surfaceHello(), { source: next.frame.contentWindow });
+  other.runAfter(1000);
+  other.receive(resize(25), { source: next.frame.contentWindow });
+  other.receive(resize(300), { source: next.frame.contentWindow });
+  other.runAfter(80);
+  same(next.said.writes.filter(Boolean), ['Getting your password']);
+  assert.equal(next.said.textContent, '');
+});
+
+test('the words are said again when they come back after no answer, and read on the page until then', () => {
+  const surface = new FakeSurface('account.security');
+  surface.waitsFor = 'Getting your password';
+  surface.frame.src = `${APP}/card`;
+  const host = page(surface);
+  countLoads(surface);
+  const from = { source: surface.frame.contentWindow };
+  host.appear();
+  host.runAfter(1000);
+  assert.ok(surface.hidesLines);
+  host.load(surface);
+  host.runAfter(4000);
+  host.runAfter(5000);
+  assert.equal(surface.said.textContent, 'Trying again');
+
+  host.receive(surfaceHello(), from);
+  host.receive(resize(25), from);
+  assert.equal(surface.said.textContent, '');
+  assert.ok(!surface.hidesLines);
+  host.runAfter(1000);
+  assert.equal(surface.said.textContent, 'Signing you in again');
+  assert.ok(surface.hidesLines);
+  host.receive(resize(300), from);
+  host.runAfter(80);
+  assert.equal(surface.said.textContent, '');
+});
+
+test('a drawn card that loads again says what it waits for, unless it is there within a second', () => {
+  const surface = new FakeSurface('account.security');
+  surface.waitsFor = 'Getting your password';
+  surface.frame.src = `${APP}/card`;
+  const host = page(surface);
+  const from = { source: surface.frame.contentWindow };
+  const draw = () => {
+    host.receive(resize(300), from);
+    host.runAfter(80);
+    assert.equal(surface.dataset.drawn, '');
+  };
+  host.appear();
+  host.receive(surfaceHello(), from);
+  draw();
+  host.load(surface);
+  host.receive(surfaceHello(), from);
+  draw();
+  host.runAfter(1000);
+  same(surface.said.writes.filter(Boolean), []);
+
+  // The first load counts the hello before it.
+  host.load(surface);
+  host.load(surface);
+  assert.equal(surface.dataset.state, 'pending');
+  host.runAfter(1000);
+  same(surface.said.writes.filter(Boolean), ['Getting your password']);
+  host.receive(surfaceHello(), from);
+  host.receive(resize(25), from);
+  host.runAfter(80);
+  assert.equal(surface.said.textContent, 'Signing you in again');
+  draw();
+  assert.equal(surface.said.textContent, '');
+  assert.ok(!surface.hidesLines);
+});
+
+test('what was still to happen for a page does not happen once the next one loads', () => {
+  for (const [height, next] of [[25, 'load'], [300, 'load'], [25, 'start']]) {
+    const surface = new FakeSurface('account.security');
+    surface.waitsFor = 'Getting your password';
+    surface.frame.src = `${APP}/card`;
+    const host = page(surface);
+    const from = { source: surface.frame.contentWindow };
+    host.appear();
+    host.receive(surfaceHello(), from);
+    host.load(surface);
+    host.runAfter(1000);
+    host.receive(resize(height), from);
+    if (next === 'load') {
+      host.load(surface);
+      assert.equal(surface.dataset.state, 'pending');
+    } else {
+      host.readdress(surface, `${APP}/card?again`);
+    }
+    host.runAfter(80);
+    host.runAfter(4500);
+    assert.equal(surface.dataset.small, undefined, `${height} ${next}`);
+    assert.equal(surface.dataset.drawn, undefined, `${height} ${next}`);
+    assert.equal(surface.said.textContent, 'Getting your password');
+    same(surface.said.writes.filter(Boolean), ['Getting your password']);
+  }
+});
+
+test('a short card that loads again is not taken for signing in', () => {
+  const surface = new FakeSurface('account.security');
+  surface.waitsFor = 'Getting your password';
+  surface.frame.src = `${APP}/card`;
+  const host = page(surface);
+  const from = { source: surface.frame.contentWindow };
+  host.appear();
+  host.load(surface);
+  host.receive(surfaceHello(), from);
+  host.receive(resize(25), from);
+  host.runAfter(4500);
+  assert.equal(surface.dataset.drawn, '');
+
+  host.load(surface);
+  host.load(surface);
+  assert.equal(surface.dataset.state, 'pending');
+  host.runAfter(1000);
+  same(surface.said.writes.filter(Boolean), ['Getting your password']);
+});
+
+test('a card loaded in advance says what it waits for once its window is open', () => {
+  const surface = new FakeSurface('admin.user');
+  Object.assign(surface, { waitsFor: 'Getting password', shut: true });
+  surface.frame.src = `${APP}/card`;
+  const host = page(surface);
+  host.appear();
+  host.runAfter(1000);
+  same(surface.said.writes, []);
+  same(host.waiting().includes(1000), false);
+
+  host.tellSubject(surface, PERSON);
+  host.runAfter(1000);
+  same(surface.said.writes, []);
+  surface.shut = false;
+  host.runAfter(1000);
+  same(surface.said.writes, ['Getting password']);
 });
 
 test('a try waits while somebody types in HomePort, and an app that takes the focus gives it back', () => {
@@ -1344,7 +1766,6 @@ test('a card that gets small right after it was tall enough waits for what is le
   assert.ok(left > 80 && left <= 4500, String(left));
 
   host.receive(resize(236), from);
-  assert.equal(surface.dataset.small, undefined);
   host.runAfter(80);
   assert.equal(surface.dataset.drawn, '');
 });

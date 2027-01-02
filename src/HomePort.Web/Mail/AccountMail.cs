@@ -3,6 +3,9 @@ namespace HomePort.Web.Mail;
 /// <summary>How many of the separate messages to a person went out, and why the last one that didn't, didn't.</summary>
 internal sealed record MailDelivery(int Sent, int Failed, string? Error)
 {
+    /// <summary>The server gave no answer in time, so the next message would wait as long.</summary>
+    public bool NoAnswer { get; init; }
+
     /// <summary>For the audit log, or null when everything went out.</summary>
     public string? Problem => Failed == 0 ? null
         : Sent + Failed == 1 ? Error
@@ -49,6 +52,7 @@ internal static class AccountMail
         var server = await mailer.ReadServerAsync(cancellationToken);
         var (sent, failed) = (0, 0);
         string? error = null;
+        var noAnswer = false;
         foreach (var address in addresses)
         {
             try
@@ -60,9 +64,10 @@ internal static class AccountMail
             {
                 failed++;
                 error = exception.Message;
+                noAnswer |= exception.Failure == MailFailure.Timeout;
             }
         }
 
-        return new(sent, failed, error);
+        return new(sent, failed, error) { NoAnswer = noAnswer };
     }
 }

@@ -52,8 +52,9 @@ internal static class GroupMapper
         return matched.Count == 0 ? null : mode switch
         {
             OidcSettings.ModeHighest => matched.Min(),
-            OidcSettings.ModeLowest => matched.Max(),
-            _ => matched[0],
+            OidcSettings.ModeFirst or "" => matched[0],
+            // Also for one HomePort doesn't know: the group with the fewest rights.
+            _ => matched.Max(),
         };
     }
 

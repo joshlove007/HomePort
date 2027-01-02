@@ -81,7 +81,7 @@ internal static class ShipDirectoryAdmin
                 OwnPassword = u.PasswordHash != null && u.PasswordFromDirectory != true,
             })
             .ToListAsync(cancellationToken);
-        var following = (await store.GetAsync<ShipDirectorySettings>(ShipDirectorySettings.Section, cancellationToken)).On;
+        var following = (await ShipMode.StoredAsync(store, cancellationToken)).On;
         var followed = await db.ShipAccounts.AsNoTracking().ToDictionaryAsync(a => a.UserId, cancellationToken);
         var ldap = await store.GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken);
         var jellyfin = await store.GetAsync<JellyfinSsoSettings>(JellyfinSsoSettings.Section, cancellationToken);
@@ -176,7 +176,7 @@ internal static class ShipDirectoryAdmin
 
         var db = services.GetRequiredService<HomePortDb>();
         var store = services.GetRequiredService<SettingsStore>();
-        var saved = await store.GetAsync<ShipDirectorySettings>(ShipDirectorySettings.Section, cancellationToken);
+        var saved = await ShipMode.StoredAsync(store, cancellationToken);
         var groups = await db.Groups.AsNoTracking().ToListAsync(cancellationToken);
         if (choices.Any(c => !groups.Exists(g => g.Id == c.GroupId) || !CanLink(c.GroupId)) || choices.DistinctBy(c => c.GroupId).Count() != choices.Count)
         {

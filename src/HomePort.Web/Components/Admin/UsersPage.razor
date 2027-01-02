@@ -790,7 +790,7 @@
 
     private async Task OpenDialogAsync(User? user, UserForm form, IReadOnlyDictionary<string, string> managed)
     {
-        var parameters = new DialogParameters<UserDialog>
+        var parameters = new EditorParameters<UserDialog>(user?.Id)
         {
             { d => d.Form, form },
             { d => d.IsNew, user is null },
@@ -840,7 +840,7 @@
         }
 
         var self = user.Id == Caller.Id;
-        var parameters = new DialogParameters<PasswordDialog>
+        var parameters = new EditorParameters<PasswordDialog>(user.Id)
         {
             { d => d.Username, user.Username },
             { d => d.LinkedSignIns, LinkedSignIns.Names(linked) },

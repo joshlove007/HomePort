@@ -23,6 +23,8 @@ internal static class LocalPasswords
         var stored = user.PasswordHash;
         if (string.IsNullOrEmpty(stored) || string.IsNullOrEmpty(password))
         {
+            // So an account without a password doesn't answer sooner either.
+            SpendTimeAsIfVerifying(password ?? string.Empty);
             return false;
         }
 

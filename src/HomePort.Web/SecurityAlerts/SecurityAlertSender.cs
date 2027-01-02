@@ -615,8 +615,8 @@ internal sealed partial class SecurityAlertSender(
     }
 
     /// <summary>
-    /// Lists a delivery for the page and, when <paramref name="audit"/>, audits its failure. Deliveries older than 30 days
-    /// go. With a <paramref name="target"/> (one job of a queued alert) it's recorded once, however often this is called,
+    /// Lists a delivery for the page and, when <paramref name="audit"/>, audits its failure. They go
+    /// after 30 days (<see cref="PruneAsync"/>). With a <paramref name="target"/> (one job of a queued alert) it's recorded once, however often this is called,
     /// and marks that job done for the alert after a restart.
     /// </summary>
     internal static async Task RecordAsync(
@@ -656,8 +656,13 @@ internal sealed partial class SecurityAlertSender(
         }
 
         await db.SaveChangesAsync(cancellationToken);
-        var cutoff = now - Keep;
-        await db.SecurityAlertDeliveries.Where(d => d.Time < cutoff).ExecuteDeleteAsync(cancellationToken);
+    }
+
+    /// <summary>Deletes deliveries older than 30 days, counted from <paramref name="from"/>.</summary>
+    internal static Task<int> PruneAsync(HomePortDb db, DateTime from, CancellationToken cancellationToken)
+    {
+        var cutoff = from - Keep;
+        return db.SecurityAlertDeliveries.Where(d => d.Time < cutoff).ExecuteDeleteAsync(cancellationToken);
     }
 
     // Something that waits for a worker, numbered in the order it came.

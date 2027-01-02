@@ -21,7 +21,7 @@ public sealed partial class OrganizrImport
     private async Task<ImportedDirectory> ReadDirectoryAsync(CancellationToken cancellationToken)
     {
         var json = await db.Settings.Where(s => s.Name == "ldap").Select(s => s.Json).FirstOrDefaultAsync(cancellationToken);
-        return ParseDirectory(json is null ? [] : ParseObject(json));
+        return ParseDirectory(json is null ? [] : Readable(SettingsMap.LdapSection, json));
     }
 
     private static ImportedDirectory ParseDirectory(JsonObject ldap)

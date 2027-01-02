@@ -50,6 +50,7 @@ public sealed class DockSurfaceTests : IClassFixture<HomePortFactory>
                 Surfaces = surfaces,
                 Sandbox = "allow-downloads",
                 Permissions = "clipboard-write",
+                Paired = new DateTime(2027, 1, 2, 0, 0, 0, DateTimeKind.Utc),
             };
             await settings.SaveAsync(DockApps.Section, apps, Ct);
         });
@@ -80,6 +81,7 @@ public sealed class DockSurfaceTests : IClassFixture<HomePortFactory>
         var html = await response.Content.ReadAsStringAsync(Ct);
 
         Assert.Contains("data-dock-surface=\"account.security\"", html, StringComparison.Ordinal);
+        Assert.Contains("data-dock-paired=\"1798848000000\"", html, StringComparison.Ordinal);
         Assert.Contains("src=\"https://ship.example.test/dock/surface/security\"", html, StringComparison.Ordinal);
         Assert.Contains("data-dock-grants=\"theme surfaces\"", html, StringComparison.Ordinal);
         Assert.Contains("sandbox=\"allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads\"", html, StringComparison.Ordinal);

@@ -33,8 +33,12 @@ public sealed class GateOpensMoreTests
     // Nothing new: already open to the LAN, or only narrower.
     [InlineData(GateMode.Lan, "", "/feed=LanOnly", false)]
     [InlineData(GateMode.LanOnly, "", "/feed=Public", false)]
-    [InlineData(GateMode.Lan, "/feed=LanOnly", "", false)]
-    [InlineData(GateMode.Gate, "/feed=LanOnly", "", false)]
+    // Nobody from outside reached it, and now they do once they've signed in.
+    [InlineData(GateMode.Lan, "/feed=LanOnly", "", true)]
+    [InlineData(GateMode.Gate, "/feed=LanOnly", "", true)]
+    [InlineData(GateMode.Gate, "/feed=LanOnly", "/feed=SignIn", true)]
+    [InlineData(GateMode.Gate, "/feed=LanOnly", "/feed/x=LanOnly", true)]
+    [InlineData(GateMode.LanOnly, "/feed=LanOnly", "", false)]
     [InlineData(GateMode.Gate, "", "/feed=LanOnly", true)]
     [InlineData(GateMode.Gate, "", "/feed=Public", true)]
     // With rules that differ only in capitals, also in part, any change to them asks, whatever it does.
@@ -70,8 +74,239 @@ public sealed class GateOpensMoreTests
     public void Turning_on_an_app_counts_as_if_nobody_reached_it_before(GateMode mode, string rules, bool asks)
     {
         Assert.Equal(asks, Asks(App(mode, rules, on: false), App(mode, rules)));
-        Assert.False(Asks(App(mode, rules), App(mode, rules, on: false)));
         Assert.False(Asks(App(mode, rules, on: false), App(mode, rules, on: false)));
+    }
+
+    // Another proxy that asks with app=auto lets anyone signed in to an app that's off, and here nobody from outside got in.
+    [Theory]
+    [InlineData(GateMode.Open, "", false)]
+    [InlineData(GateMode.Lan, "", false)]
+    [InlineData(GateMode.Gate, "/feed=Public,/admin=SignIn", false)]
+    [InlineData(GateMode.LanOnly, "", true)]
+    [InlineData(GateMode.Gate, "/feed=LanOnly", true)]
+    public void Turning_an_app_off_only_asks_when_it_kept_people_away_from_home_out(GateMode mode, string rules, bool asks)
+    {
+        Assert.Equal(asks, Asks(App(mode, rules), App(mode, rules, on: false)));
+        var path = App(mode, rules);
+        path.PathPrefix = "/app";
+        var off = App(mode, rules, on: false);
+        off.PathPrefix = "/app";
+        Assert.Null(GateReach.Loosened(path, off, [], []));
+    }
+
+    [Theory]
+    [InlineData(GateMode.Open, GateMode.Gate, false)]
+    [InlineData(GateMode.Open, GateMode.Lan, false)]
+    [InlineData(GateMode.Open, GateMode.LanOnly, false)]
+    [InlineData(GateMode.Lan, GateMode.Gate, false)]
+    [InlineData(GateMode.Lan, GateMode.LanOnly, false)]
+    [InlineData(GateMode.Paths, GateMode.Gate, false)]
+    [InlineData(GateMode.Gate, GateMode.Paths, true)]
+    [InlineData(GateMode.Gate, GateMode.Lan, true)]
+    [InlineData(GateMode.Gate, GateMode.LanOnly, true)]
+    [InlineData(GateMode.Gate, GateMode.Open, true)]
+    [InlineData(GateMode.LanOnly, GateMode.Gate, true)]
+    [InlineData(GateMode.LanOnly, GateMode.Lan, true)]
+    [InlineData(GateMode.LanOnly, GateMode.Open, true)]
+    // Stricter for most of it, and its listed paths open at home.
+    [InlineData(GateMode.Paths, GateMode.LanOnly, true)]
+    public void Another_mode_asks_when_it_is_less_strict_somewhere(GateMode before, GateMode after, bool asks)
+    {
+        Assert.Equal(asks, Asks(App(before, "", Paths(before)), App(after, "", Paths(after))));
+        // Off in between doesn't hide it.
+        Assert.Equal(asks || before == GateMode.LanOnly || after is not GateMode.Gate, Asks(App(before, "", Paths(before), on: false), App(after, "", Paths(after))));
+
+        static string[] Paths(GateMode mode) => mode == GateMode.Paths ? ["/admin"] : [];
+    }
+
+    [Fact]
+    public void Stricter_in_one_place_and_less_strict_in_another_asks()
+    {
+        Assert.True(Asks(App(GateMode.Open, ""), App(GateMode.Gate, "/feed=LanOnly"), ["192.168.0.0/24"], ["192.168.0.0/23"]));
+        Assert.True(Asks(App(GateMode.Lan, "/admin=SignIn"), App(GateMode.Gate, "/admin=LanOnly")));
+        Assert.True(Asks(App(GateMode.Open, "/admin=LanOnly"), App(GateMode.Gate, "")));
+        Assert.False(Asks(App(GateMode.Open, "/admin=LanOnly"), App(GateMode.Gate, "/admin=LanOnly")));
+    }
+
+    [Theory]
+    [InlineData("192.168.0.0/24,10.1.0.0/24", "10.1.0.0/24,192.168.0.0/24", false)]
+    [InlineData("192.168.0.0/24", "192.168.0.0/25", false)]
+    [InlineData("192.168.0.0/24,10.1.0.0/24", "10.1.0.0/24", false)]
+    [InlineData("192.168.0.7", "192.168.0.7/32", false)]
+    [InlineData("192.168.0.0/24", "192.168.0.0/23", true)]
+    [InlineData("192.168.0.0/24,10.1.0.0/24", "10.1.0.0/24,10.2.0.0/24", true)]
+    // Without a list of its own it has the gate's: 192.168.0.0/23 here.
+    [InlineData("", "192.168.1.0/24", false)]
+    [InlineData("", "192.168.9.0/24", true)]
+    [InlineData("192.168.1.0/24", "", true)]
+    [InlineData("192.168.0.0/22", "", false)]
+    [InlineData("192.168.0.0/23", "", false)]
+    public void Its_own_networks_are_compared_as_they_count(string before, string after, bool asks) =>
+        Assert.Equal(asks, Asks(App(GateMode.Lan, ""), App(GateMode.Lan, ""), List(before), List(after)));
+
+    [Theory]
+    // Together they're the same, or less.
+    [InlineData("192.168.0.0/25,192.168.0.128/25,10.1.0.0/24", "192.168.0.0/24", true)]
+    [InlineData("192.168.0.0/24", "192.168.0.0/25,192.168.0.128/25", true)]
+    [InlineData("192.168.0.128/25,192.168.0.0/26,192.168.0.64/27,192.168.0.96/27", "192.168.0.0/24", true)]
+    [InlineData("192.168.0.0/24,192.168.1.0/24", "192.168.0.128/25,192.168.1.0/25", true)]
+    // One address is missing, or they're neighbours that don't make one network.
+    [InlineData("192.168.0.0/25,192.168.0.128/26,192.168.0.192/27,192.168.0.224/28,192.168.0.240/29,192.168.0.248/30,192.168.0.252/31,192.168.0.254", "192.168.0.0/24", false)]
+    [InlineData("192.168.0.0/25,192.168.0.128/26,192.168.0.192/27,192.168.0.224/28,192.168.0.240/29,192.168.0.248/30,192.168.0.252/31,192.168.0.254,192.168.0.255", "192.168.0.0/24", true)]
+    [InlineData("192.168.1.0/24,192.168.2.0/24", "192.168.0.0/22", false)]
+    [InlineData("192.168.0.0/24", "192.168.1.0/24", false)]
+    [InlineData("192.168.0.0/24", "192.168.0.0/23", false)]
+    [InlineData("10.0.0.6,10.0.0.7", "10.0.0.6/31", true)]
+    [InlineData("10.0.0.5,10.0.0.6", "10.0.0.5/32,10.0.0.6/32", true)]
+    [InlineData("10.0.0.5,10.0.0.6", "10.0.0.4/30", false)]
+    [InlineData("0.0.0.0/1,128.0.0.0/1", "255.255.255.255,0.0.0.0", true)]
+    [InlineData("0.0.0.0/1", "127.255.255.255,128.0.0.0", false)]
+    [InlineData("fd00::/65,fd00:0:0:0:8000::/65", "fd00::/64", true)]
+    [InlineData("fd00::/65,fd00:0:0:0:8000::/66", "fd00::/64", false)]
+    [InlineData("fd00::2,fd00::3/128", "fd00::2/127", true)]
+    [InlineData("fd00::1,fd00::2", "fd00::1/128,fd00::3", false)]
+    [InlineData("fd00::1", "fd00::1/127", false)]
+    // The last addresses: nothing comes after them, and it doesn't start over.
+    [InlineData("255.255.255.254/31", "255.255.255.255", true)]
+    [InlineData("255.255.255.254,255.255.255.255", "255.255.255.254/31", true)]
+    [InlineData("255.255.255.255", "255.255.255.254/31", false)]
+    [InlineData("255.255.255.255", "0.0.0.0", false)]
+    [InlineData("ffff:ffff:ffff:ffff:ffff:ffff:ffff:fffe,ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", "ffff:ffff:ffff:ffff:ffff:ffff:ffff:fffe/127", true)]
+    [InlineData("ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", "ffff:ffff:ffff:ffff:ffff:ffff:ffff:fffe/127", false)]
+    [InlineData("ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", "::", false)]
+    [InlineData("::/1,8000::/1", "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff,::", true)]
+    // IPv4 written as IPv6 is IPv4, and no wide IPv6 network holds it.
+    [InlineData("::ffff:192.168.0.0/121,::ffff:192.168.0.128/121", "192.168.0.0/24", true)]
+    [InlineData("192.168.0.0/25,192.168.0.128/25", "::ffff:192.168.0.0/120", true)]
+    [InlineData("192.168.0.7", "::ffff:192.168.0.7", true)]
+    [InlineData("192.168.0.0/25", "::ffff:192.168.0.0/120", false)]
+    [InlineData("::/1", "192.168.0.0/24", false)]
+    [InlineData("0.0.0.0/1,128.0.0.0/1", "fd00::/64", false)]
+    [InlineData("::fffe:0:0/97,::fffe:8000:0/97", "::fffe:0:0/95", false)]
+    public void Networks_count_together(string before, string after, bool covered)
+    {
+        Assert.Equal(!covered, GateRules.AddsNetworks(List(after), List(before)));
+        Assert.Equal(!covered, GateReach.Loosened(With(before), With(after), [], []) is not null);
+        // The same when the app had the gate's list.
+        Assert.Equal(!covered, GateReach.Loosened(App(GateMode.Lan, ""), With(after), GateRules.ParseNetworks(List(before)).Networks, []) is not null);
+
+        static GatedApp With(string networks)
+        {
+            var app = App(GateMode.Lan, "");
+            app.LanCidrs = [.. List(networks)];
+            return app;
+        }
+    }
+
+    [Theory]
+    [InlineData("0.0.0.0/1,128.0.0.0/1", "0.0.0.0/0", true)]
+    [InlineData("0.0.0.0/1,128.0.0.0/2", "0.0.0.0/0", false)]
+    [InlineData("0.0.0.0/0", "0.0.0.0/0", true)]
+    [InlineData("::/1,8000::/1", "::/0", true)]
+    [InlineData("0.0.0.0/0", "::/0", false)]
+    [InlineData("::/0", "0.0.0.0/0", false)]
+    public void Also_everything(string networks, string network, bool covered) =>
+        Assert.Equal(covered, HomeNetwork.Covers([.. List(networks).Select(System.Net.IPNetwork.Parse)], System.Net.IPNetwork.Parse(network)));
+
+    [Fact]
+    public void Networks_together_hold_what_each_address_says()
+    {
+        // All of 10.0.0.0/27 by address, against what the comparison says.
+        var random = new Random(20270102);
+        var (held, not) = (0, 0);
+        for (var round = 0; round < 5000; round++)
+        {
+            System.Net.IPNetwork[] networks = [.. Enumerable.Range(0, random.Next(1, 9)).Select(_ => Any(random.Next(28, 33)))];
+            var network = Any(random.Next(27, 33));
+            var all = Enumerable.Range(0, 32).Select(last => new System.Net.IPAddress([10, 0, 0, (byte)last])).Where(network.Contains).All(address => networks.Any(own => own.Contains(address)));
+
+            Assert.True(all == HomeNetwork.Covers(networks, network), $"{string.Join(' ', networks)} / {network}");
+            _ = all ? held++ : not++;
+        }
+
+        Assert.True(held > 500 && not > 500, $"{held} {not}");
+
+        System.Net.IPNetwork Any(int length) => new(new System.Net.IPAddress([10, 0, 0, (byte)(random.Next(32) >> (32 - length) << (32 - length))]), length);
+    }
+
+    [Theory]
+    [InlineData(GateMode.Lan, "", true)]
+    [InlineData(GateMode.LanOnly, "", true)]
+    [InlineData(GateMode.Gate, "/feed=LanOnly", true)]
+    [InlineData(GateMode.Open, "/feed=LanOnly", true)]
+    [InlineData(GateMode.Gate, "/feed=SignIn", false)]
+    [InlineData(GateMode.Paths, "", false)]
+    [InlineData(GateMode.Open, "", false)]
+    public void More_networks_only_ask_where_something_goes_by_the_LAN(GateMode mode, string rules, bool asks)
+    {
+        string[] signIn = mode == GateMode.Paths ? ["/admin"] : [];
+        Assert.Equal(asks, Asks(App(mode, rules, signIn), App(mode, rules, signIn), ["192.168.9.0/24"], ["192.168.8.0/23"]));
+        // Going by the LAN later asks then.
+        Assert.True(Asks(App(GateMode.Gate, ""), App(GateMode.Lan, ""), ["192.168.8.0/23"], ["192.168.8.0/23"]));
+        Assert.True(Asks(App(GateMode.Gate, ""), App(GateMode.Gate, "/feed=LanOnly"), ["192.168.8.0/23"], ["192.168.8.0/23"]));
+    }
+
+    [Theory]
+    [InlineData(GateMode.Gate, "", GateMode.Open, "", "Once it's on, this lets anyone open app.example.com without signing in.")]
+    [InlineData(GateMode.Gate, "", GateMode.Lan, "", "Once it's on, this lets everyone on your home network open app.example.com without signing in.")]
+    [InlineData(GateMode.LanOnly, "", GateMode.Gate, "", "Once it's on, this lets people away from home reach app.example.com, or part of it, which only opened at home.")]
+    [InlineData(GateMode.Gate, "/a=Public,/A/b=SignIn", GateMode.Gate, "/a=SignIn,/A/b=SignIn", "HomePort can't tell whether this lets somebody open part of app.example.com without signing in once it's on, because of how its paths are written.")]
+    public void For_an_app_that_is_off_the_question_says_when(GateMode modeBefore, string before, GateMode modeAfter, string after, string words)
+    {
+        Assert.Equal(words, GateReach.Loosened(App(modeBefore, before, on: false), App(modeAfter, after, on: false), [], [])?.Words);
+        // Also when the same save turns it off.
+        Assert.StartsWith(words, GateReach.Loosened(App(modeBefore, before), App(modeAfter, after, on: false), [], [])?.Words, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_list_taken_away_is_compared_with_the_gates_list_as_it_will_be()
+    {
+        var (own, none) = (App(GateMode.Lan, ""), App(GateMode.Lan, ""));
+        own.LanCidrs = ["192.168.0.0/24"];
+        System.Net.IPNetwork[] narrow = [System.Net.IPNetwork.Parse("192.168.0.0/24")], wide = [System.Net.IPNetwork.Parse("192.168.0.0/16")];
+
+        Assert.NotNull(GateReach.Loosened(own, none, narrow, wide));
+        Assert.Null(GateReach.Loosened(own, none, wide, narrow));
+        Assert.NotNull(GateReach.Loosened(none, own, [], wide));
+        // The gate's own list asks by itself.
+        Assert.Null(GateReach.Loosened(none, App(GateMode.Lan, ""), narrow, wide));
+    }
+
+    [Theory]
+    [InlineData(GateMode.Gate, "", GateMode.Open, "", "This lets anyone open app.example.com without signing in.")]
+    [InlineData(GateMode.LanOnly, "", GateMode.Open, "", "This lets anyone open app.example.com without signing in.")]
+    [InlineData(GateMode.Gate, "", GateMode.Gate, "/feed=Public", "This lets anyone open part of app.example.com without signing in.")]
+    [InlineData(GateMode.Gate, "", GateMode.Lan, "", "This lets everyone on your home network open app.example.com without signing in.")]
+    [InlineData(GateMode.Gate, "", GateMode.Gate, "/feed=LanOnly", "This lets everyone on your home network open part of app.example.com without signing in.")]
+    [InlineData(GateMode.LanOnly, "", GateMode.Gate, "", "This lets people away from home reach app.example.com, or part of it, which only opened at home.")]
+    [InlineData(GateMode.Gate, "/a=Public,/A/b=SignIn", GateMode.Gate, "/a=SignIn,/A/b=SignIn", "HomePort can't tell whether this lets somebody open part of app.example.com without signing in, because of how its paths are written.")]
+    public void The_question_says_what_opens(GateMode modeBefore, string before, GateMode modeAfter, string after, string words) =>
+        Assert.Equal(words, GateReach.Loosened(App(modeBefore, before), App(modeAfter, after), [], [])?.Words);
+
+    [Fact]
+    public void An_import_names_three_apps_and_counts_the_rest()
+    {
+        var opens = GateReach.Loosened(App(GateMode.Gate, ""), App(GateMode.Open, ""), [], [])!;
+
+        Assert.Null(GateLoosened.All([]));
+        Assert.Equal("This lets anyone open a.example.com without signing in. This lets anyone open b.example.com without signing in.",
+            GateLoosened.All([opens with { App = "a.example.com" }, opens with { App = "b.example.com" }]));
+        Assert.EndsWith("without signing in. One more app opens further too.", Many(4), StringComparison.Ordinal);
+        Assert.EndsWith("without signing in. 2 more apps open further too.", Many(5), StringComparison.Ordinal);
+        // One app in several steps of a plan is one app.
+        Assert.Equal(opens.Words, GateLoosened.All([opens, opens, opens, opens]));
+
+        string? Many(int count) => GateLoosened.All([.. Enumerable.Range(0, count).Select(i => opens with { App = $"app{i}.example.com" })]);
+    }
+
+    [Fact]
+    public void The_box_adds_the_pages_own_words_when_they_are_about_something_else()
+    {
+        var access = new ConfirmAsk(ConfirmGroup.AppAccess, ConfirmNeed.Any);
+        Assert.Equal("Page.", access.Words("Page."));
+        Assert.Equal("It opens.", (access with { Why = "It opens." }).Words("Page."));
+        Assert.Equal("It opens. Page.", (access with { Group = ConfirmGroup.Addresses, Why = "It opens." }).Words("Page."));
+        Assert.Equal("It opens.", (access with { Group = ConfirmGroup.Addresses, Why = "It opens." }).Words(null));
     }
 
     [Fact]
@@ -92,10 +327,12 @@ public sealed class GateOpensMoreTests
             // Half the rounds write each letter one way only.
             string[] kept = random.GetItems(["ab", "aB", "Ab", "AB"], 1);
             var prefixes = round % 2 == 0 ? all : [.. all.Where(path => path.All(c => c == '/' || kept[0].Contains(c)))];
-            var mode = random.GetItems([GateMode.Gate, GateMode.Lan, GateMode.LanOnly, GateMode.Paths, GateMode.Open], 1)[0];
-            var (before, after) = (Any(mode, prefixes, random), Any(mode, prefixes, random));
+            var modes = random.GetItems([GateMode.Gate, GateMode.Lan, GateMode.LanOnly, GateMode.Paths, GateMode.Open], 2);
+            var mode = modes[0];
+            // Some switch to another mode too.
+            var (before, after) = (Any(mode, prefixes, random), Any(round % 3 == 0 ? modes[1] : mode, prefixes, random));
             var (then, now) = (Route(before), Route(after));
-            var words = $"{mode}: {Words(before)} -> {Words(after)}";
+            var words = $"{mode}: {Words(before)} -> {after.Mode}: {Words(after)}";
             var expected = asked.Where(path => Free(now, path).Except(Free(then, path)).Any()).ToList();
 
             var mixes = MixesCapitals([.. Named(before), .. Named(after)]);
@@ -127,11 +364,11 @@ public sealed class GateOpensMoreTests
 
         static string Words(GatedApp app) => $"[{string.Join(' ', app.PathPrefixes)}] {string.Join(' ', app.PathRules.Select(r => $"{r.Prefix}={r.Access}"))}";
 
-        // Who gets in without signing in, by the gate's own answer.
+        // Who gets in without signing in, and whether anyone away from home gets in at all, by the gate's own answer.
         static IEnumerable<string> Free(GateRoute route, string path)
         {
             var access = GatePathRules.Access(route, new PathString(path));
-            return ((string[])["home", "away"]).Where(from => !access.Refuses(from == "home") && !access.NeedsSignIn(from == "home"));
+            return [.. ((string[])["home", "away"]).Where(from => !access.Refuses(from == "home") && !access.NeedsSignIn(from == "home")), .. access.Refuses(lan: false) ? (string[])[] : ["away, signed in"]];
         }
     }
 
@@ -399,7 +636,17 @@ public sealed class GateOpensMoreTests
     private static string Words(GateOpening opening) =>
         string.Join("; ", opening.Entries.Select(entry => $"{entry.Action["gate.app.".Length..]}: {entry.Detail(App(GateMode.Gate, ""))["Gated app 1 'app.example.com': ".Length..]}"));
 
-    private static bool Asks(GatedApp before, GatedApp after) => Saved(before, after, (db, app) => GateAdmin.Asks(db, app, null).Contains(ConfirmGroup.AppAccess));
+    private static bool Asks(GatedApp before, GatedApp after) => Saved(before, after, (db, app) => GateAdmin.Asks(db, app, GateAdmin.Loosened(db, app, [], [])).Contains(ConfirmGroup.AppAccess));
+
+    // With networks of its own, where the gate's list is 192.168.0.0/23.
+    private static bool Asks(GatedApp before, GatedApp after, string[] lanBefore, string[] lanAfter)
+    {
+        (before.LanCidrs, after.LanCidrs) = ([.. lanBefore], [.. lanAfter]);
+        System.Net.IPNetwork[] gate = [System.Net.IPNetwork.Parse("192.168.0.0/23")];
+        return GateReach.Loosened(before, after, gate, gate) is not null;
+    }
+
+    private static string[] List(string networks) => networks.Split(',', StringSplitOptions.RemoveEmptyEntries);
 
     private static GateOpening? Opening(GatedApp before, GatedApp after) => Saved(before, after, GateAdmin.Opening);
 

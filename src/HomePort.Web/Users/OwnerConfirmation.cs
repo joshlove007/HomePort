@@ -53,6 +53,11 @@ internal static class OwnerConfirmation
             return Refused("The directory doesn't answer, so your password can't be checked. Nothing was changed. Try again when it's back.", DirectoryDown);
         }
 
+        if (check.Status != SignInStatus.Success && await signIn.SettingsUnreadableAsync(cancellationToken))
+        {
+            return Refused(PasswordSignIn.SettingsUnreadable);
+        }
+
         if (check is not { Status: SignInStatus.Success, User: { } checkedUser } || checkedUser.Id != user.Id)
         {
             return Refused("Your current password isn't right. Nothing was changed.", PasswordRefused);

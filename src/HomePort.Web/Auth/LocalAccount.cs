@@ -28,10 +28,16 @@ internal static class LocalAccount
     /// <summary>It got a new password, authenticator and recovery codes. Raises an alert.</summary>
     public const string RenewedAction = "user.local-account";
 
+    /// <summary>Whoever was signed in with it changed its password on Account > Security. Raises an alert.</summary>
+    public const string PasswordAction = "user.local-account-password";
+
     /// <summary>An Admin deleted it. Raises an alert.</summary>
     public const string DeletedAction = "user.local-account-delete";
 
-    /// <summary>Its password and user name only change on its own page, which asks who's there and raises an alert.</summary>
+    /// <summary>
+    /// For everybody else its password and user name only change on its own page, which asks who's there and raises an alert.
+    /// Signed in with it, its password also changes on Account > Security, with the current one and the same alert.
+    /// </summary>
     public static readonly AdminError OnItsPage = new(StatusCodes.Status409Conflict,
         "This is the Local account, the emergency way in. Change or delete it on Admin > Single sign-on > Local account.");
 

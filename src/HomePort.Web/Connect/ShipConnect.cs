@@ -136,13 +136,18 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
             return new(null, "Enter SHIP's own https address, for example https://ship.example.com, with nothing after it.");
         }
 
+        if (await UnreadableAsync(services, cancellationToken) is { } unreadable)
+        {
+            return new(ship, unreadable);
+        }
+
         var host = DockConnect.HostFor(options, current);
         var app = new Uri(ship);
         var db = services.GetRequiredService<HomePortDb>();
         var store = services.GetRequiredService<SettingsStore>();
         var config = await OidcConfig.LoadAsync(store, cancellationToken);
         IReadOnlyList<string> addresses = [.. await ShipSignIn.AddressesAsync(db, store, cancellationToken), ship];
-        var directory = await store.GetAsync<ShipDirectorySettings>(ShipDirectorySettings.Section, cancellationToken);
+        var directory = await ShipMode.StoredAsync(store, cancellationToken);
         var found = ShipSignIn.Find(config, addresses);
         var providerId = found is not null && OriginOf(found, config) == ship ? found.Id : OidcPresets.Ship;
         var look = new ConnectLook(ship, null)
@@ -162,6 +167,61 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
             ?? (Paths(options, host, providerId) is null ? "HomePort's sign-in runs at another address than this page, so SHIP can't be connected from here. Check HomePort's public address." : null)
             ?? (Other(config, directory, addresses, ship, providerId) is { } other ? OtherConnected(other) : null);
         return look with { Problem = problem };
+    }
+
+    /// <summary>
+    /// Why nothing may be connected while settings it goes by, or would write, can't be read; or null. What stands in for them looks as
+    /// if nothing were set up yet, and another SHIP may be in there.
+    /// </summary>
+    private static async Task<string?> UnreadableAsync(IServiceProvider services, CancellationToken cancellationToken)
+    {
+        const string Repair = "Open Admin > Single sign-on, check everything on the page that says so and save it, or restore a backup from before. Then connect SHIP.";
+        const string Restore = "Restore a backup from before, then connect SHIP.";
+        var store = services.GetRequiredService<SettingsStore>();
+        var config = await OidcConfig.LoadAsync(store, cancellationToken);
+        if (config.Global.Damaged)
+        {
+            return Words("the single sign-on settings", Repair);
+        }
+
+        if (OidcPresets.All.FirstOrDefault(p => config.GetProvider(p.Id).Damaged) is { } preset)
+        {
+            return Words($"the single sign-on settings for {preset.DefaultName}", Repair);
+        }
+
+        if (!await ReadsAsync(() => ShipMode.StoredAsync(store, cancellationToken)))
+        {
+            return Words("what's saved about following SHIP", Restore);
+        }
+
+        if (!await ReadsAsync(() => DockApps.LoadAsync(store, cancellationToken), docked => docked.Apps is { } apps && apps.Values.All(a => a?.Origin is not null)))
+        {
+            return Words("which apps are docked", Restore);
+        }
+
+        return await ReadsAsync(() => ShipSignIn.AddressesAsync(services.GetRequiredService<HomePortDb>(), store, cancellationToken)) ? null
+            : Words("the settings that say where SHIP is", Restore);
+
+        static string Words(string what, string next) => $"HomePort can't read {what} right now, so it doesn't change anything. {next}";
+
+        static async Task<bool> ReadsAsync<T>(Func<Task<T>> read, Func<T, bool>? whole = null)
+        {
+            try
+            {
+                var settings = await read();
+                return whole?.Invoke(settings) != false;
+            }
+            catch (JsonException)
+            {
+                return false;
+            }
+        }
+    }
+
+    private async Task<string?> UnreadableAsync()
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        return await UnreadableAsync(scope.ServiceProvider, CancellationToken.None);
     }
 
     private string? SiteProblem(Uri ship, Uri host) =>
@@ -790,8 +850,18 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
         return await IsAsAddedAsync(scope.ServiceProvider, tab);
     }
 
-    private static async Task<bool> IsAsAddedAsync(IServiceProvider services, (int Id, string Version) tab) =>
-        await DockConnect.VersionAsync(services.GetRequiredService<HomePortDb>(), services.GetRequiredService<SettingsStore>(), tab.Id, CancellationToken.None) == tab.Version;
+    private static async Task<bool> IsAsAddedAsync(IServiceProvider services, (int Id, string Version) tab)
+    {
+        try
+        {
+            return await DockConnect.VersionAsync(services.GetRequiredService<HomePortDb>(), services.GetRequiredService<SettingsStore>(), tab.Id, CancellationToken.None) == tab.Version;
+        }
+        catch (JsonException)
+        {
+            // Nobody can tell what it is now, and removing it would have to write there.
+            return false;
+        }
+    }
 
     /// <summary>Removes the tab this attempt added, as <b>Delete</b> under Tabs does, and no other.</summary>
     public async Task<AdminError?> RemoveTabAsync(CurrentUser caller, string attemptId)
@@ -868,6 +938,12 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
         if (!await OidcAdminActions.IsAdminAsync(scopes, attempt.Admin, CancellationToken.None))
         {
             await EndAsync(attempt, "Your session has ended, or you're not an Admin any more. Nothing was changed.");
+            return null;
+        }
+
+        if (await UnreadableAsync() is { } unreadable)
+        {
+            await NotExchangedAsync(attempt, unreadable);
             return null;
         }
 
@@ -1008,7 +1084,7 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
     private static async Task<string?> OtherNowAsync(IServiceProvider services, ShipConnectAttempt attempt, CancellationToken cancellationToken)
     {
         var store = services.GetRequiredService<SettingsStore>();
-        return Other(await OidcConfig.LoadAsync(store, cancellationToken), await store.GetAsync<ShipDirectorySettings>(ShipDirectorySettings.Section, cancellationToken),
+        return Other(await OidcConfig.LoadAsync(store, cancellationToken), await ShipMode.StoredAsync(store, cancellationToken),
             [.. await ShipSignIn.AddressesAsync(services.GetRequiredService<HomePortDb>(), store, cancellationToken), attempt.Ship], attempt.Ship, attempt.ProviderId);
     }
 
@@ -1130,11 +1206,16 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
             return false;
         }
 
+        await NotExchangedAsync(attempt, error.Message);
+        return false;
+    }
+
+    private async Task NotExchangedAsync(ShipConnectAttempt attempt, string why)
+    {
         attempt.Outcome = ConnectOutcome.NoExchange;
         attempt.Forget();
-        attempt[ConnectPart.SignIn] = new(ConnectState.Problem, error.Message + " SHIP wasn't asked for anything, so signing in is as it was.", ConnectNext.NewAllow);
+        attempt[ConnectPart.SignIn] = new(ConnectState.Problem, why + " SHIP wasn't asked for anything, so signing in is as it was.", ConnectNext.NewAllow);
         await AuditAsync(attempt, RefusedAction, $"Not exchanged with {attempt.Ship}: HomePort couldn't have saved it");
-        return false;
     }
 
     /// <summary>Saves the registration and turns sign-in on, in one transaction. A rehearsal does all of it and keeps none.</summary>
@@ -1143,6 +1224,12 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
         var db = services.GetRequiredService<HomePortDb>();
         var store = services.GetRequiredService<SettingsStore>();
         var before = (await OidcConfig.LoadAsync(store, CancellationToken.None)).GetProvider(attempt.ProviderId);
+        // Here for the words, and again inside the write for the truth.
+        if (await UnreadableAsync(services, CancellationToken.None) is { } unreadable)
+        {
+            return new AdminError(StatusCodes.Status409Conflict, unreadable);
+        }
+
         var files = await SignInMethods.PrepareSaveAsync(services, CancellationToken.None, (attempt.ProviderId, Submitted(before, attempt, registration)));
         var error = await AdminWrite.RunAsync(db, async () => await SignInMethods.KeepAnAdminWayInAsync(services, files, async () =>
         {
@@ -1154,6 +1241,11 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
             if (AddressChanged(attempt))
             {
                 return new AdminError(StatusCodes.Status409Conflict, "HomePort's public address changed.", Code: AddressChangedCode);
+            }
+
+            if (await UnreadableAsync(services, CancellationToken.None) is { } damaged)
+            {
+                return new AdminError(StatusCodes.Status409Conflict, damaged);
             }
 
             if (await OtherNowAsync(services, attempt, CancellationToken.None) is { } other)
@@ -1262,6 +1354,12 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
     private async Task DockAsync(ShipConnectAttempt attempt)
     {
         attempt[ConnectPart.Docking] = new(ConnectState.Working);
+        if (await UnreadableAsync() is { } unreadable)
+        {
+            attempt[ConnectPart.Docking] = new(ConnectState.Problem, unreadable, ConnectNext.TryAgain);
+            return;
+        }
+
         var values = attempt.Return!;
         await using var scope = scopes.CreateAsyncScope();
         var outcome = await DockConnect.FinishAsync(scope.ServiceProvider, attempt.Admin, attempt.State, values.Result, values.Capabilities, values.Surfaces, CancellationToken.None, values.Gated, connect: true);
@@ -1296,6 +1394,12 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
         }
 
         attempt[ConnectPart.People] = new(ConnectState.Working);
+        if (await UnreadableAsync() is { } unreadable)
+        {
+            attempt[ConnectPart.People] = new(ConnectState.Problem, unreadable, ConnectNext.TryAgain);
+            return;
+        }
+
         var (snapshot, _, problem, _) = await ShipDirectoryAdmin.ReadShipAsync(scopes, attempt.Admin, CancellationToken.None, attempt.Ship);
         attempt[ConnectPart.People] = snapshot is null
             ? new(ConnectState.Problem, problem ?? "HomePort couldn't read SHIP's people.", ConnectNext.TryAgain)

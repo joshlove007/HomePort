@@ -64,7 +64,7 @@
                 }
                 else if (_offer.SignInAgain)
                 {
-                    <p>Confirm it's you first. @(_offer.Following || _offer.NotNow.Count > 0 ? _offer.Missing : $"Your account has no password or code to ask for, so sign out, sign in again, and come back here within {SignInProof.JustNow.TotalMinutes} minutes.")</p>
+                    <p>Confirm it's you first. @(_offer.Following || _offer.StaySignedIn || _offer.NotNow.Count > 0 ? _offer.Missing : $"Your account has no password or code to ask for, so sign out, sign in again, and come back here within {SignInProof.JustNow.TotalMinutes} minutes.")</p>
                 }
                 else
                 {
@@ -223,6 +223,7 @@
             _offer = await SignInProof.OfferAsync(HttpContext.RequestServices, caller, aborted);
         }
 
+        var stay = result == AccountLinkEndpoints.LastConfirm && await SignInProof.StaysSignedInAsync(HttpContext.RequestServices, caller, aborted);
         _message = result switch
         {
             AccountLinkEndpoints.LinkedResult when name is not null => $"{name} is linked. You can sign in with it from now on.",
@@ -244,7 +245,7 @@
             : result switch
             {
                 AccountLinkEndpoints.LastSignIn when name is not null => $"{name} is your only way to sign in, so it stays linked. {(_following ? "HomePort takes its people from SHIP, and without this link you couldn't get in right now." : OidcAdminActions.AnotherWayFirst)}",
-                AccountLinkEndpoints.LastConfirm when name is not null => $"{name} is your last way to confirm sensitive actions. Sign out and back in with it first, then unlink it.",
+                AccountLinkEndpoints.LastConfirm when name is not null => $"{name} is your last way to confirm sensitive actions. {(stay ? SignInProof.StaySignedInWords : "Sign out and back in with it first, then unlink it.")}",
                 AccountLinkEndpoints.Unavailable or AccountLinkEndpoints.AskLink when _following && linked is null => "HomePort takes its people from SHIP, so only that SHIP can be linked.",
                 AccountLinkEndpoints.Unavailable => "That sign-in isn't available any more.",
                 AccountLinkEndpoints.Review when _found is null => "That link wasn't finished in time, or it's saved already. Start again if it isn't listed below.",

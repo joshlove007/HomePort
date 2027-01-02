@@ -8,7 +8,7 @@ namespace HomePort.Web.Plugins;
 
 /// <summary>
 /// Runs the HealthChecks and ShuckStop plugins on their cron schedules (server time zone), one run at a time each,
-/// and once a day, when <see cref="CleanUpGuard"/> trusts the clock, deletes chat messages past the chat's retention. Settings are read every <see cref="Tick"/>, so
+/// and once a day, when <see cref="CleanUpGuard"/> trusts the clock, deletes chat messages past the chat's retention and old HealthChecks results. Settings are read every <see cref="Tick"/>, so
 /// changes apply without a restart. Failures are logged by type only and never stop the host.
 /// </summary>
 internal sealed partial class PluginScheduler(IServiceScopeFactory scopes, CleanUpGuard guard, TimeProvider time, SchedulerHeartbeat heartbeat, ILogger<PluginScheduler> logger) : BackgroundService
@@ -83,15 +83,16 @@ internal sealed partial class PluginScheduler(IServiceScopeFactory scopes, Clean
         if (_lastPrune is { } last ? time.GetElapsedTime(last) >= PruneInterval : time.GetElapsedTime(_started) >= CleanUpGuard.FirstRun)
         {
             _lastPrune = time.GetTimestamp();
-            if (!await guard.MayDeleteAsync(cancellationToken))
+            if (await guard.CountFromAsync(cancellationToken) is not { } from)
             {
                 return;
             }
 
             await using var scope = scopes.CreateAsyncScope();
             var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+            await HealthChecksRunner.PruneAsync(db, from, cancellationToken);
             var settings = await ChatSettings.ReadAsync(scope.ServiceProvider.GetRequiredService<SettingsStore>(), cancellationToken);
-            if (await ChatRules.PruneAsync(db, settings, time.GetUtcNow().UtcDateTime, cancellationToken) is > 0 and var pruned)
+            if (await ChatRules.PruneAsync(db, settings, from, cancellationToken) is > 0 and var pruned)
             {
                 LogChatPruned(logger, pruned);
             }

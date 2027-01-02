@@ -835,6 +835,8 @@ hp_curl -s https://homeport.example.com/api/admin/v1/plans -X POST -H "Content-T
   else `422`. It's unique per maker ([below](#whose-plans)): making a second plan with one you already used is `409`
   `plan.client-ref-exists`, with that plan's id in the problem's `planId`. It's saved with the plan, in the same
   transaction, and shown to the Admin as data.
+- **Settings that can't be read.** A step that needs them, or would write over them, is refused when the plan is made
+  (`409` `settings.unreadable`, with its `step`), and again when it's applied. An Admin sets them up again on their page first.
 - **Limits.** At most 50 steps. A plan waits 24 hours, then it's `expired`. Plans aren't pruned: applied, rejected,
   stale, cancelled and expired plans keep their status and `clientRef` (restoring a backup clears them).
 - **Status:** `pending`, `applied`, `stale`, `rejected` (with the Admin's `reason`), `cancelled` or `expired`. Poll
@@ -866,7 +868,8 @@ plans*.
 4. A step marked **Changed since the plan was made** (or one HomePort would refuse now) blocks the whole plan. Reject
    it; the agent makes it again.
 5. **Approve**: tick "I checked these changes" for a Normal plan. A High one also asks you to
-   [confirm it's you](sso.md#confirming-sensitive-actions). *Apply N changes now* applies every step at once,
+   [confirm it's you](sso.md#confirming-sensitive-actions), and that question says what the plan opens, worked out at that
+   moment: the first three apps by name and how many more. *Apply N changes now* applies every step at once,
    in your name but within the token's limits, or none of them if anything changed meanwhile. It applies once: a second click, or another Admin at the
    same time, changes nothing and says so. There's no automatic undo; the audit log has each change with
    `Via plan:<id>`.

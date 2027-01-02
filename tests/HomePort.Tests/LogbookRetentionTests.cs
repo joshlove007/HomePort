@@ -20,7 +20,7 @@ public sealed class LogbookRetentionTests
                 Entry("late", now.AddDays(-366), now.AddDays(-364)),
                 Entry("new", now.AddDays(-364), now.AddDays(-364)));
             await db.SaveChangesAsync(Cancel);
-            Assert.Equal(1, await LogbookRetention.PruneAsync(db, TimeProvider.System, Cancel));
+            Assert.Equal(1, await LogbookRetention.PruneAsync(db, TimeProvider.System, DateTime.UtcNow, Cancel));
         });
 
         Assert.Equal(["late", "new"], await factory.QueryAsync(db => db.LogbookEntries.Select(e => e.EventId).Order().ToListAsync(Cancel)));

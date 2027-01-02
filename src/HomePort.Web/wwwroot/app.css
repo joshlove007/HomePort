@@ -2,6 +2,66 @@
    OwnWatersTheme, with the same values). Light by default, dark when the system asks for it, or whatever the
    homeport_theme cookie says (rendered as data-theme on .hp-portal, and set on <html> by js/header.js when changed). */
 
+/* Until Inter has arrived, text is drawn in a font the device has, scaled to Inter's width and height, so lines break in the
+   same places and nothing moves when it comes. size-adjust is how much wider Inter is on HomePort's own sentences; the
+   other two are Inter's 96.875% and 24.12% divided by it. Where neither font exists, the next in --ow-font does.
+   The range is the letters Inter has: others, such as Arabic and Hebrew, always come from the device and keep its size. A
+   Mac's own font can't be scaled, since no name reaches it here, and unscaled the lines would break elsewhere again. */
+@font-face {
+  font-family: "Inter from Segoe UI";
+  font-weight: 100 549;
+  src: local("Segoe UI");
+  unicode-range: U+0-52F, U+1D00-218F;
+  size-adjust: 107.3%;
+  ascent-override: 90.28%;
+  descent-override: 22.48%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: "Inter from Segoe UI";
+  font-weight: 550 680;
+  src: local("Segoe UI Semibold");
+  unicode-range: U+0-52F, U+1D00-218F;
+  size-adjust: 106.2%;
+  ascent-override: 91.22%;
+  descent-override: 22.71%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: "Inter from Segoe UI";
+  font-weight: 681 900;
+  src: local("Segoe UI Bold");
+  unicode-range: U+0-52F, U+1D00-218F;
+  size-adjust: 103.3%;
+  ascent-override: 93.78%;
+  descent-override: 23.35%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: "Inter from Arial";
+  font-weight: 100 549;
+  src: local("Arial");
+  unicode-range: U+0-52F, U+1D00-218F;
+  size-adjust: 107%;
+  ascent-override: 90.54%;
+  descent-override: 22.54%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: "Inter from Arial";
+  font-weight: 550 900;
+  src: local("Arial Bold");
+  unicode-range: U+0-52F, U+1D00-218F;
+  size-adjust: 101.9%;
+  ascent-override: 95.07%;
+  descent-override: 23.67%;
+  line-gap-override: 0%;
+}
+
 /* The colours, font, corners and motion come from the shared library (_content/OwnWaters.UI/ownwaters.css, loaded first) as
    --ow-* variables. HomePort's own CSS uses them under the --hp-* names below, which stay. */
 :root {
@@ -10,9 +70,9 @@
   --hp-navy: var(--ow-navy);
   --hp-gradient: var(--ow-gradient);
   --hp-action-gradient: var(--ow-action-gradient);
-  --hp-font: var(--ow-font);
+  --hp-font: "Inter", "Inter from Segoe UI", "Inter from Arial", var(--ow-font);
   --hp-font-mono: var(--ow-font-mono);
-  --hp-heading-font: var(--ow-heading-font);
+  --hp-heading-font: var(--hp-font);
   --hp-radius: var(--ow-radius);
   /* The header contract (docs/development.md, "Header"): the admin app bar matches it. */
   --hp-header-height: var(--ow-header-height);
@@ -20,6 +80,24 @@
   --hp-motion-fast: var(--ow-motion-fast);
   --hp-motion-medium: var(--ow-motion-medium);
   --hp-motion-slow: var(--ow-motion-slow);
+}
+
+/* MudBlazor writes its own list of fonts on the page; the admin pages use the one above. */
+:root {
+  --mud-typography-default-family: var(--hp-font) !important;
+  --mud-typography-h1-family: var(--hp-font) !important;
+  --mud-typography-h2-family: var(--hp-font) !important;
+  --mud-typography-h3-family: var(--hp-font) !important;
+  --mud-typography-h4-family: var(--hp-font) !important;
+  --mud-typography-h5-family: var(--hp-font) !important;
+  --mud-typography-h6-family: var(--hp-font) !important;
+  --mud-typography-subtitle1-family: var(--hp-font) !important;
+  --mud-typography-subtitle2-family: var(--hp-font) !important;
+  --mud-typography-body1-family: var(--hp-font) !important;
+  --mud-typography-body2-family: var(--hp-font) !important;
+  --mud-typography-button-family: var(--hp-font) !important;
+  --mud-typography-caption-family: var(--hp-font) !important;
+  --mud-typography-overline-family: var(--hp-font) !important;
 }
 
 /* What differs between light and dark, named again wherever data-theme sets a theme of its own: a variable that points to
@@ -392,12 +470,13 @@ h1:focus {
 }
 
 /* About as tall as SHIP's, until this browser has seen how tall it really is (js/dock-host.js). The room goes once the card
-   has come to rest. */
-.hp-dock-surface[data-dock-surface="account.profile"]:not([data-rested], [data-state="nohello"]) {
+   has come to rest, or when HomePort stops trying: a slow app may still come. None for an app that no longer knew HomePort
+   last time (data-dock-away). */
+.hp-dock-surface[data-dock-surface="account.profile"]:not([data-rested], [data-dock-away], [data-state="nohello"]:not([data-dock-trying])) {
   min-height: var(--hp-account-profile-height, 350px);
 }
 
-.hp-dock-surface[data-dock-surface="account.security"]:not([data-rested], [data-state="nohello"]) {
+.hp-dock-surface[data-dock-surface="account.security"]:not([data-rested], [data-dock-away], [data-state="nohello"]:not([data-dock-trying])) {
   min-height: var(--hp-account-security-height, 780px);
 }
 
@@ -441,13 +520,13 @@ h1:focus {
 }
 
 /* Out of the way but not gone: the app inside is loaded again and draws itself before it's shown. */
-.hp-dock-surface[data-state="nohello"] {
+.hp-dock-surface:is([data-state="nohello"], [data-dock-away]) {
   position: relative;
   overflow: clip;
   overflow-clip-margin: 6px;
 }
 
-.hp-dock-surface[data-state="nohello"] .hp-dock-surface-frame {
+.hp-dock-surface:is([data-state="nohello"], [data-dock-away]) .hp-dock-surface-frame {
   position: absolute;
   top: 0;
   left: 0;
@@ -455,6 +534,16 @@ h1:focus {
 
 .hp-dock-surface-fallback p {
   margin: 0;
+}
+
+/* What the card is waiting for is on the page already; the status line says it to screen readers. */
+.hp-dock-surface:not([data-state="nohello"]) [data-dock-said] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .hp-dock-surface:not([data-frame-hint="forgotten"]) .hp-dock-surface-pair,
@@ -600,15 +689,67 @@ h1:focus {
   opacity: .75;
 }
 
-/* The app's name keeps its room; its sections take what's left. */
+/* The app's name and its page keep their room, a long one on as many lines as fit the header; the sections take what's
+   left. Only when More alone doesn't fit beside it either does the title get narrower; the buttons never do. */
 .hp-portal .hp-header-title:has(+ .hp-dock-nav:not([hidden])) {
-  flex-shrink: 0;
-  max-width: 14rem;
+  display: -webkit-box;
+  max-width: clamp(14rem, 28vw, 22rem);
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
 }
 
-@media (min-width: 1440px) {
+/* A very long one (js/dock-ui.js) is smaller: three lines have room for the 120 characters an app may send. */
+.hp-portal .hp-header-title.hp-header-long:has(+ .hp-dock-nav:not([hidden])) {
+  font-size: .8125rem;
+}
+
+/* The header stays as tall as it is when somebody sets larger text in their browser, so then fewer lines fit. The em here
+   is that text's size. Phones have a launcher fixed to the window inside the header, so this starts where that ends. */
+@media (min-width: 701px) {
+  .hp-portal .hp-header {
+    container: hp-header / size;
+  }
+
+  .hp-portal .hp-header:has(> .hp-dock-nav:not([hidden])) > :not(.hp-header-title) {
+    flex-shrink: 0;
+  }
+
+  /* From nothing up to all the room there is, and never less than More needs. */
+  .hp-portal .hp-header > .hp-dock-nav:not([hidden]) {
+    flex: 1 0 0;
+    min-width: calc(2.6rem + 20px);
+  }
+
+  .hp-portal .hp-dock-nav:not([hidden]) + .hp-spacer {
+    display: none;
+  }
+}
+
+/* A small window, or larger text: the logo says HomePort by itself, as on a phone. */
+@container hp-header (max-width: 46em) {
+  .hp-portal .hp-header:has(> .hp-dock-nav:not([hidden])) .hp-brand-name {
+    display: none;
+  }
+}
+
+@container hp-header (min-height: 2.7em) {
   .hp-portal .hp-header-title:has(+ .hp-dock-nav:not([hidden])) {
-    max-width: 22rem;
+    -webkit-line-clamp: 2;
+  }
+}
+
+@container hp-header (min-height: 3.25em) {
+  .hp-portal .hp-header-title.hp-header-long:has(+ .hp-dock-nav:not([hidden])) {
+    -webkit-line-clamp: 3;
+  }
+}
+
+@container hp-header (2.25em <= height < 2.7em) {
+  .hp-portal .hp-header-title.hp-header-long:has(+ .hp-dock-nav:not([hidden])) {
+    -webkit-line-clamp: 2;
   }
 }
 

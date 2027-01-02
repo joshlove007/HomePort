@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using HomePort.Data;
 
@@ -9,7 +10,7 @@ namespace HomePort.Web.Auth.Oidc;
 /// the Organizr importer writes (docs/import.md), so an imported install works as it is. Client secrets are not in here:
 /// they live in <see cref="SecretStore"/> as <c>oidc.&lt;provider&gt;.clientSecret</c>.
 /// </summary>
-internal sealed class OidcSettings
+internal sealed class OidcSettings : ReadableWhenDamaged
 {
     public const string Section = "oidc";
 
@@ -42,13 +43,50 @@ internal sealed class OidcSettings
     public Dictionary<string, int>? GroupMappings { get; set; } = [];
 
     /// <summary><see cref="ModeFirst"/>, <see cref="ModeHighest"/> or <see cref="ModeLowest"/>.</summary>
+    [Decides]
     public string GroupMappingMode { get; set; } = ModeFirst;
 
     public bool UpdateGroupsOnLogin { get; set; }
+
+    /// <summary>
+    /// What's stored doesn't say whether it's on. From the config API, which saves only what it was given, that's off. But
+    /// nobody is linked to a provider then, so for somebody who is, it can't be told (<see cref="StepUp"/>).
+    /// </summary>
+    [JsonIgnore]
+    public bool EnabledUnknown => _enabledUnknown;
+
+    private bool _enabledUnknown;
+
+    protected override bool IsWhole(JsonElement stored)
+    {
+        _enabledUnknown = !Has(stored, nameof(Enabled));
+        return true;
+    }
+
+    protected override void BeStrict() => (AutoCreateUsers, LinkExistingUsers, GroupMappingMode) = (false, false, ModeLowest);
+
+    protected override void StayStrict(IReadOnlySet<string> missing)
+    {
+        // Nobody knows then which group people should get.
+        if (missing.Contains(nameof(DefaultGroupId)) || missing.Contains(nameof(GroupMappings)))
+        {
+            (AutoCreateUsers, UpdateGroupsOnLogin) = (false, false);
+        }
+
+        // Nor whom a mapping kept out of the default group.
+        if (missing.Contains(nameof(GroupMappings)) || IsLost(nameof(GroupClaim)))
+        {
+            DefaultGroupId = Admin.SettingsRepair.WithoutAdmins(DefaultGroupId);
+        }
+
+        // A provider can update the groups by these whatever is chosen here, so it waits until an Admin has looked at them.
+        Enabled &= !IsLost(nameof(DefaultGroupId)) && !IsLost(nameof(GroupMappings)) && !IsLost(nameof(GroupClaim)) &&
+            !IsLost(nameof(GroupMappingMode)) && !IsLost(nameof(UpdateGroupsOnLogin));
+    }
 }
 
 /// <summary>One provider's settings, section <c>oidc.&lt;provider&gt;</c> (<c>oidc.entra</c>, <c>oidc.synology</c>, ...).</summary>
-internal sealed class OidcProviderSettings
+internal sealed class OidcProviderSettings : ReadableWhenDamaged
 {
     public const string UpdateGlobal = "global";
     public const string UpdateOn = "on";
@@ -67,6 +105,7 @@ internal sealed class OidcProviderSettings
     /// <summary>Entra only: tenant id or primary domain, used to build the discovery URL when <see cref="DiscoveryUrl"/> is empty.</summary>
     public string TenantId { get; set; } = string.Empty;
 
+    [Decides]
     public string ClientId { get; set; } = string.Empty;
 
     /// <summary>When the client secret expires, <c>YYYY-MM-DD</c> or empty, as Organizr stores it. Admins are warned 30 days before.</summary>
@@ -103,6 +142,7 @@ internal sealed class OidcProviderSettings
     public string? ConnectedShip { get; set; }
 
     /// <summary><see cref="UpdateGlobal"/>, <see cref="UpdateOn"/> or <see cref="UpdateOff"/>.</summary>
+    [Decides]
     public string UpdateGroupsOnLogin { get; set; } = UpdateGlobal;
 
     /// <summary>
@@ -150,6 +190,7 @@ internal sealed class OidcProviderSettings
     public bool IdTokenOnly { get; set; }
 
     /// <summary>HomePort's own: who must have done a second step at this provider, <see cref="TwoFactorNone"/>, <see cref="TwoFactorAdmins"/> or <see cref="TwoFactorEveryone"/>.</summary>
+    [Decides]
     public string TwoFactor { get; set; } = TwoFactorNone;
 
     /// <summary>
@@ -195,6 +236,60 @@ internal sealed class OidcProviderSettings
     /// <summary>The longest re-check interval accepted, a year.</summary>
     public const int MaxRecheckHours = 24 * 365;
 
+    /// <summary>As <see cref="OidcSettings.EnabledUnknown"/>.</summary>
+    [JsonIgnore]
+    public bool EnabledUnknown => _enabledUnknown;
+
+    private bool _enabledUnknown;
+
+    protected override bool IsWhole(JsonElement stored)
+    {
+        _enabledUnknown = !Has(stored, nameof(Enabled));
+        return KnowsTwoFactor;
+    }
+
+    private bool KnowsTwoFactor => TwoFactor is TwoFactorNone or TwoFactorAdmins or TwoFactorEveryone;
+
+    // So the question before a repair names what would stop waiting, as the save itself does.
+    protected override void KeepHeld(ReadableWhenDamaged left)
+    {
+        if (left is OidcProviderSettings settings)
+        {
+            (HeldGroups, HeldFor) = (settings.HeldGroups, settings.HeldFor);
+        }
+    }
+
+    // 0 hours never checks again.
+    protected override void BeStrict() => (TwoFactor, TrustProviderTwoFactor, RecheckHours) = (TwoFactorEveryone, false, 24);
+
+    protected override void StayStrict(IReadOnlySet<string> missing)
+    {
+        if (!KnowsTwoFactor)
+        {
+            NotKnown(nameof(TwoFactor));
+        }
+
+        if (!KnowsTwoFactor || missing.Contains(nameof(TwoFactor)))
+        {
+            (TwoFactor, TrustProviderTwoFactor) = (TwoFactorEveryone, false);
+        }
+
+        // What an Admin trusted was the provider at that address.
+        if (TargetLost)
+        {
+            (TrustProviderTwoFactor, TwoFactorAcr, LinkAdmins, TrustUsernames) = (false, string.Empty, false, false);
+        }
+
+        // No pinned keys means any key and no groups means the ones for all providers, and nobody can tell which were there. Nearly
+        // all of the rest decides who gets in, as what, or how often that's checked, and empty often allows more there too.
+        Enabled &= !missing.Contains(nameof(PinnedKeys)) && !missing.Contains(nameof(GroupMappings)) &&
+            Lost!.All(name => name.Equals(nameof(Name), StringComparison.OrdinalIgnoreCase) || name.Equals(nameof(ClientSecretExpires), StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>The address, tenant or client can't be read, so nobody can tell whether another one is the same provider.</summary>
+    [JsonIgnore]
+    public bool TargetLost => Damaged && (Lost is null || IsLost(nameof(DiscoveryUrl)) || IsLost(nameof(TenantId)) || IsLost(nameof(ClientId)));
+
     [JsonIgnore]
     public bool UsesCertificate => ClientAuth == AuthCertificate;
 
@@ -230,13 +325,15 @@ internal sealed class OidcProviderSettings
     public bool ShouldUpdateGroups(OidcSettings global) => UpdateGroupsOnLogin switch
     {
         UpdateOn => true,
-        UpdateOff => false,
-        _ => global.UpdateGroupsOnLogin,
+        UpdateGlobal => global.UpdateGroupsOnLogin,
+        // Nobody chose. Any other word is one HomePort doesn't know, and that moves nobody to another group.
+        _ when string.IsNullOrWhiteSpace(UpdateGroupsOnLogin) => global.UpdateGroupsOnLogin,
+        _ => false,
     };
 }
 
 /// <summary>The parts of the sign-in page's section <c>signin</c> OIDC reads. The sign-in page owns and saves that section.</summary>
-internal sealed class OidcSignInPageSettings
+internal sealed class OidcSignInPageSettings : ReadableWhenDamaged
 {
     public const string Section = "signin";
 
@@ -252,6 +349,8 @@ internal sealed class OidcSignInPageSettings
 
     [JsonIgnore]
     public TimeSpan SessionLifetime => TimeSpan.FromDays(Math.Clamp(RememberMeDays, 1, 365));
+
+    protected override void BeStrict() => Layout = LayoutClassic;
 }
 
 /// <summary>The global OIDC settings and every known provider's, read together.</summary>
