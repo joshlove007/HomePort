@@ -19,6 +19,8 @@ internal static partial class AuditRedaction
 
         // HomePort's own number for a restore, which finds its entry again after a crash: no secret, and no use to a reader.
         text = RestoreNumber().Replace(text, "Restore: ");
+        // What the security alerts compare one change by a token with the next by.
+        text = Settings.WeakerField.WithoutMarks(text);
         text = UrlCredentials().Replace(text, "://" + Mask + "@");
         text = CookieHeader().Replace(text, match => match.Groups["name"].Value + match.Groups["separator"].Value + Mask);
         // Before the named values: in "Authorization: Bearer <token>" that rule would only take the word "Bearer".

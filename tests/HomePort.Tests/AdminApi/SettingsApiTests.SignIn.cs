@@ -1,4 +1,5 @@
 using System.Net;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using HomePort.Data;
@@ -8,6 +9,7 @@ using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Auth.ShipDirectory;
 using HomePort.Web.SecurityAlerts;
+using HomePort.Web.Settings;
 using HomePort.Web.SelfService;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -562,7 +564,7 @@ public sealed partial class SettingsApiTests
         Assert.Equal(HttpStatusCode.OK, same.StatusCode);
         var signOut = field == "signOutAtProvider";
         Assert.Equal((signOut, signOut, !signOut, !signOut), await SignOutAsync());
-        Assert.EndsWith($": {area} {field}", (await _factory.AuditAsync(SignInChanges.ByTokenAction)).OrderBy(entry => entry.Id).Last().Detail, StringComparison.Ordinal);
+        Assert.EndsWith($": {area} {field}", WeakerField.WithoutMarks((await _factory.AuditAsync(SignInChanges.ByTokenAction)).OrderBy(entry => entry.Id).Last().Detail!), StringComparison.Ordinal);
 
         using var off = await PatchAsync(area, token, $$"""{"{{field}}":false}""", (await GetAsync(area, token)).ETag);
         Assert.Equal(HttpStatusCode.OK, off.StatusCode);
@@ -947,6 +949,568 @@ public sealed partial class SettingsApiTests
     }
 
     [Fact]
+    public async Task One_tokens_repeated_changes_share_one_alert_and_hold_nothing_else_up()
+    {
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var throttle = new SecurityAlertThrottle();
+        var now = DateTime.UtcNow;
+        var sent = new List<SecurityAlert>();
+        var scan = new ScanContext(scope.ServiceProvider.GetRequiredService<HomePortDb>(), new SecurityAlertSettings(), new FailedSignInCounter(), alert =>
+        {
+            var passed = throttle.TryPass(alert, now, out var extra);
+            sent.AddRange(extra);
+            if (passed)
+            {
+                sent.Add(alert);
+            }
+        }, new SecurityAlertState());
+        // Ids no entry has: each is its own change.
+        var id = 9_000_000_000;
+        async Task<List<SecurityAlert>> ChangeAsync(string? via, string action, string detail)
+        {
+            sent.Clear();
+            await AuditAlerts.ClassifyAsync(scan, new AuditEntry { Id = id++, Action = action, Detail = detail, Username = "alex", Via = via, Time = now }, Cancel);
+            return [.. sent];
+        }
+
+        Task<List<SecurityAlert>> FieldAsync(string via, string field) => ChangeAsync(via, SignInChanges.ByTokenAction, $"API token 7 'made-up name': {field}");
+
+        Assert.Single(await FieldAsync("api:9007", "sign-in maxLoginAttempts"));
+        for (var i = 0; i < 200; i++)
+        {
+            Assert.Empty(await FieldAsync("api:9007", "sign-in maxLoginAttempts"));
+        }
+
+        // Another kind by the same token, another token, its harmless ones, and people aren't held up.
+        Assert.Contains("directory baseDn", Assert.Single(await FieldAsync("api:9007", "directory baseDn")).Text, StringComparison.Ordinal);
+        Assert.Empty(await FieldAsync("api:9007", "directory baseDn, sign-in maxLoginAttempts"));
+        Assert.Single(await FieldAsync("api:9008", "sign-in maxLoginAttempts"));
+        Assert.Single(await FieldAsync("api:9007", "sign-in title"));
+        Assert.Single(await ChangeAsync(null, OidcAdminActions.ProviderAction, "generic settings saved"));
+        Assert.Single(await ChangeAsync(null, OidcAdminActions.ProviderAction, "generic settings saved"));
+
+        // Switching an app's alerts off and on again and again: one each for the two apps.
+        Assert.Single(await ChangeAsync("api:9007", SecurityAlertsAdmin.SourceOffAction, "Switched off ship alerts"));
+        Assert.Single(await ChangeAsync("api:9007", SecurityAlertsAdmin.SourceOffAction, "Switched off rigging alerts"));
+        Assert.Empty(await ChangeAsync("api:9007", SecurityAlertsAdmin.SourceOffAction, "Switched off ship alerts"));
+        Assert.Single(await ChangeAsync(null, SecurityAlertsAdmin.SourceOffAction, "Switched off ship alerts"));
+        Assert.Single(await ChangeAsync(null, SecurityAlertsAdmin.SourceOffAction, "Switched off ship alerts"));
+
+        var later = now + SecurityAlertThrottle.Window;
+        var summary = Assert.Single(throttle.Due(later, later), alert => alert.ThrottleKey == "signin-by-token:change:api:9007");
+        Assert.Equal(201, summary.Count);
+        Assert.True(summary.Always);
+        Assert.Contains("sign-in maxLoginAttempts, directory baseDn", summary.Text, StringComparison.Ordinal);
+        now = later;
+        Assert.Single(await FieldAsync("api:9007", "sign-in maxLoginAttempts"));
+    }
+
+    private static readonly string[] NotOrdinary = ["sign-in maxLoginAttempts (weaker: up to 50)", "directory hosts (#aaaaaaaaaaaa was #bbbbbbbbbbbb)", "sign-in matchUserIp (weaker #aaaaaaaaaaaa was #bbbbbbbbbbbb)"];
+
+    [Fact]
+    public async Task A_token_that_keeps_changing_something_new_gets_seven_alerts_and_three_places_stay_for_what_weakens()
+    {
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var throttle = new SecurityAlertThrottle();
+        var now = DateTime.UtcNow;
+        var sent = new List<SecurityAlert>();
+        var scan = new ScanContext(scope.ServiceProvider.GetRequiredService<HomePortDb>(), new SecurityAlertSettings(), new FailedSignInCounter(), alert =>
+        {
+            var passed = throttle.TryPass(alert, now, out var extra);
+            sent.AddRange(extra);
+            if (passed)
+            {
+                sent.Add(alert);
+            }
+        }, new SecurityAlertState());
+
+        for (var i = 1; i <= 30; i++)
+        {
+            await AuditAlerts.ClassifyAsync(scan, new AuditEntry { Id = 9_100_000_000 + i, Action = SignInChanges.ByTokenAction, Detail = $"API token 7 'x': directory field{i}", Username = "alex", Via = "api:9009", Time = now }, Cancel);
+        }
+
+        Assert.Equal(SecurityAlertThrottle.KindCap - SecurityAlertThrottle.WeakerPlaces, sent.Count);
+        Assert.Contains("directory field7.", sent[^1].Text, StringComparison.Ordinal);
+        Assert.Equal(sent[^1], Assert.Single(sent, alert => alert.Text.Contains("More ordinary changes like these wait for one summary now. The next 3 that", StringComparison.Ordinal)));
+
+        // After all those ordinary ones each of these still goes out at once.
+        foreach (var (i, field) in NotOrdinary.Index())
+        {
+            await AuditAlerts.ClassifyAsync(scan, new AuditEntry { Id = 9_100_000_100 + i, Action = SignInChanges.ByTokenAction, Detail = $"API token 7 'x': {field} (in use: directory)", Username = "alex", Via = "api:9009", Time = now }, Cancel);
+            Assert.Equal(8 + i, sent.Count);
+            Assert.Contains(field.Split(' ')[1], sent[^1].Text, StringComparison.Ordinal);
+            Assert.DoesNotContain("#", sent[^1].Text, StringComparison.Ordinal);
+        }
+
+        Assert.Contains("the last of these HomePort sends one by one", sent[^1].Text, StringComparison.Ordinal);
+        var summary = Assert.Single(throttle.Due(now + SecurityAlertThrottle.Window, now + SecurityAlertThrottle.Window));
+        Assert.Equal(23, summary.Count);
+        Assert.Contains("directory field8", summary.Text, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("""{"enabled":false}""", """{"enabled":true,"giveAdminRights":true,"changesWhoSignsIn":true}""", false)]
+    [InlineData("""{"enabled":false}""", """{"enabled":true,"giveAdminRights":true,"changesWhoSignsIn":true}""", true)]
+    [InlineData("""{"mode":"internal"}""", """{"mode":"both","giveAdminRights":true,"changesWhoSignsIn":true}""", false)]
+    [InlineData("""{"mode":"internal"}""", """{"mode":"both","giveAdminRights":true,"changesWhoSignsIn":true}""", true)]
+    public async Task Another_directory_server_set_while_the_directory_is_off_alerts_when_it_is_used(string off, string on, bool byAnotherAfterARestart)
+    {
+        var (first, firstId, _) = await SignInTokenAsync(high: true);
+        var (second, secondId, _) = await SignInTokenAsync(high: true);
+        var alerts = new TokenAlerts(this, [firstId, secondId]);
+        Assert.Single(await alerts.ChangeAsync("directory", first, DirectorySetUp));
+        Assert.Empty(await alerts.ChangeAsync("directory", first, off));
+        await alerts.ChangeAsync("directory", first, """{"hosts":["ldaps://other.example.com"],"bindPassword":"made-up"}""");
+
+        // Whoever turns it on, and after a restart too.
+        if (byAnotherAfterARestart)
+        {
+            alerts.Restart();
+        }
+        else
+        {
+            second = first;
+        }
+
+        var used = Assert.Single(await alerts.ChangeAsync("directory", second, on));
+        Assert.Contains("directory hosts", used.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("#", used.Text, StringComparison.Ordinal);
+
+        // As it is now has alerted, so off and on again says nothing new.
+        Assert.Empty(await alerts.ChangeAsync("directory", second, off));
+        Assert.Empty(await alerts.ChangeAsync("directory", second, on));
+
+        // A change of something else names nothing either, and a server changed back while it's used does alert.
+        Assert.DoesNotContain("directory", Assert.Single(await alerts.ChangeAsync("sign-in", first, """{"maxLoginAttempts":20}""")).Text, StringComparison.Ordinal);
+        Assert.Contains("directory hosts", Assert.Single(await alerts.ChangeAsync("directory", first, """{"hosts":["ldaps://dc.example.com"],"bindPassword":"made-up","giveAdminRights":true,"changesWhoSignsIn":true}""")).Text, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Any order of changes by two tokens within ten minutes, with restarts: whenever the directory is used after one, whatever decides who signs
+    /// in is either as it was at the last alert about it, or this change alerts and names every field that isn't.
+    /// </summary>
+    [Fact]
+    public async Task Whatever_the_order_nothing_else_decides_who_signs_in_without_an_alert()
+    {
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+        var id = 9_200_000_000;
+        var due = 0;
+        for (var seed = 0; seed < 300; seed++)
+        {
+            var random = new Random(seed);
+            var (throttle, now, key) = (new SecurityAlertThrottle(), DateTime.UtcNow, RandomNumberGenerator.GetBytes(32));
+            var (directory, groups) = (new DirectoryView(true, "both", "one", "", ""), new GroupsView(4, null));
+            var (directoryThen, groupsThen) = (directory, groups);
+            for (var step = 0; step < 25; step++)
+            {
+                var (was, wasGroups) = (directory, groups);
+                string Pick(params string[] of) => of[random.Next(of.Length)];
+                switch (random.Next(7))
+                {
+                    case 0: directory = directory with { Enabled = !directory.Enabled }; break;
+                    case 1: directory = directory with { Mode = Pick("internal", "both", "external") }; break;
+                    case 2: directory = directory with { Host = Pick("one", "two", "three") }; break;
+                    case 3: directory = directory with { BaseDn = Pick("", "dc=a", "dc=b") }; break;
+                    case 4: directory = directory with { Suffix = Pick("", "@a.example.com") }; break;
+                    case 5: groups = groups with { Staff = random.Next(2, 5) }; break;
+                    default: groups = groups with { Everyone = Pick("", "4") is { Length: > 0 } text ? int.Parse(text, System.Globalization.CultureInfo.InvariantCulture) : null }; break;
+                }
+
+                var token = random.Next(1, 3);
+                List<WeakerField> fields = [.. Changed("directory", was.Area, directory.Area), .. Changed("directory-groups", wasGroups.Area, groups.Area)];
+                if (fields.Count == 0)
+                {
+                    continue;
+                }
+
+                var used = directory.Enabled && directory.Mode != "internal";
+                var sent = new List<SecurityAlert>();
+                await AuditAlerts.ClassifyAsync(
+                    new ScanContext(db, new SecurityAlertSettings(), new FailedSignInCounter(), alert => sent.AddRange(throttle.TryPass(alert, now, out var extra) ? [.. extra, alert] : extra), new SecurityAlertState()),
+                    new AuditEntry
+                    {
+                        Id = id++, Action = SignInChanges.ByTokenAction, Username = "alex", Via = $"api:{9300 + token}", Time = now,
+                        Detail = $"API token {token} 'x': {string.Join(", ", fields.Select(field => MarkedBy(key, field).Saved))}{WeakerField.SavedInUse(used ? ["directory"] : [])}",
+                    }, Cancel);
+
+                string[] others =
+                [
+                    .. Changed("directory", directoryThen.Area, directory.Area).Select(field => field.Name),
+                    .. Changed("directory-groups", groupsThen.Area, groups.Area).Select(field => field.Name),
+                ];
+                if (used && others.Length > 0)
+                {
+                    due++;
+                    Assert.True(sent.Count == 1, $"seed {seed}, step {step}: {string.Join(", ", others)}");
+                }
+
+                if (sent.Count > 0)
+                {
+                    Assert.All(others, name => Assert.Contains(name, sent[0].Text, StringComparison.Ordinal));
+                    (directoryThen, groupsThen) = (directory, groups);
+                    // Only after a token's last one, which says that the rest wait.
+                    if (sent[0].Text.Contains("the last of these HomePort sends one by one", StringComparison.Ordinal))
+                    {
+                        break;
+                    }
+                }
+
+                now += TimeSpan.FromSeconds(random.Next(20));
+                if (random.Next(10) == 0)
+                {
+                    // A real one makes the marks with another key from here on.
+                    (throttle, key) = (Restarted(throttle), RandomNumberGenerator.GetBytes(32));
+                }
+            }
+        }
+
+        Assert.True(due > 500, $"{due}");
+
+        static WeakerField MarkedBy(byte[] key, WeakerField field) => field with { Now = Again(key, field.Now), Was = Again(key, field.Was) };
+
+        static string? Again(byte[] key, string? mark) =>
+            mark is null ? null : Convert.ToHexStringLower(HMACSHA256.HashData(key, System.Text.Encoding.UTF8.GetBytes(mark)))[..12];
+
+        static IEnumerable<WeakerField> Changed<T>(string area, T before, T next)
+            where T : class =>
+            TokenFields.Of(typeof(T)).Select(field => TokenFields.After(area, JsonNamingPolicy.CamelCase.ConvertName(field.Name), before, next, asked: false)).Where(field => field.Now is not null);
+    }
+
+    private sealed record DirectoryView(bool Enabled, string Mode, string Host, string BaseDn, string Suffix)
+    {
+        public Web.Settings.SettingsApiEndpoints.DirectoryArea Area => new() { Enabled = Enabled, Mode = Mode, Hosts = [Host + ".example.com"], BaseDn = BaseDn, UserSuffix = Suffix };
+    }
+
+    private sealed record GroupsView(int Staff, int? Everyone)
+    {
+        public Web.Settings.SettingsApiEndpoints.DirectoryGroupsArea Area => new() { Enabled = true, Mappings = new() { ["staff"] = Staff }, DefaultGroupId = Everyone };
+    }
+
+    // As the watcher's file brings it back.
+    private static SecurityAlertThrottle Restarted(SecurityAlertThrottle before)
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"homeport-{Guid.NewGuid():N}.json");
+        try
+        {
+            new SecurityAlertState { Throttle = before.Checkpoint() }.Save(path);
+            var after = new SecurityAlertThrottle();
+            after.Restore(SecurityAlertState.Load(path)!.Throttle);
+            return after;
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    /// <summary>Changes by these tokens through the API, and what the alerts make of their entries.</summary>
+    private sealed class TokenAlerts(SettingsApiTests tests, int[] tokens)
+    {
+        private SecurityAlertThrottle _throttle = new();
+        private long _seen;
+
+        public void Restart() => _throttle = Restarted(_throttle);
+
+        public async Task<List<SecurityAlert>> ChangeAsync(string area, string token, string body)
+        {
+            using var saved = await tests.PatchAsync(area, token, body, (await tests.GetAsync(area, token)).ETag);
+            Assert.True(saved.StatusCode == HttpStatusCode.OK, await saved.Content.ReadAsStringAsync(Cancel));
+            var sent = new List<SecurityAlert>();
+            await using var scope = tests._factory.Services.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+            var scan = new ScanContext(db, new SecurityAlertSettings(), new FailedSignInCounter(),
+                alert => sent.AddRange(_throttle.TryPass(alert, DateTime.UtcNow, out var extra) ? [.. extra, alert] : extra), new SecurityAlertState());
+            var via = tokens.Select(id => $"api:{id}").ToList();
+            foreach (var entry in await db.AuditLog.AsNoTracking().Where(a => a.Id > _seen && a.Action == SignInChanges.ByTokenAction && via.Contains(a.Via!)).OrderBy(a => a.Id).ToListAsync(Cancel))
+            {
+                _seen = entry.Id;
+                await AuditAlerts.ClassifyAsync(scan, entry, Cancel);
+            }
+
+            return sent;
+        }
+    }
+
+    [Fact]
+    public void What_was_held_back_comes_after_a_restart_at_its_time_or_at_once_when_that_is_past()
+    {
+        var now = DateTime.UtcNow;
+        var throttle = new SecurityAlertThrottle();
+        bool Raise(SecurityAlertThrottle with, WeakerField field) => with.TryPass(new SecurityAlert(SecurityEvent.ProtectionOff, "Changed", "Changed.", now, "token")
+        {
+            Always = true, NameAgain = true, Subjects = [field.Name], Kinds = [field.Name], Weakened = field.Weaker ? [field] : [],
+        }, now, out _);
+        Assert.True(Raise(throttle, new("sign-in maxLoginAttempts", true, 20)));
+        Assert.False(Raise(throttle, new("sign-in maxLoginAttempts", true, 15)));
+
+        var after = Restarted(throttle);
+        Assert.Empty(after.Due(now, now));
+        // The same window goes on: nothing new goes out, something weaker does.
+        Assert.False(Raise(after, new("sign-in maxLoginAttempts", true, 20)));
+        Assert.True(Raise(after, new("sign-in maxLoginAttempts", true, 30)));
+        var later = now + SecurityAlertThrottle.Window;
+        var summary = Assert.Single(after.Due(later, later));
+        Assert.Equal((2, true), (summary.Count, summary.Always));
+        Assert.Contains("These got weaker: sign-in maxLoginAttempts (up to 20).", summary.Text, StringComparison.Ordinal);
+        Assert.Empty(Restarted(after).Due(later, later));
+
+        Assert.Equal(1, Assert.Single(Restarted(throttle).Due(later.AddHours(3), later.AddHours(3))).Count);
+    }
+
+    /// <summary>The marks are for the alerts only: every way the audit log leaves HomePort goes without them.</summary>
+    [Fact]
+    public async Task The_marks_stay_in_HomePort()
+    {
+        var (token, id, owner) = await SignInTokenAsync(high: true, [.. SignInScopes, AgentScopes.AuditRead]);
+        using (var saved = await PatchAsync("directory", token, DirectorySetUp, (await GetAsync("directory", token)).ETag))
+        {
+            Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+        }
+
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+        var stored = (await db.AuditLog.AsNoTracking().SingleAsync(a => a.Action == SignInChanges.ByTokenAction, Cancel)).Detail!;
+        Assert.Contains("directory hosts (weaker #", stored, StringComparison.Ordinal);
+        Assert.EndsWith(" (in use: directory)", stored, StringComparison.Ordinal);
+        string[] marks = [.. System.Text.RegularExpressions.Regex.Matches(stored, "#([0-9a-f]{12})").Select(match => match.Groups[1].Value), "(in use:"];
+
+        using var admin = await _factory.SignedInClientAsync(owner);
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri("/mcp", UriKind.Relative))
+        {
+            Content = new StringContent("""{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"homeport_get","arguments":{"path":"audit"}}}""", Encoding.UTF8, "application/json"),
+        };
+        request.Headers.Authorization = new("Bearer", token);
+        request.Headers.Add("MCP-Protocol-Version", "2025-11-25");
+        using var agent = _factory.AnonymousClient();
+        using var mcp = await agent.SendAsync(request, Cancel);
+        foreach (var (name, text) in new[]
+        {
+            ("csv", await admin.GetStringAsync(new Uri("/admin/audit/export", UriKind.Relative), Cancel)),
+            ("mcp", await mcp.Content.ReadAsStringAsync(Cancel)),
+            ("page", await admin.GetStringAsync(new Uri("/admin/audit", UriKind.Relative), Cancel)),
+            ("overview", await admin.GetStringAsync(new Uri("/admin", UriKind.Relative), Cancel)),
+        })
+        {
+            Assert.True(name == "overview" || text.Contains("directory hosts", StringComparison.Ordinal), $"{name}: {text[..Math.Min(text.Length, 500)]}");
+            Assert.All(marks, mark => Assert.False(text.Contains(mark, StringComparison.Ordinal), $"{name}: {mark}"));
+        }
+    }
+
+    /// <summary>An entry that's cut off would lose what the alerts compare by.</summary>
+    [Fact]
+    public void The_entry_of_a_change_of_every_field_fits()
+    {
+        foreach (var (type, areas) in new (Type, string[])[]
+        {
+            (typeof(Web.Settings.SettingsApiEndpoints.DirectoryArea), ["directory"]), (typeof(Web.Settings.SettingsApiEndpoints.DirectoryGroupsArea), ["directory-groups"]),
+            (typeof(Web.Settings.SettingsApiEndpoints.SingleSignOnArea), [Sso]), (typeof(Web.Settings.SettingsApiEndpoints.SingleSignOnProviderArea), [.. OidcPresets.All.Select(preset => $"{Sso}/{preset.Id}")]),
+            (typeof(Web.Settings.SettingsApiEndpoints.SignInArea), ["sign-in"]), (typeof(Web.Settings.SettingsApiEndpoints.RecoveryArea), ["recovery"]),
+        })
+        {
+            foreach (var area in areas)
+            {
+                // No token can change these.
+                var fields = TokenFields.Of(type).Where(field => TokenFields.Areas[type].Single(rule => rule.Name == field.Name).May != TokenMay.Nothing)
+                    .Select(field => $"{area} {JsonNamingPolicy.CamelCase.ConvertName(field.Name)}")
+                    .Select(name => new WeakerField(name, true, Now: "0123456789ab", Was: "0123456789ab").Saved).Append($"{area} clientSecret");
+                var text = Web.Admin.AdminAudit.Describe("API token", int.MaxValue, new string('x', 100), fields) + WeakerField.SavedInUse(TokenFields.Parts);
+                Assert.True(text.Length <= 2000, $"{area}: {text.Length}");
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData("""{"staff":4}""", """{"staff":3}""", 4, true)]
+    [InlineData("""{"staff":3}""", """{"staff":4}""", 4, false)]
+    [InlineData("""{"staff":3}""", """{"staff":3,"friends":4}""", 4, false)]
+    [InlineData("""{"staff":3}""", """{"staff":3,"friends":2}""", 4, true)]
+    [InlineData("""{"staff":3}""", """{"staff":3,"friends":4}""", 999, true)]
+    [InlineData("""{"staff":3,"guests":999}""", """{"staff":3}""", 999, true)]
+    [InlineData("""{"guests":999}""", "{}", 4, true)]
+    [InlineData("""{"staff":3}""", "{}", 4, false)]
+    public void A_mapping_is_weaker_when_it_may_give_more_rights(string before, string after, int everyoneElse, bool weaker)
+    {
+        Web.Settings.SettingsApiEndpoints.SingleSignOnArea Of(string mappings) => new()
+        {
+            GroupMappings = JsonSerializer.Deserialize<Dictionary<string, int>>(mappings), GroupMappingMode = OidcSettings.ModeFirst, DefaultGroupId = everyoneElse, EveryoneElse = everyoneElse,
+        };
+
+        var changed = TokenFields.After(Sso, "groupMappings", Of(before), Of(after), asked: false);
+
+        Assert.Equal(weaker, changed.Weaker);
+        Assert.NotNull(changed.Now);
+        Assert.Equal(changed, WeakerField.Read(changed.Saved));
+        Assert.Equal(changed.Words, WeakerField.WithoutMarks(changed.Saved));
+        Assert.True(TokenFields.After(Sso, "groupMappings", Of(before), Of(after), asked: true).Weaker);
+    }
+
+    [Fact]
+    public async Task Less_signing_out_and_a_group_with_more_rights_are_weaker()
+    {
+        var (token, id, _) = await SignInTokenAsync(high: true);
+        foreach (var (area, body, expected) in new[]
+        {
+            (Generic, """{"signOutAtProvider":true,"backChannelLogout":true,"frontChannelLogout":true}""", ""),
+            (Generic, """{"signOutAtProvider":false,"backChannelLogout":false,"frontChannelLogout":false}""", "signOutAtProvider backChannelLogout frontChannelLogout"),
+            (Sso, """{"defaultGroupId":3}""", "defaultGroupId"), (Sso, """{"defaultGroupId":4}""", ""), (Sso, """{"defaultGroupId":null}""", ""),
+            (Generic, """{"groupMappings":{"staff":3}}""", "groupMappings"), (Generic, """{"groupMappings":{"staff":4}}""", ""),
+            ("directory-groups", """{"defaultGroupId":4}""", "defaultGroupId"), ("directory-groups", """{"defaultGroupId":3}""", "defaultGroupId"), ("directory-groups", """{"defaultGroupId":4}""", ""),
+            ("recovery", """{"registrationGroupId":4}""", ""), ("recovery", """{"registrationGroupId":3}""", "registrationGroupId"), ("recovery", """{"registrationGroupId":null}""", ""),
+        })
+        {
+            using var saved = await PatchAsync(area, token, body, (await GetAsync(area, token)).ETag);
+            Assert.True(saved.StatusCode == HttpStatusCode.OK, $"{area} {body}: {await saved.Content.ReadAsStringAsync(Cancel)}");
+            var detail = (await _factory.AuditAsync(SignInChanges.ByTokenAction)).MaxBy(entry => entry.Id)!.Detail!;
+            var fields = detail[(detail.LastIndexOf("': ", StringComparison.Ordinal) + 3)..];
+            WeakerField.TakeInUse(ref fields);
+            Assert.Equal(expected, string.Join(' ', fields.Split(", ").Select(WeakerField.Read).Where(field => field.Weaker).Select(field => field.Name.Split(' ')[1])));
+        }
+    }
+
+    [Fact]
+    public async Task A_change_that_makes_something_weaker_than_what_alerted_last_alerts_again()
+    {
+        var (token, id, _) = await SignInTokenAsync(high: true);
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+        var throttle = new SecurityAlertThrottle();
+        var sent = new List<SecurityAlert>();
+        var scan = new ScanContext(db, new SecurityAlertSettings(), new FailedSignInCounter(), alert =>
+        {
+            var passed = throttle.TryPass(alert, DateTime.UtcNow, out var extra);
+            sent.AddRange(extra);
+            if (passed)
+            {
+                sent.Add(alert);
+            }
+        }, new SecurityAlertState());
+        var seen = 0L;
+
+        // Whether the change alerted, and the audit entry never has what was sent.
+        async Task<string?> ChangeAsync(string area, string body)
+        {
+            using var saved = await PatchAsync(area, token, body, (await GetAsync(area, token)).ETag);
+            Assert.True(saved.StatusCode == HttpStatusCode.OK, await saved.Content.ReadAsStringAsync(Cancel));
+            sent.Clear();
+            foreach (var entry in await db.AuditLog.AsNoTracking().Where(a => a.Id > seen && a.Via == $"api:{id}").OrderBy(a => a.Id).ToListAsync(Cancel))
+            {
+                seen = entry.Id;
+                if (entry.Action == SignInChanges.ByTokenAction)
+                {
+                    Assert.DoesNotContain("example", entry.Detail, StringComparison.Ordinal);
+                }
+
+                await AuditAlerts.ClassifyAsync(scan, entry, Cancel);
+            }
+
+            return sent.Count == 0 ? null : Assert.Single(sent).Text;
+        }
+
+        // A number: only when it goes further than it did in an alert.
+        Assert.Contains("sign-in maxLoginAttempts (weaker: up to 20)", await ChangeAsync("sign-in", """{"maxLoginAttempts":20}"""), StringComparison.Ordinal);
+        Assert.Null(await ChangeAsync("sign-in", """{"maxLoginAttempts":5}"""));
+        Assert.Null(await ChangeAsync("sign-in", """{"maxLoginAttempts":15}"""));
+        Assert.Null(await ChangeAsync("sign-in", """{"maxLoginAttempts":20}"""));
+        Assert.Contains("(weaker: up to 50)", await ChangeAsync("sign-in", """{"maxLoginAttempts":50}"""), StringComparison.Ordinal);
+
+        // Anything else: when it's something that neither alerted nor was there before.
+        Assert.Contains("sign-in returnHosts (weaker)", await ChangeAsync("sign-in", """{"returnHosts":["a.example.com"]}"""), StringComparison.Ordinal);
+        Assert.Null(await ChangeAsync("sign-in", """{"returnHosts":[]}"""));
+        Assert.Null(await ChangeAsync("sign-in", """{"returnHosts":["a.example.com"]}"""));
+        Assert.Contains("returnHosts", await ChangeAsync("sign-in", """{"returnHosts":["b.example.com"]}"""), StringComparison.Ordinal);
+
+        // Another provider address asks who signs in; back to the one before is nothing new.
+        static string Provider(string name) => $$"""{"enabled":true,"clientId":"homeport","discoveryUrl":"https://{{name}}.example.com/.well-known/openid-configuration"{{Flags}}}""";
+        Assert.Contains("single-sign-on/generic discoveryUrl (weaker)", await ChangeAsync(Generic, Provider("one")), StringComparison.Ordinal);
+        Assert.Contains("discoveryUrl (weaker)", await ChangeAsync(Generic, Provider("two")), StringComparison.Ordinal);
+        Assert.Null(await ChangeAsync(Generic, Provider("one")));
+        Assert.Null(await ChangeAsync(Generic, Provider("two")));
+        Assert.Contains("discoveryUrl (weaker)", await ChangeAsync(Generic, Provider("three")), StringComparison.Ordinal);
+
+        // What was held back, the weaker ones first.
+        var later = DateTime.UtcNow + SecurityAlertThrottle.Window;
+        var summary = Assert.Single(throttle.Due(later, later));
+        Assert.Contains("These got weaker: sign-in maxLoginAttempts (up to 20), sign-in returnHosts, single-sign-on/generic discoveryUrl.", summary.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("#", summary.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Others", summary.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Past_the_limit_the_warning_says_so_and_the_summary_names_every_weaker_field_first()
+    {
+        var throttle = new SecurityAlertThrottle();
+        var now = DateTime.UtcNow;
+        List<SecurityAlert> Raise(params WeakerField[] fields)
+        {
+            var alert = new SecurityAlert(SecurityEvent.ProtectionOff, "Changed", "Changed.", now, "token")
+            {
+                Always = true, NameAgain = true, Subjects = [.. fields.Select(f => f.Name)], Kinds = [.. fields.Select(f => f.Name)], Weakened = [.. fields.Where(f => f.Weaker)],
+            };
+            return throttle.TryPass(alert, now, out var extra) ? [.. extra, alert] : [.. extra];
+        }
+
+        for (var level = 1; level < SecurityAlertThrottle.KindCap; level++)
+        {
+            Assert.StartsWith(level == SecurityAlertThrottle.KindCap - SecurityAlertThrottle.WeakerPlaces ? "Changed. More ordinary changes like these wait" : "Changed.",
+                Assert.Single(Raise(new WeakerField("sign-in rememberMeDays", true, level))).Text, StringComparison.Ordinal);
+        }
+
+        var last = Assert.Single(Raise(new WeakerField("sign-in rememberMeDays", true, 50)));
+        Assert.Contains("10 in 10 minutes is the limit", last.Text, StringComparison.Ordinal);
+        Assert.Contains("also when they make something weaker", last.Text, StringComparison.Ordinal);
+
+        // First more ordinary ones than a summary names, then the weaker ones, one of them named as an ordinary one already.
+        for (var i = 0; i < 30; i++)
+        {
+            Assert.Empty(Raise(new WeakerField($"directory field{i}")));
+        }
+
+        for (var i = 0; i < 30; i++)
+        {
+            Assert.Empty(Raise(new WeakerField($"recovery field{i}", true, Now: "a", Was: "b")));
+        }
+
+        Assert.Empty(Raise(new WeakerField("directory field0", true, Now: "a", Was: "b")));
+        Assert.Empty(Raise(new WeakerField("sign-in rememberMeDays", true, 300)));
+        Assert.Empty(Raise(new WeakerField("sign-in rememberMeDays", true, 200)));
+        Assert.Empty(Raise(new WeakerField("sign-in lockoutMs", true, -60000)));
+
+        var summary = Assert.Single(throttle.Due(now + SecurityAlertThrottle.Window, now + SecurityAlertThrottle.Window));
+        Assert.Equal(64, summary.Count);
+        Assert.Contains($" These got weaker: {string.Join(", ", Enumerable.Range(0, 30).Select(i => $"recovery field{i}"))}, directory field0, sign-in rememberMeDays (up to 300), " +
+            "sign-in lockoutMs (down to 60000). Others were about directory field1, ", summary.Text, StringComparison.Ordinal);
+    }
+
+    /// <summary>What a token may change, and whether that's weaker.</summary>
+    [Theory]
+    [InlineData("rememberMeDays", "3", "5", "up to 5")]
+    [InlineData("rememberMeDays", "5", "3", null)]
+    [InlineData("lockoutMs", "300000", "60000", "down to 60000")]
+    [InlineData("lockoutMs", "60000", "300000", null)]
+    [InlineData("matchUserIp", "true", "false", "")]
+    [InlineData("matchUserIp", "false", "true", null)]
+    [InlineData("organizrCookieForwardAuthOnly", "null", "false", "")]
+    [InlineData("organizrCookieForwardAuthOnly", "false", "null", null)]
+    [InlineData("returnHosts", "[\"a.example.com\"]", "[]", null)]
+    [InlineData("returnHosts", "[]", "[\"a.example.com\"]", "")]
+    [InlineData("resetUrl", "\"https://a.example.com\"", "\"\"", null)]
+    [InlineData("resetUrl", "\"\"", "\"https://a.example.com\"", "")]
+    [InlineData("title", "\"a\"", "\"b\"", null)]
+    [InlineData("layout", "\"classic\"", "\"sso_first\"", null)]
+    public void A_field_is_weaker_only_in_the_direction_that_protects_less(string field, string before, string after, string? weaker)
+    {
+        static Web.Settings.SettingsApiEndpoints.SignInArea Of(string name, string value) =>
+            JsonSerializer.Deserialize<Web.Settings.SettingsApiEndpoints.SignInArea>($$"""{"{{name}}":{{value}}}""", JsonSerializerOptions.Web)!;
+
+        var changed = TokenFields.After("sign-in", field, Of(field, before), Of(field, after), asked: false);
+
+        Assert.Equal(weaker is null ? $"sign-in {field}" : weaker.Length == 0 ? $"sign-in {field} (weaker)" : $"sign-in {field} (weaker: {weaker})", changed.Words);
+        Assert.Equal(changed, WeakerField.Read(changed.Saved));
+        Assert.Equal($": {changed.Words}", WeakerField.WithoutMarks($": {changed.Saved}"));
+    }
+
+    [Fact]
     public async Task Only_a_tokens_harmless_changes_wait_for_a_summary_and_each_change_is_one_alert()
     {
         var (token, id, _) = await SignInTokenAsync(high: true, AgentScopes.Read, AgentScopes.SigninWrite, AgentScopes.SecretsWrite);
@@ -1006,7 +1570,7 @@ public sealed partial class SettingsApiTests
         Assert.Single(sent);
     }
 
-    /// <summary>Whatever isn't here alerts each time, also a field nobody decided about.</summary>
+    /// <summary>Whatever isn't here alerts the first time and when it gets weaker, also a field nobody decided about.</summary>
     [Fact]
     public void Only_these_changes_by_a_token_share_an_alert()
     {

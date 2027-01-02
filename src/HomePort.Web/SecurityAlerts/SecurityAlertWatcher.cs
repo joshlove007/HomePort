@@ -214,6 +214,7 @@ internal sealed partial class SecurityAlertWatcher(
             _state = saved;
             _stateWritten = now;
             sender.Restore(saved.Pending, saved.HeldBack);
+            throttle.Restore(saved.Throttle);
             SaveState(now);
             return false;
         }
@@ -327,6 +328,7 @@ internal sealed partial class SecurityAlertWatcher(
             var (version, pending, heldBack) = sender.Checkpoint();
             _state!.Pending = pending;
             _state.HeldBack = heldBack;
+            _state.Throttle = throttle.Checkpoint();
             _state.Save(StatePath);
             _stateWritten = now;
             _pendingSaved = version;

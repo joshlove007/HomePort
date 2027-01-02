@@ -258,8 +258,8 @@ internal static partial class AuditAlerts
                 scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "An app's alerts were switched off",
                     $"{By(entry)} stopped HomePort sending the alerts an app reports to the Logbook ({(entry.Detail ?? string.Empty).Replace("Switched off ", string.Empty, StringComparison.Ordinal)}). " +
                     "Its critical events are still sent. Turn it back on under Security alerts if this wasn't planned.",
-                    entry.Time, "protection-off:source-off:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username)
-                { Always = true });
+                    entry.Time, "protection-off:source-off:" + (IsByToken(entry) ? entry.Via : entry.Id.ToString(CultureInfo.InvariantCulture)), entry.Username)
+                { Always = true, Kinds = IsByToken(entry) ? [entry.Detail ?? string.Empty] : [] });
                 break;
             case ApiTokens.ApiTokensAdmin.HighExtendAction:
                 scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "High-risk API token extended",
@@ -562,14 +562,17 @@ internal static partial class AuditAlerts
     private static bool IsByToken(AuditEntry entry) => entry.Via?.StartsWith("api:", StringComparison.Ordinal) == true;
 
     /// <summary>
-    /// A token changed sign-in settings. Each change goes out at once and says what it was, unless every field of it is known to
-    /// be harmless (<see cref="Settings.TokenField.Harmless"/>): those share a key for the token, and its summary names them.
+    /// A token changed sign-in settings. One that changes another field than before, or makes one weaker than what alerted last, goes out
+    /// at once and says what it was, as does one that leaves something else deciding who signs in than at the last alert; the summary names the rest. When every field of it is known to be harmless
+    /// (<see cref="Settings.TokenField.Harmless"/>), it has a key of its own for the token and waits for that one's summary.
     /// </summary>
     private static async Task SignInByTokenAsync(ScanContext scan, AuditEntry entry, CancellationToken cancellationToken)
     {
         // "API token 5 'name': area field, area field": HomePort's own words after the last quote. The name before it is typed.
         var start = entry.Detail?.LastIndexOf("': ", StringComparison.Ordinal) ?? -1;
-        string[] fields = start < 0 ? [] : entry.Detail![(start + 3)..].Split(", ", StringSplitOptions.RemoveEmptyEntries);
+        var changed = start < 0 ? string.Empty : entry.Detail![(start + 3)..];
+        var inUse = Settings.WeakerField.TakeInUse(ref changed);
+        var fields = changed.Split(", ", StringSplitOptions.RemoveEmptyEntries).Select(Settings.WeakerField.Read).ToArray();
 
         // What the same save wrote about single sign-on: it's all in one transaction, and this entry is its last.
         var before = await scan.Db.AuditLog.AsNoTracking().Where(a => a.Id < entry.Id && a.Via == entry.Via && a.Action == Auth.SignInChanges.ByTokenAction)
@@ -578,16 +581,25 @@ internal static partial class AuditAlerts
                 (a.Action == Auth.Oidc.OidcAdminActions.ProviderAction || a.Action == Auth.Oidc.OidcAdminActions.LinkAdminsAction || a.Action == Auth.Oidc.OidcAdminActions.AdminGroupsAction))
             .OrderBy(a => a.Id).Select(a => new { a.Action, a.Detail }).ToListAsync(cancellationToken);
 
-        var harmless = fields.Length > 0 && Array.TrueForAll(fields, field => Settings.TokenFields.IsHarmless(field[(field.LastIndexOf(' ') + 1)..])) &&
+        var harmless = fields.Length > 0 && Array.TrueForAll(fields, field => Settings.TokenFields.IsHarmless(field.Name[(field.Name.LastIndexOf(' ') + 1)..])) &&
             also.TrueForAll(a => a.Action == Auth.Oidc.OidcAdminActions.ProviderAction);
-        var what = fields.Length > 0 ? string.Join(", ", fields) : "the sign-in settings";
+        var what = fields.Length > 0 ? string.Join(", ", fields.Select(field => field.Words)) : "the sign-in settings";
         var details = harmless ? string.Empty : string.Concat(also.Select(a => $" {a.Detail}."));
         scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, harmless ? "An API token changed sign-in settings" : "An API token changed how people sign in",
             $"API token {entry.Via?.Split(':')[^1]} of {Name(entry.Username)} changed {what}.{details}" +
             (also.Count > 0 && !harmless ? " Whoever controls a single sign-on provider can sign in as the people linked to it." : string.Empty) +
             " If this wasn't planned, revoke the token on the API tokens page and check Admin > Sign-in and Admin > Single sign-on.",
-            entry.Time, harmless ? "signin-by-token:" + entry.Via : "signin-by-token:change:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username)
-        { Always = true, Subjects = harmless ? fields : [], NameAgain = true });
+            entry.Time, (harmless ? "signin-by-token:" : "signin-by-token:change:") + entry.Via, entry.Username)
+        {
+            Always = true,
+            Subjects = [.. fields.Select(field => field.Name)],
+            NameAgain = true,
+            // One key per token, so a loop is one alert and a summary.
+            Kinds = harmless ? [] : [.. fields.Select(field => field.Name)],
+            Weakened = [.. fields.Where(field => field.Weaker)],
+            WhoSignsIn = [.. fields.Where(field => field.Now is not null && Settings.TokenFields.PartOf(field.Name) is not null)],
+            InUse = inUse,
+        });
     }
 
     private static void ApiKey(ScanContext scan, AuditEntry entry) =>

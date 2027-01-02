@@ -520,10 +520,15 @@ token needs **`signin:write`** instead of `config:apply`.
   words, the automatic redirect, a new client secret for Microsoft Entra or Synology and when Entra's expires. No token imports settings or restores a backup.
 - Not here at all: how HomePort confirms it's you, the Local account, following SHIP, the Organizr API key, uploaded
   certificates and the background picture.
-- Every change by a token is in the audit log as `signin.by-token`, with the token and the names of the fields, and raises a
-  [security alert](gate.md#security-alerts) whatever is switched off there. Each change alerts at
-  once and says what it was. Only changes of words and the like (the sign-in page's texts, a provider's name, when its client
-  secret expires) share one alert: more of those within ten minutes come as one summary that names them.
+- Every change by a token is in the audit log as `signin.by-token`, with the token and the names of the fields (and which got weaker, a number also how far), and raises a
+  [security alert](gate.md#security-alerts) whatever is switched off there. The first
+  change alerts at once and says what it was, and so does each change of something that hasn't alerted yet. So does
+  one that makes a setting weaker than what alerted last: more attempts before a lockout, a mapping to a group with more rights. And so does
+  every change after which the directory or single sign-on, while it's in use, decides who signs in by anything else than at the last alert about it, whichever token
+  changed it and also when that was while it was off: the alert names all of it. One token's
+  other repeated changes share one alert: more of the same within ten minutes, a setting put back and forth too, come as one
+  summary that names the fields, those that got weaker first. Of ten alerts in that time three are kept for changes that make something weaker or change who signs in; the seventh and the tenth say what waits for the summary from there on. A restart loses none of it. Changes of words and the like (the sign-in page's texts, a
+  provider's name, when its client secret expires) are counted apart and always share one alert.
 
 ```bash
 url=https://homeport.example.com/api/admin/v1/settings/sign-in

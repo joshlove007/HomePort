@@ -6,7 +6,8 @@ namespace HomePort.Web.SecurityAlerts;
 /// <summary>
 /// At most one alert per <see cref="SecurityAlert.ThrottleKey"/> (an event and its account or address) per
 /// <see cref="Window"/>. The ones held back are counted, and once the window is over one summary alert says how many
-/// there were, so a burst of failed sign-ins is two messages, not two hundred. Kept in memory and bounded.
+/// there were, so a burst of failed sign-ins is two messages, not two hundred. Kept in memory and bounded; what's held back is
+/// saved with the watcher's checkpoint.
 /// </summary>
 internal sealed class SecurityAlertThrottle
 {
@@ -21,6 +22,15 @@ internal sealed class SecurityAlertThrottle
     /// </summary>
     public const int FailureCap = 5;
 
+    /// <summary>
+    /// At most this many alerts of one key go out per window for their new <see cref="SecurityAlert.Kinds"/> and for what they made
+    /// weaker, the first one included. The last of them says that the rest come in the summary.
+    /// </summary>
+    public const int KindCap = 10;
+
+    /// <summary>Of those, the places only for what makes something weaker or changes who signs in, so ordinary changes can't use them up.</summary>
+    public const int WeakerPlaces = 3;
+
     // How many held-back accounts or addresses a summary names.
     private const int NamesKept = 20;
 
@@ -28,13 +38,19 @@ internal sealed class SecurityAlertThrottle
 
     private readonly Dictionary<string, Slot> _slots = new(StringComparer.Ordinal);
     private readonly Lock _lock = new();
+
+    // What decides who signs in and isn't as it was at the last alert about it, with the mark it had then. For all keys
+    // together: one token can change what another alerted about. Marks are made anew at every start, so one from before it is
+    // never the same again and only its next alert clears it.
+    private readonly Dictionary<string, string> _sinceAlert = new(StringComparer.Ordinal);
     private DateTime _failuresStart = DateTime.MinValue;
     private int _failuresPassed;
 
     /// <summary>
     /// Whether <paramref name="alert"/> goes out now. When it doesn't, it's counted (and its accounts or addresses
     /// named) for its key's summary. Alerts to send first come back in <paramref name="extra"/>: a summary due from an
-    /// earlier window of the same key, or the prompt note that failed sign-ins went over <see cref="FailureCap"/>.
+    /// earlier window of the same key, the prompt note that failed sign-ins went over <see cref="FailureCap"/>, or in place
+    /// of <paramref name="alert"/> the last one that <see cref="KindCap"/> lets through.
     /// Windows follow the alerts' own times, except those later than the clock (<paramref name="now"/>): one that opened
     /// while the clock ran ahead holds nothing back.
     /// </summary>
@@ -44,6 +60,7 @@ internal sealed class SecurityAlertThrottle
         var at = ClockAhead.IsAhead(alert.Time, now) ? now : alert.Time;
         lock (_lock)
         {
+            var othersSignIn = NoteWhoSignsIn(alert);
             var open = _slots.TryGetValue(alert.ThrottleKey, out var slot) && IsOpen(slot.Start, at, now);
             if (!open && alert.Event == SecurityEvent.FailedSignIns && alert.ThrottleKey != ManyFailuresKey && !alert.Privileged)
             {
@@ -64,10 +81,28 @@ internal sealed class SecurityAlertThrottle
 
             if (open)
             {
-                slot!.Hold(alert);
+                if (!slot!.PassNews(alert, othersSignIn))
+                {
+                    slot.Hold(alert);
+                    return false;
+                }
+
+                var full = NameWhoSignsIn(alert);
+                if (slot.Passed < KindCap)
+                {
+                    var last = slot.Passed == KindCap - WeakerPlaces;
+                    extra = last ? [full with { Text = full.Text + " More ordinary changes like these wait for one summary now. The next " +
+                        $"{WeakerPlaces.ToString(CultureInfo.InvariantCulture)} that make something weaker or change who signs in still come at once." }] : full == alert ? [] : [full];
+                    return extra.Count == 0;
+                }
+
+                var minutes = ((int)Window.TotalMinutes).ToString(CultureInfo.InvariantCulture);
+                extra = [full with { Text = full.Text + $" That's the last of these HomePort sends one by one for now: {KindCap.ToString(CultureInfo.InvariantCulture)} in {minutes} minutes is the limit. " +
+                    $"Any more until {minutes} minutes after the first wait for one summary, also when they make something weaker; it names what got weaker first. Don't wait for it: check what's making these changes now." }];
                 return false;
             }
 
+            var first = NameWhoSignsIn(alert);
             if (slot is not null && Summary(slot, at) is { } ended)
             {
                 extra = [ended];
@@ -77,8 +112,77 @@ internal sealed class SecurityAlertThrottle
                 _slots.Remove(_slots.MinBy(pair => pair.Value.Start).Key);
             }
 
-            _slots[alert.ThrottleKey] = new Slot(alert, at);
-            return true;
+            _slots[alert.ThrottleKey] = new Slot(first, at);
+            if (first == alert)
+            {
+                return true;
+            }
+
+            extra = [.. extra, first];
+            return false;
+        }
+    }
+
+    /// <summary>Notes what it changed of that. Whether anything sign-in uses after it isn't as it was at the last alert.</summary>
+    private bool NoteWhoSignsIn(SecurityAlert alert)
+    {
+        foreach (var field in alert.WhoSignsIn)
+        {
+            if (_sinceAlert.TryAdd(field.Name, field.Was ?? string.Empty) || _sinceAlert[field.Name] != field.Now)
+            {
+                continue;
+            }
+
+            _sinceAlert.Remove(field.Name);
+        }
+
+        return _sinceAlert.Keys.Any(name => alert.InUse.Contains(Settings.TokenFields.PartOf(name), StringComparer.Ordinal));
+    }
+
+    /// <summary>
+    /// For one that goes out: names whatever else isn't as it was at the last alert, of the parts it's about and those sign-in
+    /// uses. From here on they're compared with how they are now.
+    /// </summary>
+    private SecurityAlert NameWhoSignsIn(SecurityAlert alert)
+    {
+        var parts = alert.InUse.Concat(alert.WhoSignsIn.Select(field => Settings.TokenFields.PartOf(field.Name))).ToHashSet(StringComparer.Ordinal);
+        List<string> names = [.. _sinceAlert.Keys.Where(name => parts.Contains(Settings.TokenFields.PartOf(name)))];
+        foreach (var name in names)
+        {
+            _sinceAlert.Remove(name);
+        }
+
+        List<string> others = [.. names.Except(alert.Subjects, StringComparer.Ordinal).Order(StringComparer.Ordinal)];
+        return others.Count == 0 ? alert : alert with
+        {
+            Text = alert.Text + $" Also changed since the last alert about who signs in: {string.Join(", ", others)}.",
+            Subjects = [.. alert.Subjects, .. others],
+        };
+    }
+
+    /// <summary>The summaries still to come, for the watcher's checkpoint. Alerts that held nothing back aren't in it.</summary>
+    public ThrottleState Checkpoint()
+    {
+        lock (_lock)
+        {
+            return new ThrottleState([.. _slots.Values.Where(slot => slot.HeldBack > 0).OrderBy(slot => slot.Start).Select(slot => slot.Save())], new(_sinceAlert, StringComparer.Ordinal));
+        }
+    }
+
+    /// <summary>After a start: each comes at its time, or with the next <see cref="Due"/> when that's past.</summary>
+    public void Restore(ThrottleState? saved)
+    {
+        lock (_lock)
+        {
+            foreach (var slot in saved?.Held ?? [])
+            {
+                _slots.TryAdd(slot.First.ThrottleKey, new Slot(slot));
+            }
+
+            foreach (var (name, mark) in saved?.SinceAlert ?? [])
+            {
+                _sinceAlert.TryAdd(name, mark);
+            }
         }
     }
 
@@ -143,8 +247,12 @@ internal sealed class SecurityAlertThrottle
         var first = slot.First;
         var count = slot.HeldBack.ToString(CultureInfo.InvariantCulture);
         var minutes = ((int)Window.TotalMinutes).ToString(CultureInfo.InvariantCulture);
-        var named = slot.Names.Count == 0 ? string.Empty
-            : $" They were about {string.Join(", ", slot.Names)}{(slot.OtherNames > 0 ? $" and {slot.OtherNames.ToString(CultureInfo.InvariantCulture)} more" : string.Empty)}.";
+        // All of them, however many: a token can only name HomePort's own fields.
+        var weaker = slot.Weaker.Count == 0 ? string.Empty
+            : $" These got weaker: {string.Join(", ", slot.Weaker.Select(field => field.Value is { } level ? $"{field.Key} ({Settings.WeakerField.LevelWords(level)})" : field.Key))}.";
+        var named = weaker + (slot.Names.Count == 0 ? string.Empty
+            : weaker.Length > 0 ? $" Others were about {string.Join(", ", slot.Names)}{(slot.OtherNames > 0 ? $" and {slot.OtherNames.ToString(CultureInfo.InvariantCulture)} more" : string.Empty)}."
+            : $" They were about {string.Join(", ", slot.Names)}{(slot.OtherNames > 0 ? $" and {slot.OtherNames.ToString(CultureInfo.InvariantCulture)} more" : string.Empty)}.");
         return first with
         {
             Id = Guid.NewGuid(),
@@ -152,17 +260,84 @@ internal sealed class SecurityAlertThrottle
             Text = $"{count} more alert(s) like \"{first.Title}\" were held back in the {minutes} minutes after it.{named} The audit log has each one.",
             Time = now,
             Count = slot.HeldBack,
-            Subjects = slot.Names,
+            Subjects = [.. slot.Weaker.Keys, .. slot.Names],
         };
     }
 
     private sealed class Slot(SecurityAlert first, DateTime start)
     {
+        // Without the marks: the ones made after a start are all new.
+        public Slot(HeldAlerts saved)
+            : this(saved.First, saved.Start)
+        {
+            (Passed, HeldBack, OtherNames) = (saved.Passed, saved.HeldBack, saved.OtherNames);
+            _kinds.UnionWith(saved.Kinds);
+            Names.AddRange(saved.Names);
+            foreach (var (name, level) in saved.Levels)
+            {
+                _levels[name] = level;
+            }
+
+            foreach (var (name, level) in saved.Weaker)
+            {
+                Weaker[name] = level;
+            }
+        }
+
+        public HeldAlerts Save() => new(First, Start, Passed, HeldBack, [.. _kinds], new(_levels), new(Weaker), [.. Names], OtherNames);
+
         public SecurityAlert First { get; } = first;
 
         public DateTime Start { get; } = start;
 
+        /// <summary>How many went out in this window, the first included.</summary>
+        public int Passed { get; private set; } = 1;
+
         public int HeldBack { get; private set; }
+
+        private readonly HashSet<string> _kinds = new(first.Kinds, StringComparer.Ordinal);
+
+        // What alerted last of each field that got weaker: how far a number went, and the marks of anything else, with what it
+        // was before. So back and forth is nothing new.
+        private readonly Dictionary<string, long> _levels = first.Weakened.Where(field => field.Level is not null).ToDictionary(field => field.Name, field => field.Level!.Value, StringComparer.Ordinal);
+        private readonly HashSet<(string, string?)> _marks = [.. first.Weakened.Where(field => field.Level is null).SelectMany(Marks)];
+
+        /// <summary>The fields that got weaker and were held back, and how far the weakest of a number went.</summary>
+        public Dictionary<string, long?> Weaker { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>
+        /// Whether it's about a kind of change none of those that went out had, made something weaker than they did, or left others
+        /// deciding who signs in (<paramref name="othersSignIn"/>), and there's room for it (<see cref="KindCap"/>, <see cref="WeakerPlaces"/>).
+        /// </summary>
+        public bool PassNews(SecurityAlert alert, bool othersSignIn)
+        {
+            var weaker = othersSignIn || alert.Weakened.Any(IsNews);
+            if (Passed >= (weaker ? KindCap : KindCap - WeakerPlaces) || (!weaker && alert.Kinds.All(_kinds.Contains)))
+            {
+                return false;
+            }
+
+            _kinds.UnionWith(alert.Kinds);
+            foreach (var field in alert.Weakened)
+            {
+                if (field.Level is { } level)
+                {
+                    _levels[field.Name] = Math.Max(level, _levels.GetValueOrDefault(field.Name, level));
+                }
+                else
+                {
+                    _marks.UnionWith(Marks(field));
+                }
+            }
+
+            Passed++;
+            return true;
+        }
+
+        private bool IsNews(Settings.WeakerField field) =>
+            field.Level is { } level ? !_levels.TryGetValue(field.Name, out var last) || level > last : !_marks.Contains((field.Name, field.Now));
+
+        private static IEnumerable<(string, string?)> Marks(Settings.WeakerField field) => [(field.Name, field.Now), (field.Name, field.Was)];
 
         /// <summary>The accounts or addresses held back, at most <see cref="NamesKept"/> of them; <see cref="OtherNames"/> counts the rest.</summary>
         public List<string> Names { get; } = [];
@@ -172,7 +347,13 @@ internal sealed class SecurityAlertThrottle
         public void Hold(SecurityAlert alert)
         {
             HeldBack++;
-            foreach (var name in alert.Subjects.Where(name => !Names.Contains(name, StringComparer.Ordinal) && (alert.NameAgain || !First.Subjects.Contains(name, StringComparer.Ordinal))))
+            foreach (var field in alert.Weakened)
+            {
+                Weaker[field.Name] = Weaker.GetValueOrDefault(field.Name) is { } worst && field.Level is { } level ? Math.Max(worst, level) : field.Level;
+                Names.Remove(field.Name);
+            }
+
+            foreach (var name in alert.Subjects.Where(name => !Weaker.ContainsKey(name) && !Names.Contains(name, StringComparer.Ordinal) && (alert.NameAgain || !First.Subjects.Contains(name, StringComparer.Ordinal))))
             {
                 if (Names.Count < NamesKept)
                 {
@@ -186,3 +367,10 @@ internal sealed class SecurityAlertThrottle
         }
     }
 }
+
+/// <summary>What <see cref="SecurityAlertThrottle"/> keeps over a restart. Names, numbers and marks, never a setting's value.</summary>
+internal sealed record ThrottleState(List<HeldAlerts> Held, Dictionary<string, string> SinceAlert);
+
+/// <summary>One summary still to come.</summary>
+internal sealed record HeldAlerts(
+    SecurityAlert First, DateTime Start, int Passed, int HeldBack, List<string> Kinds, Dictionary<string, long> Levels, Dictionary<string, long?> Weaker, List<string> Names, int OtherNames);

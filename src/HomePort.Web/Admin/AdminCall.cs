@@ -161,6 +161,12 @@ internal sealed record AdminCall(IServiceProvider Services, CurrentUser Caller, 
     public List<Gate.Proxy.GateLoosened>? LoosenedNotes { get; init; }
 
     /// <summary>
+    /// Hears that the save asked for something to be confirmed as a loosening: who gets admin rights, who says who somebody is, or
+    /// more people who can sign in. For the alert about a token's change (<see cref="TokenFields.After"/>). Null where nobody needs to know.
+    /// </summary>
+    public System.Runtime.CompilerServices.StrongBox<bool>? AsksAsLoosening { get; init; }
+
+    /// <summary>
     /// What the person gave to confirm it's them, for a change that asks (<see cref="ConfirmAsync"/>). Without it only
     /// something from the last minutes counts, so a caller that forgets it is refused.
     /// </summary>

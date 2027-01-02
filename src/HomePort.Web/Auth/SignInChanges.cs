@@ -7,8 +7,8 @@ namespace HomePort.Web.Auth;
 internal static class SignInChanges
 {
     /// <summary>
-    /// Audit action: a token changed how people sign in. It names the token and the fields, never a value, and raises a
-    /// security alert.
+    /// Audit action: a token changed how people sign in. It names the token and the fields, with how far a number went when it got
+    /// weaker and no other value, and raises a security alert.
     /// </summary>
     public const string ByTokenAction = "signin.by-token";
 
@@ -35,12 +35,13 @@ internal static class SignInChanges
                 "This token's Admin has no second step any more, so it can't change how people sign in. They set up two-factor sign-in under Account > Security.", Code: "auth.owner-second-step"),
         };
 
-    /// <summary>Records what a token changed. <paramref name="fields"/> are the API's own names for the settings.</summary>
-    public static void AuditToken(AdminCall call, string area, IEnumerable<string> fields)
+    /// <summary>Records what a token changed. <paramref name="fields"/> are the area and the API's own names for the settings,
+    /// <paramref name="inUse"/> what says who somebody is at sign-in after the change (<see cref="Settings.TokenFields.Parts"/>).</summary>
+    public static void AuditToken(AdminCall call, IEnumerable<Settings.WeakerField> fields, IReadOnlyList<string> inUse)
     {
         if (call.Via is { Kind: AdminVia.Api, TokenId: { } id })
         {
-            AdminAudit.Add(call, ByTokenAction, AdminAudit.Describe("API token", id, call.Via.TokenName ?? string.Empty, fields.Select(field => $"{area} {field}")));
+            AdminAudit.Add(call, ByTokenAction, AdminAudit.Describe("API token", id, call.Via.TokenName ?? string.Empty, fields.Select(field => field.Saved)) + Settings.WeakerField.SavedInUse(inUse));
         }
     }
 

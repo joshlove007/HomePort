@@ -1680,8 +1680,13 @@ trailing slash aside) and query exactly: `SecurityAlertNetwork.SameServer`).
   accounts or addresses raises one "N accounts or addresses" alert, and at most 5 such alerts go out per window; the
   first one over that goes out at once as a note naming it, and the window's summary names the rest. Those about an
   Admin or Co-Admin are never capped or merged (always their own alert, queued as urgent), and merged alerts list them
-  first, so decoys can't hide an attack on an admin; a look where every one is about an admin raises no merged alert. A summary only goes out while its event is still switched on.
-  In memory.
+  first, so decoys can't hide an attack on an admin; a look where every one is about an admin raises no merged alert. A token's sign-in changes, and its switching off of an app's alerts, have one key per token; an alert
+  with `Kinds` (the fields) still goes out at once when it has one that hasn't alerted in the window, or when a field in
+  `Weakened` is weaker than what alerted last (`Settings/TokenFields.cs` decides what's weaker: a rule of the field's own, else that the
+  save asked for it to be confirmed as a loosening), up to 10 per key, the last 3 only for weaker ones and the next kind. The tenth says the rest follow in the summary, which names
+  what got weaker first. Whatever decides who signs in (`TokenFields.PartOf`) is also compared with how it was at the last alert about it, for all
+  tokens together: while the directory or single sign-on is in use after a change, anything that isn't the same goes out at once and is named. The audit entry carries how far a number went, and for anything else a mark made with a key that changes at every start, never the value; `AuditRedaction` takes the marks off wherever entries are shown or exported. A summary only goes out while its event is still switched on.
+  In memory; summaries still to come and what changed since the last alert are saved with the checkpoint, so they survive a restart or a crash.
 - **Delivery** (`SecurityAlertSender`): a bounded queue of 100 with 20 places only urgent alerts (new admin,
   protection off, an app made public, a backup restore, an admin's failed sign-ins or lockout) may take, started before everything else, new or due for a retry (new urgent ones, then urgent retries, then the rest; what has waited longest is passed over at most 8 times in a row). Each channel has its own line and four workers, so one that hangs doesn't hold up the others; an alert keeps its place until every channel is done with it. Alerts no switch turns off (`Always`), protection off and backup restores have 50 more places of their own, 20 of them only for urgent ones, and new admins have 20 that nothing else takes, so a full queue doesn't keep them out of any channel's line. An app made public has none of its own: one import can make any number of them. What doesn't fit is
   counted into one "held back" summary sent as soon as there's room (also when deliveries finish), never silently
