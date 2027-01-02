@@ -4,7 +4,7 @@ Some apps can **dock** into HomePort: they open in a tab like any other app, but
 first. The app's pages show up in HomePort's top bar, HomePort's light or dark mode applies inside it, the address bar
 follows the page you're on, the app can flag its tab ("Recovery not set up"), and Ctrl+K searches the app too.
 
-Docking uses the open [Dock protocol](https://github.com/joshlove007/OwnWaters-Dock/blob/main/protocol.md), which lives in [OwnWaters-Dock](https://github.com/joshlove007/OwnWaters-Dock). HomePort speaks wire version 1 and implements document revision 1.2.1. From 1.3.0 it does the required host rules: it tells an app which tab it's in, marks links that open the app outside its tab (`dock_standalone=1`), and keeps the frame clear once the app has connected. It also shows the icons an app gives its sections. From 1.4.0 it shows an app's group card and links to the app's own pages for managing people, groups and connected apps. It doesn't do two optional parts yet: passkeys inside the frame, and choosing in-tab sign-in from the app's `fullApp` report. See [How far HomePort and the app are kept apart](#how-far-homeport-and-the-app-are-kept-apart).
+Docking uses the open [Dock protocol](https://github.com/joshlove007/OwnWaters-Dock/blob/main/protocol.md), which lives in [OwnWaters-Dock](https://github.com/joshlove007/OwnWaters-Dock). HomePort speaks wire version 1 and implements document revision 1.2.1. From 1.3.0 it does the required host rules: it tells an app which tab it's in, marks links that open the app outside its tab (`dock_standalone=1`), and keeps the frame clear once the app has connected. It also shows the icons an app gives its sections. From 1.4.0 it shows an app's group card and links to the app's own pages for managing people, groups and connected apps. From 1.8.0 it dims its own buttons under an app's card while the card asks something. It doesn't do two optional parts yet: passkeys inside the frame, and choosing in-tab sign-in from the app's `fullApp` report. See [How far HomePort and the app are kept apart](#how-far-homeport-and-the-app-are-kept-apart).
 
 ## Before you start
 
@@ -163,6 +163,10 @@ A tab you docked earlier keeps working as it is. To get what's new, open it in *
 updates**. New links alone come with **Use the new manifest**. When the app also asks for more than before, such as the
 group editor card, it's **Approve again**, and both admins confirm. If nothing changed in the app but there's something
 you haven't allowed, HomePort lists it there; **Change what it may do** lets you allow it.
+
+When an update brings a link to a person's or a group's page together with the user or group editor card it belongs to, and
+you don't allow that card, the link stays hidden until you do, or until the app no longer has that card. Any other link shows
+right away, and links you already had stay, whatever you allow.
 
 ## Account status
 

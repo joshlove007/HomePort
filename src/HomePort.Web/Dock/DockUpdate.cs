@@ -99,7 +99,7 @@ internal sealed class DockUpdate(DockManifest old, DockManifest fresh)
         return
         [
             .. DockGrants.Capabilities.Where(c => c.Token != "surfaces" && (c.Token != "status" || status) && manifest.Capabilities.Contains(c.Token) && !capabilities.Contains(c.Token)).Select(c => c.Label),
-            .. DockGrants.Surfaces.Where(c => manifest.Capabilities.Contains("surfaces") && manifest.Surfaces.Any(s => s.Name == c.Token) && !surfaces.Contains(c.Token)).Select(c => c.Label),
+            .. DockGrants.OfferedSurfaces(manifest).Where(c => !surfaces.Contains(c.Token)).Select(c => c.Label),
         ];
     }
 

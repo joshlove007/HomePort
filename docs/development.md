@@ -1271,6 +1271,12 @@ open its tab. Otherwise `ShipManifests` gives what it knows at once and asks SHI
 10 minutes. It keeps the last good answer when SHIP doesn't give a new one. A page SHIP doesn't offer is null, so leave its
 button out.
 
+Read a docked app's links through `DockHeldLinks.Shown`, never straight from the snapshot. A `user` or `group` link that
+arrives in the same update as its card (`admin.user`, `admin.group`) waits there until the card is allowed or no longer offered;
+every other link shows at once. `DockApp.HeldLinks` keeps which ones wait and `ShownLinks` which ever showed (those never wait
+again). Both are worked out with every manifest HomePort takes. Whether a card is offered is `DockGrants.OfferedSurfaces`, never
+the manifest's entries alone: they don't count without the `surfaces` capability.
+
 Admin pages that aren't about SHIP's directory use `DockManageLinks.FindAsync`: one link for each docked app that has the
 page, so nothing there is about SHIP alone. The user editor has "Manage in <tab>" (`user`) and Admin › Tabs has "Connect
 an app to <tab>" (`apps/connect`). A manifest whose `manage` isn't an object or has more than 8 entries is refused; a bad
@@ -1284,6 +1290,9 @@ entry is only left out. A stored snapshot with a wrong `manage` still counts, si
 - `dock:changed` (§8.2, the `changes` capability) makes the same request: `js/dock-host.js` checks the message and posts
   only the app's origin to `DockChanged.Path`. The kind and id never leave the browser, since a read covers everybody. The
   server checks again that the tab has `changes` and that the caller can open it and sees SHIP's buttons.
+- `dock:dialog` (§8.2) dims HomePort's buttons under a card while the card asks something. Put `data-dock-actions` on the
+  element with those buttons, beside the `DockSurfaceFrame` and after it, and never around a title or a Close. Only the
+  look changes, until the frame loads a page or says hello again, and for 5 minutes a document at most.
 - `ShipRoles` remembers who the followed SHIP called an admin (`ship_roles`) at their latest sign-in. Ask
   `ShipRoles.AccessAsync` before you read SHIP's people or groups for a page: `SeesDirectory` is for Admins and for
   Co-Admins whom SHIP calls an admin, `SeesButtons` for SHIP's admins. Never use it to allow a change. A role that can't be
