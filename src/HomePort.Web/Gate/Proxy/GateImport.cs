@@ -220,6 +220,8 @@ internal static class GateImport
         var settings = new SettingsStore(db, time);
         string? lanChange = null;
         var asks = new SortedSet<ConfirmGroup>();
+        var loosens = new List<GateLoosened>();
+        var lanBefore = await GateAdmin.LanAsync(db, CancellationToken.None);
         if (file.LanNetworks is { } lanList)
         {
             var lan = lanList.Select(n => n.Trim()).Where(n => n.Length > 0).Distinct(StringComparer.Ordinal).ToList();
@@ -333,7 +335,13 @@ internal static class GateImport
             }
 
             var opening = GateAdmin.Opening(db, app!);
-            asks.UnionWith(GateAdmin.Asks(db, app!, opening));
+            var loosened = GateAdmin.Loosened(db, app!, lanBefore, gateLan);
+            asks.UnionWith(GateAdmin.Asks(db, app!, loosened));
+            if (loosened is not null)
+            {
+                loosens.Add(loosened);
+            }
+
             await db.SaveChangesAsync();
             Audit(changed is null ? "gate.app.create" : "gate.app.update", AdminAudit.Describe("Gated app", app!.Id, app.Host, changed));
             foreach (var (action, detail) in opening?.Entries ?? [])
@@ -353,12 +361,9 @@ internal static class GateImport
             return ownerRefusal is null ? failed : (failed.Item1, ownerRefusal);
         }
 
-        foreach (var group in asks)
+        if (await GateAdmin.ConfirmAsync(asks, GateLoosened.All(loosens), confirm, CancellationToken.None) is { } unconfirmed)
         {
-            if (await confirm(group, CancellationToken.None) is { } unconfirmed)
-            {
-                return (Failed(changes, lanChange, [unconfirmed.Message]).Item1 with { Refusal = unconfirmed }, unconfirmed);
-            }
+            return (Failed(changes, lanChange, [unconfirmed.Message]).Item1 with { Refusal = unconfirmed }, unconfirmed);
         }
 
         var added = changes.Count(c => c.Action == "Add");

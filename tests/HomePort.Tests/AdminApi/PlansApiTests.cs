@@ -111,6 +111,9 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
             Assert.Equal([ConfirmGroup.AppAccess], await AsksAsync(new { paths = Array.Empty<object>() }));
             Assert.Equal([ConfirmGroup.AppAccess], await AsksAsync(new { paths = new[] { new { prefix = "/admin", access = "app" } } }));
             Assert.Empty(await AsksAsync(new { paths = new[] { new { prefix = "/admin", access = "sign-in", group = "Admin" } } }));
+            // Another mode asks only when it lets somebody in.
+            Assert.Empty(await AsksAsync(new { mode = "gate" }));
+            Assert.Equal([ConfirmGroup.AppAccess], await AsksAsync(new { mode = "open" }));
         }
         finally
         {

@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
 using HomePort.Data;
@@ -242,7 +243,7 @@ internal static partial class GateAdmin
         }
 
         var opening = Opening(db, app!);
-        if (await ConfirmAsync(db, app!, opening, confirm, CancellationToken.None) is { } unconfirmed)
+        if (await ConfirmAsync(db, app!, confirm, CancellationToken.None) is { } unconfirmed)
         {
             return unconfirmed;
         }
@@ -264,12 +265,25 @@ internal static partial class GateAdmin
     /// (<see cref="Asks"/>): null when it may be saved.
     /// </summary>
     internal static async Task<AdminError?> ConfirmAsync(
-        HomePortDb db, GatedApp app, GateOpening? opening, Func<ConfirmGroup, CancellationToken, Task<AdminError?>> confirm, CancellationToken cancellationToken)
+        HomePortDb db, GatedApp app, Func<ConfirmGroup, CancellationToken, Task<AdminError?>> confirm, CancellationToken cancellationToken)
     {
-        foreach (var group in Asks(db, app, opening))
+        var lan = await LanAsync(db, cancellationToken);
+        var loosened = Loosened(db, app, lan, lan);
+        return await ConfirmAsync(Asks(db, app, loosened), loosened?.Words, confirm, cancellationToken);
+    }
+
+    /// <summary>
+    /// The same for <paramref name="groups"/>. The first one that's asked says <paramref name="why"/>, whichever it is: one
+    /// answer does for the others, so nobody would read it there.
+    /// </summary>
+    internal static async Task<AdminError?> ConfirmAsync(
+        IEnumerable<ConfirmGroup> groups, string? why, Func<ConfirmGroup, CancellationToken, Task<AdminError?>> confirm, CancellationToken cancellationToken)
+    {
+        foreach (var group in groups)
         {
             if (await confirm(group, cancellationToken) is { } unconfirmed)
             {
+                unconfirmed.Ask?.Why = why;
                 return unconfirmed;
             }
         }
@@ -277,35 +291,37 @@ internal static partial class GateAdmin
         return null;
     }
 
-    /// <summary>What saving the tracked <paramref name="app"/>, which opens <paramref name="opening"/>, has a person confirm.</summary>
-    internal static IEnumerable<ConfirmGroup> Asks(HomePortDb db, GatedApp app, GateOpening? opening)
+    /// <summary>The gate's own LAN networks as they're saved now, for apps without a list of their own.</summary>
+    internal static async Task<IReadOnlyList<IPNetwork>> LanAsync(HomePortDb db, CancellationToken cancellationToken) =>
+        GateRules.ParseNetworks((await new SettingsStore(db, TimeProvider.System).GetAsync<GateSettings>(GateSettings.Section, cancellationToken)).LanNetworks?.OfType<string>() ?? []).Networks;
+
+    /// <summary>
+    /// What saving the tracked <paramref name="app"/> has a person confirm, when it makes it less strict as
+    /// <paramref name="loosened"/> says (<see cref="Loosened"/>). Making it stricter, and what changes nothing about it, doesn't ask.
+    /// </summary>
+    internal static IEnumerable<ConfirmGroup> Asks(HomePortDb db, GatedApp app, GateLoosened? loosened)
     {
         if (NeedsProof(db, app))
         {
             yield return ConfirmGroup.Addresses;
         }
 
-        if (opening is not null || ChangesWhoSkipsSignIn(db, app))
+        if (loosened is not null)
         {
             yield return ConfirmGroup.AppAccess;
         }
     }
 
-    // Another mode, other LAN networks of its own, or any path somebody now reaches without signing in and didn't before,
-    // also because the app was off.
-    private static bool ChangesWhoSkipsSignIn(HomePortDb db, GatedApp app)
-    {
-        var before = Before(db, app);
-        return (before is not null && (before.Mode != app.Mode || !before.LanCidrs.ToHashSet(StringComparer.Ordinal).SetEquals(app.LanCidrs))) ||
-            GateReach.Compare(before, app).Asks;
-    }
+    /// <summary>What saving the tracked <paramref name="app"/> makes less strict (<see cref="GateReach.Loosened"/>), or null. Call it before the save.</summary>
+    internal static GateLoosened? Loosened(HomePortDb db, GatedApp app, IReadOnlyList<IPNetwork> lanBefore, IReadOnlyList<IPNetwork> lanAfter) =>
+        GateReach.Loosened(Before(db, app), app, lanBefore, lanAfter);
 
     /// <summary>
     /// Whether a person confirms it's them before the tracked <paramref name="app"/> is saved: a new app, one that people
     /// reach at or that leads to another address (they may type that app's password there), or one that gets more of the
     /// visitors' cookies, learns who they are or stops checking the server's certificate. Every change to its header rules
     /// asks too, their order included. How it looks and turning things off
-    /// don't ask; who gets in without signing in is asked for on its own (<see cref="Asks"/>).
+    /// don't ask; making it less strict is asked for on its own (<see cref="Asks"/>).
     /// </summary>
     internal static bool NeedsProof(HomePortDb db, GatedApp app)
     {

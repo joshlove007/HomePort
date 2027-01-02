@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text;
 using HomePort.Data;
 using HomePort.Web.Admin.Audit;
@@ -32,12 +33,7 @@ internal static class GateReach
             return GateReached.Nothing;
         }
 
-        // The app's own lists, in the order they were typed: the first ones are named in the audit log.
-        string[] named =
-        [
-            .. after.PathRules.Select(rule => rule.Prefix).Concat(before?.PathRules.Select(rule => rule.Prefix) ?? [])
-                .Concat(before?.PathPrefixes ?? []).Concat(after.PathPrefixes).Where(path => path.StartsWith('/')).Distinct(StringComparer.Ordinal),
-        ];
+        var named = Named(before, after);
         var sure = IsSure(named);
         List<string> anyone = [], lan = [];
         var page = Unnamed(named);
@@ -61,6 +57,7 @@ internal static class GateReach
             [.. lan.Except(anyone, StringComparer.OrdinalIgnoreCase)],
             sure,
             Everything: Free(now, everything).Away && (then is null || !Free(then, everything).Away),
+            EverythingOnLan: Free(now, everything).Lan && (then is null || !Free(then, everything).Lan),
             MayOpen: sure ? [] : MayOpen(then, now, lan: false, all),
             MayOpenOnLan: sure ? [] : MayOpen(then, now, lan: true, all));
 
@@ -68,6 +65,43 @@ internal static class GateReach
 
         static GateRoute? Route(GatedApp app) => GateConfig.ToRoute(app, [], null, [], 0);
     }
+
+    /// <summary>
+    /// What makes an app less strict than it was, by what the gate does and not by which fields changed: null when nothing
+    /// does, and something when it can't be told. It's what <see cref="Compare"/> finds, and what that leaves out because
+    /// nobody gets in without signing in there or on other networks than before.
+    /// </summary>
+    /// <param name="before">Null for a new app.</param>
+    /// <param name="lanBefore">The gate's own LAN networks as they were, for an app without a list of its own.</param>
+    /// <param name="lanAfter">The same as they will be: an import can change them too.</param>
+    public static GateLoosened? Loosened(GatedApp? before, GatedApp after, IReadOnlyList<IPNetwork> lanBefore, IReadOnlyList<IPNetwork> lanAfter)
+    {
+        var reached = Compare(before, after);
+        var (away, networks, off) = (false, false, false);
+        if (before is not null && GateConfig.ToRoute(before, lanBefore, null, [], 0) is { } then && GateConfig.ToRoute(after, lanAfter, null, [], 0) is { } now)
+        {
+            // Also for an app that was off, so turning it off first doesn't hide it.
+            var named = Named(before, after);
+            away = Probes(named, IsSure(named), Unnamed(named)).Any(path => Refused(then, path.Probe) && !Refused(now, path.Probe));
+            // The gate's own list asks for itself, so only when the app's changed.
+            networks = !before.LanCidrs.SequenceEqual(after.LanCidrs, StringComparer.Ordinal) && now.LanNetworks.Any(network => !HomeNetwork.Covers(then.LanNetworks, network));
+            // Another proxy that asks with app=auto gets the group check for an app that's off (docs/forward-auth.md), and
+            // that one lets people in from anywhere.
+            off = before.Enabled && !after.Enabled && before.PathPrefix is null &&
+                (then.Mode == GateMode.LanOnly || then.PathRules.Any(rule => rule.Access == GatePathAccess.LanOnly));
+        }
+
+        return reached.Asks || away || networks || off ? new GateLoosened(after.Host + after.PathPrefix, reached, away, networks, off) : null;
+
+        static bool Refused(GateRoute route, string path) => GatePathRules.Access(route, new PathString(path)).Refuses(lan: false);
+    }
+
+    // The app's own lists, in the order they were typed: the first ones are named in the audit log.
+    private static string[] Named(GatedApp? before, GatedApp after) =>
+    [
+        .. after.PathRules.Select(rule => rule.Prefix).Concat(before?.PathRules.Select(rule => rule.Prefix) ?? [])
+            .Concat(before?.PathPrefixes ?? []).Concat(after.PathPrefixes).Where(path => path.StartsWith('/')).Distinct(StringComparer.Ordinal),
+    ];
 
     // A page that no rule names, before or after, whatever its capitals.
     private static string Unnamed(string[] named)
@@ -292,13 +326,74 @@ internal static class GateReach
 /// <param name="Lan">Paths that open on the LAN only.</param>
 /// <param name="Sure">Whether these are all of them; with names that differ only in capitals there may be more.</param>
 /// <param name="Everything">A page no rule names opens to anyone.</param>
+/// <param name="EverythingOnLan">A page no rule names opens on the LAN.</param>
 /// <param name="MayOpen">Not <paramref name="Sure"/>: the paths under which the rules don't rule out that something opens to anyone.</param>
 /// <param name="MayOpenOnLan">The same on the LAN.</param>
 internal sealed record GateReached(
-    IReadOnlyList<string> Anyone, IReadOnlyList<string> Lan, bool Sure, bool Everything, IReadOnlyList<string> MayOpen, IReadOnlyList<string> MayOpenOnLan)
+    IReadOnlyList<string> Anyone, IReadOnlyList<string> Lan, bool Sure, bool Everything, bool EverythingOnLan, IReadOnlyList<string> MayOpen, IReadOnlyList<string> MayOpenOnLan)
 {
-    public static GateReached Nothing { get; } = new([], [], true, false, [], []);
+    public static GateReached Nothing { get; } = new([], [], true, false, false, [], []);
 
     /// <summary>Whether to ask first: something opens, or it can't be told.</summary>
     public bool Asks => !Sure || Anyone.Count > 0 || Lan.Count > 0;
+}
+
+/// <summary>What a save makes less strict about an app (<see cref="GateReach.Loosened"/>), and how to say so before it.</summary>
+/// <param name="App">The app's address.</param>
+/// <param name="Reached">What opens without signing in.</param>
+/// <param name="Away">People away from home reach something that only opened at home, even if they have to sign in.</param>
+/// <param name="Networks">The app counts more networks as the LAN.</param>
+/// <param name="Off">It's turned off, and another proxy that asks HomePort may then let people in from anywhere.</param>
+internal sealed record GateLoosened(string App, GateReached Reached, bool Away, bool Networks, bool Off)
+{
+    /// <summary>One short sentence for each thing, the widest first.</summary>
+    public string Words => string.Join(" ", Sentences());
+
+    /// <summary>The words for several apps at once, as an import has them.</summary>
+    public static string? All(IReadOnlyList<GateLoosened> apps)
+    {
+        const int Shown = 3;
+        return apps.Count switch
+        {
+            0 => null,
+            <= Shown => string.Join(" ", apps.Select(app => app.Words)),
+            _ => $"{string.Join(" ", apps.Take(Shown).Select(app => app.Words))} {(apps.Count == Shown + 1 ? "One more app opens" : $"{apps.Count - Shown} more apps open")} further too.",
+        };
+    }
+
+    private IEnumerable<string> Sentences()
+    {
+        if (Reached.Everything)
+        {
+            yield return $"This lets anyone open {App} without signing in.";
+        }
+        else if (Reached.Anyone.Count > 0)
+        {
+            yield return $"This lets anyone open part of {App} without signing in.";
+        }
+        else if (!Reached.Sure)
+        {
+            yield return $"HomePort can't tell whether this lets somebody open part of {App} without signing in, because of how its paths are written.";
+        }
+
+        if (Reached.Lan.Count > 0 && !Reached.Everything)
+        {
+            yield return $"This lets everyone on your home network open {(Reached.EverythingOnLan ? App : $"part of {App}")} without signing in.";
+        }
+
+        if (Networks)
+        {
+            yield return $"This counts more networks as your home network for {App}.";
+        }
+
+        if (Away && !Reached.Everything)
+        {
+            yield return $"This lets people away from home reach {App}, or part of it, which only opened at home.";
+        }
+
+        if (Off)
+        {
+            yield return $"{App} only opens at home, or part of it does. If another proxy asks HomePort who may open it, turning it off here can let people in from anywhere.";
+        }
+    }
 }
