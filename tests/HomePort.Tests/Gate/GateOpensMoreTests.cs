@@ -166,6 +166,14 @@ public sealed class GateOpensMoreTests
     [InlineData("fd00::2,fd00::3/128", "fd00::2/127", true)]
     [InlineData("fd00::1,fd00::2", "fd00::1/128,fd00::3", false)]
     [InlineData("fd00::1", "fd00::1/127", false)]
+    // The last addresses: nothing comes after them, and it doesn't start over.
+    [InlineData("255.255.255.254/31", "255.255.255.255", true)]
+    [InlineData("255.255.255.254,255.255.255.255", "255.255.255.254/31", true)]
+    [InlineData("255.255.255.255", "255.255.255.254/31", false)]
+    [InlineData("255.255.255.255", "0.0.0.0", false)]
+    [InlineData("ffff:ffff:ffff:ffff:ffff:ffff:ffff:fffe,ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", "ffff:ffff:ffff:ffff:ffff:ffff:ffff:fffe/127", true)]
+    [InlineData("ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", "ffff:ffff:ffff:ffff:ffff:ffff:ffff:fffe/127", false)]
+    [InlineData("ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", "::", false)]
     [InlineData("::/1,8000::/1", "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff,::", true)]
     // IPv4 written as IPv6 is IPv4, and no wide IPv6 network holds it.
     [InlineData("::ffff:192.168.0.0/121,::ffff:192.168.0.128/121", "192.168.0.0/24", true)]
@@ -219,6 +227,35 @@ public sealed class GateOpensMoreTests
         Assert.True(held > 500 && not > 500, $"{held} {not}");
 
         System.Net.IPNetwork Any(int length) => new(new System.Net.IPAddress([10, 0, 0, (byte)(random.Next(32) >> (32 - length) << (32 - length))]), length);
+    }
+
+    [Theory]
+    [InlineData(GateMode.Lan, "", true)]
+    [InlineData(GateMode.LanOnly, "", true)]
+    [InlineData(GateMode.Gate, "/feed=LanOnly", true)]
+    [InlineData(GateMode.Open, "/feed=LanOnly", true)]
+    [InlineData(GateMode.Gate, "/feed=SignIn", false)]
+    [InlineData(GateMode.Paths, "", false)]
+    [InlineData(GateMode.Open, "", false)]
+    public void More_networks_only_ask_where_something_goes_by_the_LAN(GateMode mode, string rules, bool asks)
+    {
+        string[] signIn = mode == GateMode.Paths ? ["/admin"] : [];
+        Assert.Equal(asks, Asks(App(mode, rules, signIn), App(mode, rules, signIn), ["192.168.9.0/24"], ["192.168.8.0/23"]));
+        // Going by the LAN later asks then.
+        Assert.True(Asks(App(GateMode.Gate, ""), App(GateMode.Lan, ""), ["192.168.8.0/23"], ["192.168.8.0/23"]));
+        Assert.True(Asks(App(GateMode.Gate, ""), App(GateMode.Gate, "/feed=LanOnly"), ["192.168.8.0/23"], ["192.168.8.0/23"]));
+    }
+
+    [Theory]
+    [InlineData(GateMode.Gate, "", GateMode.Open, "", "Once it's on, this lets anyone open app.example.com without signing in.")]
+    [InlineData(GateMode.Gate, "", GateMode.Lan, "", "Once it's on, this lets everyone on your home network open app.example.com without signing in.")]
+    [InlineData(GateMode.LanOnly, "", GateMode.Gate, "", "Once it's on, this lets people away from home reach app.example.com, or part of it, which only opened at home.")]
+    [InlineData(GateMode.Gate, "/a=Public,/A/b=SignIn", GateMode.Gate, "/a=SignIn,/A/b=SignIn", "HomePort can't tell whether this lets somebody open part of app.example.com without signing in once it's on, because of how its paths are written.")]
+    public void For_an_app_that_is_off_the_question_says_when(GateMode modeBefore, string before, GateMode modeAfter, string after, string words)
+    {
+        Assert.Equal(words, GateReach.Loosened(App(modeBefore, before, on: false), App(modeAfter, after, on: false), [], [])?.Words);
+        // Also when the same save turns it off.
+        Assert.StartsWith(words, GateReach.Loosened(App(modeBefore, before), App(modeAfter, after, on: false), [], [])?.Words, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -717,8 +717,8 @@ The page lists what's in each group. In more detail:
 - **Who opens a gate app without signing in**: any change after which somebody at home or away opens it, or one of
   its paths, without signing in who couldn't before (taking a *Sign in* rule away counts, and so does turning on an app that
   somebody opens without signing in). Letting people away from home reach an app or a path that only opened at home asks
-  too, also when they have to sign in, and so do more LAN networks of its own, or taking its list away when the gate's list
-  has more. Turning such an app off asks as well: [another proxy](forward-auth.md#one-apps-rules) that asks HomePort with
+  too, also when they have to sign in, and so do more LAN networks of its own where something goes by the LAN, or taking its list away when
+  the gate's list has more. Turning such an app off asks as well: [another proxy](forward-auth.md#one-apps-rules) that asks HomePort with
   `app=auto` may then let in people from anywhere. Making an app stricter doesn't ask (sign-in instead of public, fewer LAN networks),
   but a change that's stricter in one place and less strict in another does. Where paths are written with different
   capitals (`/app/a` and `/App/b`) or have letters outside a to z, HomePort can't tell, so any change to them asks. The box

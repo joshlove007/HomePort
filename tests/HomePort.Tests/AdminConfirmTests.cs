@@ -150,6 +150,9 @@ public sealed partial class AdminConfirmTests : IDisposable
     [InlineData("import: LAN, now with sign-in")]
     [InlineData("tab: HomePort signs in again")]
     [InlineData("gate: shorter LAN list of its own")]
+    [InlineData("gate: LAN list of its own as one network")]
+    [InlineData("gate: wider LAN list where nothing goes by the LAN")]
+    [InlineData("gate: the LAN in halves")]
     [InlineData("gate: LAN list of its own in another order")]
     [InlineData("gate: LAN list of its own, within the gate's")]
     [InlineData("import: shorter LAN list of its own")]
@@ -234,7 +237,7 @@ public sealed partial class AdminConfirmTests : IDisposable
         var before = await StateAsync();
 
         Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(client, HttpMethod.Patch, path, new { mode = "open" })).Status);
-        Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(client, HttpMethod.Patch, path, new { lanNetworks = (string[])["192.168.9.0/24"], currentPassword = "wrong" })).Status);
+        Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(client, HttpMethod.Patch, path, new { mode = "lan", lanNetworks = (string[])["192.168.9.0/24"], currentPassword = "wrong" })).Status);
         Assert.Equal(before, await StateAsync());
         var (status, body) = await SendAsync(client, HttpMethod.Patch, path, new { mode = "open", upstream = "http://192.168.0.98/", currentPassword = Password });
         Assert.True(status == HttpStatusCode.OK, body);
@@ -515,9 +518,11 @@ public sealed partial class AdminConfirmTests : IDisposable
     {
         Action<GatedApp>? set = change switch
         {
-            "gate: wider LAN list of its own" => a => a.LanCidrs = ["192.168.9.0/24"],
-            "gate: shorter LAN list of its own" or "gate: LAN list of its own in another order" or "import: shorter LAN list of its own" => a => a.LanCidrs = ["192.168.9.0/24", "192.168.8.0/24"],
-            "gate: LAN list of its own gone" or "import: LAN list of its own gone" => a => a.LanCidrs = ["192.168.0.0/25"],
+            "gate: LAN list of its own" => a => a.Mode = GateMode.Lan,
+            "gate: wider LAN list of its own" => a => (a.Mode, a.LanCidrs) = (GateMode.Lan, ["192.168.9.0/24"]),
+            "gate: wider LAN list where nothing goes by the LAN" => a => a.LanCidrs = ["192.168.9.0/24"],
+            "gate: shorter LAN list of its own" or "gate: LAN list of its own in another order" or "import: shorter LAN list of its own" or "gate: LAN list of its own as one network" => a => (a.Mode, a.LanCidrs) = (GateMode.Lan, ["192.168.9.0/24", "192.168.8.0/24"]),
+            "gate: LAN list of its own gone" or "import: LAN list of its own gone" => a => (a.Mode, a.LanCidrs) = (GateMode.Lan, ["192.168.0.0/25"]),
             "gate: LAN only, now with sign-in" or "import: LAN only, now with sign-in" or "gate: LAN only, off" => a => a.Mode = GateMode.LanOnly,
             "gate: path only for the LAN, now with sign-in" or "import: path only for the LAN gone" => a => a.PathRules = [new GatePathRule { Prefix = "/admin", Access = GatePathAccess.LanOnly }],
             "gate: stricter, and a path for the LAN" => a => (a.Mode, a.PathRules) = (GateMode.Open, [new GatePathRule { Prefix = "/admin", Access = GatePathAccess.SignIn }]),
@@ -656,6 +661,8 @@ public sealed partial class AdminConfirmTests : IDisposable
                 case "gate: public path": return await Gate(f => f.PathRules = [new GatePathRule { Prefix = "/feed", Access = GatePathAccess.Public }]);
                 case "gate: LAN without sign-in": return await Gate(f => f.Mode = GateMode.Lan);
                 case "gate: back to sign-in": return await Gate(f => f.Mode = GateMode.Gate);
+                case "gate: LAN list of its own as one network":
+                case "gate: wider LAN list where nothing goes by the LAN":
                 case "gate: wider LAN list of its own": return await Gate(f => f.LanCidrs = "192.168.8.0/23");
                 case "gate: shorter LAN list of its own": return await Gate(f => f.LanCidrs = "192.168.9.0/24");
                 case "gate: LAN list of its own in another order": return await Gate(f => f.LanCidrs = "192.168.8.0/24, 192.168.9.0/24");
@@ -705,6 +712,7 @@ public sealed partial class AdminConfirmTests : IDisposable
                 case "gate: nothing": return await Gate(_ => { });
                 case "gate: more LAN": return await Lan("192.168.0.0/24, 10.1.0.0/24, fd00:1::/64");
                 case "gate: wider LAN": return await Lan("192.168.0.0/23, 10.1.0.0/24");
+                case "gate: the LAN in halves": return await Lan("192.168.0.0/25, 192.168.0.128/25, 10.1.0.0/24");
                 case "gate: less LAN": return await Lan("192.168.0.0/24");
                 case "gate: narrower LAN": return await Lan("192.168.0.0/25, 10.1.0.7");
                 case "gate: not running": return await Lan("192.168.0.0/24, 10.1.0.0/24", on: false);

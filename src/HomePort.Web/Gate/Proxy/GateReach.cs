@@ -83,15 +83,17 @@ internal static class GateReach
             // Also for an app that was off, so turning it off first doesn't hide it.
             var named = Named(before, after);
             away = Probes(named, IsSure(named), Unnamed(named)).Any(path => Refused(then, path.Probe) && !Refused(now, path.Probe));
-            // The gate's own list asks for itself, so only when the app's changed.
-            networks = !before.LanCidrs.SequenceEqual(after.LanCidrs, StringComparer.Ordinal) && now.LanNetworks.Any(network => !HomeNetwork.Covers(then.LanNetworks, network));
+            // The gate's own list asks for itself, so only when the app's changed. Where nothing goes by the LAN, more of them
+            // let nobody in, and what makes it go by the LAN later asks then.
+            networks = (now.Mode is GateMode.Lan or GateMode.LanOnly || now.PathRules.Any(rule => rule.Access == GatePathAccess.LanOnly)) &&
+                !before.LanCidrs.SequenceEqual(after.LanCidrs, StringComparer.Ordinal) && now.LanNetworks.Any(network => !HomeNetwork.Covers(then.LanNetworks, network));
             // Another proxy that asks with app=auto gets the group check for an app that's off (docs/forward-auth.md), and
             // that one lets people in from anywhere.
             off = before.Enabled && !after.Enabled && before.PathPrefix is null &&
                 (then.Mode == GateMode.LanOnly || then.PathRules.Any(rule => rule.Access == GatePathAccess.LanOnly));
         }
 
-        return reached.Asks || away || networks || off ? new GateLoosened(after.Host + after.PathPrefix, reached, away, networks, off) : null;
+        return reached.Asks || away || networks || off ? new GateLoosened(after.Host + after.PathPrefix, reached, away, networks, off, after.Enabled) : null;
 
         static bool Refused(GateRoute route, string path) => GatePathRules.Access(route, new PathString(path)).Refuses(lan: false);
     }
@@ -344,7 +346,8 @@ internal sealed record GateReached(
 /// <param name="Away">People away from home reach something that only opened at home, even if they have to sign in.</param>
 /// <param name="Networks">The app counts more networks as the LAN.</param>
 /// <param name="Off">It's turned off, and another proxy that asks HomePort may then let people in from anywhere.</param>
-internal sealed record GateLoosened(string App, GateReached Reached, bool Away, bool Networks, bool Off)
+/// <param name="On">The app is on after the save. Otherwise what opens only does once it is.</param>
+internal sealed record GateLoosened(string App, GateReached Reached, bool Away, bool Networks, bool Off, bool On)
 {
     /// <summary>One short sentence for each thing, the widest first.</summary>
     public string Words => string.Join(" ", Sentences());
@@ -363,32 +366,33 @@ internal sealed record GateLoosened(string App, GateReached Reached, bool Away, 
 
     private IEnumerable<string> Sentences()
     {
+        var (@this, once) = On ? ("This", "") : ("Once it's on, this", " once it's on");
         if (Reached.Everything)
         {
-            yield return $"This lets anyone open {App} without signing in.";
+            yield return $"{@this} lets anyone open {App} without signing in.";
         }
         else if (Reached.Anyone.Count > 0)
         {
-            yield return $"This lets anyone open part of {App} without signing in.";
+            yield return $"{@this} lets anyone open part of {App} without signing in.";
         }
         else if (!Reached.Sure)
         {
-            yield return $"HomePort can't tell whether this lets somebody open part of {App} without signing in, because of how its paths are written.";
+            yield return $"HomePort can't tell whether this lets somebody open part of {App} without signing in{once}, because of how its paths are written.";
         }
 
         if (Reached.Lan.Count > 0 && !Reached.Everything)
         {
-            yield return $"This lets everyone on your home network open {(Reached.EverythingOnLan ? App : $"part of {App}")} without signing in.";
+            yield return $"{@this} lets everyone on your home network open {(Reached.EverythingOnLan ? App : $"part of {App}")} without signing in.";
         }
 
         if (Networks)
         {
-            yield return $"This counts more networks as your home network for {App}.";
+            yield return $"{@this} counts more networks as your home network for {App}.";
         }
 
         if (Away && !Reached.Everything)
         {
-            yield return $"This lets people away from home reach {App}, or part of it, which only opened at home.";
+            yield return $"{@this} lets people away from home reach {App}, or part of it, which only opened at home.";
         }
 
         if (Off)
