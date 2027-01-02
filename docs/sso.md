@@ -463,7 +463,8 @@ many codes are left, and makes new ones once you confirm it's you; the password 
   it, for up to 15 minutes, but that takes knowing the password. Setting it up again ends that pause.
 - Nobody can disable, lock or demote it, link it to anything, or turn off its two-factor sign-in. Its user name and
   password can't be changed on the Users page or through the API. An Admin can set it up again or delete it on its own
-  page, after confirming it's them, and both send a security alert.
+  page, after confirming it's them. Signed in with it, you can also change its password on **Account → Security**, with
+  the current one. Each of these sends a security alert, whatever the alert switches say.
 - Lost the phone or the password? **Set it up again** on the same page, or run
   [`admin local-account`](admin-cli.md#commands) on the server when nobody can sign in.
 

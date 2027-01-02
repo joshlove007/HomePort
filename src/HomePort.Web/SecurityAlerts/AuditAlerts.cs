@@ -127,6 +127,13 @@ internal static partial class AuditAlerts
                     entry.Time, "protection-off:local-account:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username)
                 { Always = true });
                 break;
+            case Auth.LocalAccount.PasswordAction:
+                scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "The Local account got a new password",
+                    $"{By(entry)} changed the password of HomePort's emergency Admin account. The old one stopped working; its authenticator and recovery codes stay. " +
+                    "If this wasn't planned, set it up again on Admin > Single sign-on > Local account.",
+                    entry.Time, "protection-off:local-account:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username)
+                { Always = true });
+                break;
             case Auth.LocalAccount.DeletedAction:
                 scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "The Local account was deleted",
                     $"{By(entry)} deleted {Name(DescribedAccount(entry.Detail)?.Name)}, HomePort's emergency Admin account. There's no way in any more when single sign-on doesn't work. " +
