@@ -15,7 +15,7 @@
 <ChildContent>
 <BrowserZone>
 <MudStack Spacing="3" Class="hp-form-column">
-    <MudTextField T="string" Value="_text" ValueChanged="Typed" Label="services.yaml, conf.yml or a Homarr config" Lines="10" Variant="Variant.Outlined"
+    <MudTextField T="string" Value="_text" ValueChanged="Typed" Label="services.yaml, conf.yml or a Homarr config" Class="hp-long-label" Lines="10" Variant="Variant.Outlined"
                   MaxLength="DashboardImport.MaxPasteLength" HelperText="Paste it here, or choose the file below (needed over 100,000 characters)." />
     <DropZone Id="dashboard-file" What="the file" Accept=".yaml,.yml,.json" MaxBytes="DashboardImport.MaxLength" OnChange="ReadFileAsync" OnRejected="Rejected" Selected="@_file?.Name" />
     <div>

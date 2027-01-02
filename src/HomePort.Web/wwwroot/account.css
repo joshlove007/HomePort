@@ -206,6 +206,12 @@
   overflow: hidden;
 }
 
+/* It has words over it, so it grows with them. */
+.hp-profile-avatar {
+  width: 6rem;
+  height: 6rem;
+}
+
 .hp-profile-avatar img,
 .hp-picture-preview img:not([hidden]) {
   display: block;
@@ -237,8 +243,8 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
-  padding: 4px 0 6px;
+  gap: .25rem;
+  padding: .25rem 0 .375rem;
   background: rgba(15, 23, 42, .72);
   color: #fff;
   font-size: .75rem;
@@ -248,8 +254,8 @@
 }
 
 .hp-profile-change svg {
-  width: 16px;
-  height: 16px;
+  width: 1rem;
+  height: 1rem;
 }
 
 .hp-profile-avatar:hover .hp-profile-change,
@@ -687,6 +693,8 @@
 .hp-session-more summary,
 .hp-account-more > summary {
   width: fit-content;
+  margin-block: -4px;
+  padding-block: 4px;
   color: var(--hp-selected-text);
   font-weight: 600;
   cursor: pointer;
@@ -722,7 +730,8 @@
 }
 
 /* --- Narrow: tabs across the top, cards full width --------------------------------------------------------------- */
-@container (max-width: 760px) {
+/* In px and in rem: large text runs out of room on a wider screen (docs/development.md). */
+@container (max-width: 760px) or (max-width: 47.5rem) {
   .hp-account-layout {
     grid-template-columns: minmax(0, 1fr);
     gap: 16px;
@@ -731,8 +740,6 @@
   .hp-account-nav {
     position: static;
     margin: 0 -4px;
-    overflow-x: auto;
-    scrollbar-width: none;
   }
 
   .hp-account-nav-title {
@@ -740,10 +747,9 @@
   }
 
   .hp-account-nav ul {
-    flex-direction: row;
+    flex-flow: row wrap;
     gap: 4px;
     padding: 4px;
-    width: max-content;
   }
 
   .hp-account-nav a {
@@ -752,7 +758,25 @@
   }
 }
 
-@container (max-width: 520px) {
+/* Every section stays in sight: first without the icons, then in columns of one width with them. */
+@container (min-width: 416px) and (min-width: 26rem) and ((max-width: 560px) or (max-width: 35rem)) {
+  .hp-account-nav a {
+    padding: 0 14px;
+  }
+
+  .hp-account-nav a svg {
+    display: none;
+  }
+}
+
+@container (max-width: 415.98px) or (max-width: 25.99875rem) {
+  .hp-account-nav ul {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(8.5rem, 100%), 1fr));
+  }
+}
+
+@container (max-width: 520px) or (max-width: 32.5rem) {
   .hp-profile,
   .hp-picture {
     flex-direction: column;

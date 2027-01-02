@@ -94,7 +94,7 @@
   color: var(--hp-warn);
 }
 
-@media (max-width: 599.98px) {
+@media (max-width: 599.98px), (max-width: 37.49875rem) {
   .hp-certificate-address,
   .hp-certificate-more dl {
     grid-template-columns: minmax(0, 1fr);

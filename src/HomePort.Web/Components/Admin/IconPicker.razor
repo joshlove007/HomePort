@@ -42,7 +42,7 @@
     </div>
     @if (_showReference)
     {
-        <MudTextField T="string" Value="Value" ValueChanged="SetAsync" Immediate="false" Label="Image address or icon reference" Variant="Variant.Outlined"
+        <MudTextField T="string" Value="Value" ValueChanged="SetAsync" Immediate="false" Label="Image address or icon reference" Class="hp-long-label" Variant="Variant.Outlined"
                       Margin="Margin.Dense" Placeholder="https://..." HelperText="An https:// image, dashboard-icons::plex or fontawesome::gear" />
     }
     @* Always the same height, so the form's buttons don't move while someone types. *@

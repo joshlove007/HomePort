@@ -46,9 +46,14 @@
 }
 
 .hp-alert-threshold {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 12rem));
+  display: flex;
+  flex-wrap: wrap;
   gap: 16px;
+}
+
+.hp-alert-threshold > .mud-input-control {
+  flex: 1 1 7rem;
+  max-width: 12rem;
 }
 
 /* One helper under the Failures and Within pair, in MudBlazor's helper-text size, lined up with the fields' text. */
@@ -96,7 +101,7 @@
   font-size: 0.8125rem;
 }
 
-@media (max-width: 599.98px) {
+@media (max-width: 599.98px), (max-width: 37.49875rem) {
   .hp-alert-threshold {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

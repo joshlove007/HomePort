@@ -164,7 +164,22 @@
   font-size: .875rem;
 }
 
-@media (max-width: 599.98px) {
+/* Beside the menu there's no room for two fields yet. */
+@media (max-width: 959.98px), (max-width: 59.99875rem) {
+  .hp-backup-schedule {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .hp-backup-open {
+    flex-wrap: wrap;
+  }
+
+  .hp-backup-open > .mud-input-control {
+    flex-basis: 12rem;
+  }
+}
+
+@media (max-width: 599.98px), (max-width: 37.49875rem) {
   .hp-backup-schedule,
   .hp-backup-facts {
     grid-template-columns: minmax(0, 1fr);
@@ -179,6 +194,11 @@
     grid-template-columns: 24px minmax(0, 1fr);
     flex-direction: column;
     align-items: stretch;
+  }
+
+  /* In a column this would be its height. */
+  .hp-backup-open > .mud-input-control {
+    flex-basis: auto;
   }
 
   .hp-backup-ready > .mud-button-root {

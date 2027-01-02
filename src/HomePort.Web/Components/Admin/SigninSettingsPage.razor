@@ -44,7 +44,7 @@
                                              Adornment="Adornment.End" AdornmentText="days" HelperText="How long a session lasts with &quot;Remember me&quot; ticked." />
                         </MudItem>
                         <MudItem xs="12" md="6">
-                            <MudNumericField T="int" Immediate="true" Label="Failed attempts before a lockout" @bind-Value="_signin.MaxLoginAttempts" Min="1" Max="100"
+                            <MudNumericField T="int" Immediate="true" Label="Failed attempts before a lockout" Class="hp-long-label" @bind-Value="_signin.MaxLoginAttempts" Min="1" Max="100"
                                              HelperText="Wrong passwords for one account before it's locked out." />
                         </MudItem>
                         <MudItem xs="12" md="6">
@@ -70,7 +70,7 @@
             <MudCardContent>
                 <MudGrid>
                     <MudItem xs="12" md="6">
-                        <MudSelect T="string" Label="Layout (when single sign-on buttons exist)" @bind-Value="_signin.Layout">
+                        <MudSelect T="string" Label="Layout (when single sign-on buttons exist)" Class="hp-long-label" @bind-Value="_signin.Layout">
                             <MudSelectItem Value="@SigninSettings.LayoutSsoFirst">Single sign-on first, password behind a link</MudSelectItem>
                             <MudSelectItem Value="@SigninSettings.LayoutClassic">Password form first</MudSelectItem>
                             <MudSelectItem Value="@SigninSettings.LayoutSsoOnly">Single sign-on only (#local still shows the form)</MudSelectItem>
@@ -83,21 +83,21 @@
                         <MudTextField T="string" Immediate="true" Label="Text under the title" @bind-Value="_signin.Text" Lines="2" />
                     </MudItem>
                     <MudItem xs="12" md="6">
-                        <MudTextField T="string" Immediate="true" Label="Forgot password link (https://...)" @bind-Value="_signin.ResetUrl" Disabled="!_isAdmin"
+                        <MudTextField T="string" Immediate="true" Label="Forgot password link (https://...)" Class="hp-long-label" @bind-Value="_signin.ResetUrl" Disabled="!_isAdmin"
                                       HelperText="Empty: the password portal's page, if Recovery &amp; sign-up sets one." />
                     </MudItem>
                     <MudItem xs="12" md="6">
                         <MudTextField T="string" Immediate="true" Label="Its text" @bind-Value="_signin.ResetText" Placeholder="Forgot password?" />
                     </MudItem>
                     <MudItem xs="12" md="6">
-                        <MudTextField T="string" Immediate="true" Label="Forgot username link (https://...)" @bind-Value="_signin.ForgotUsernameUrl" Disabled="!_isAdmin"
+                        <MudTextField T="string" Immediate="true" Label="Forgot username link (https://...)" Class="hp-long-label" @bind-Value="_signin.ForgotUsernameUrl" Disabled="!_isAdmin"
                                       HelperText="Empty: no link." />
                     </MudItem>
                     <MudItem xs="12" md="6">
                         <MudTextField T="string" Immediate="true" Label="Its text" @bind-Value="_signin.ForgotUsernameText" Placeholder="Forgot username?" />
                     </MudItem>
                     <MudItem xs="12" md="6">
-                        <MudTextField T="string" Immediate="true" Label="Create account link (https://...)" @bind-Value="_signin.RegisterUrl" Disabled="!_isAdmin"
+                        <MudTextField T="string" Immediate="true" Label="Create account link (https://...)" Class="hp-long-label" @bind-Value="_signin.RegisterUrl" Disabled="!_isAdmin"
                                       HelperText="Empty: HomePort's form while open, else the password portal's page." />
                     </MudItem>
                     <MudItem xs="12" md="6">
@@ -109,7 +109,7 @@
                     @if (_isAdmin)
                     {
                         <MudItem xs="12">
-                            <MudTextField T="string" Immediate="true" Label="Other hosts people may return to after signing in" @bind-Value="_returnHosts"
+                            <MudTextField T="string" Immediate="true" Label="Other hosts people may return to after signing in" Class="hp-long-label" @bind-Value="_returnHosts"
                                           HelperText="Comma separated, for example sonarr.example.com, *.example.com. HomePort's own host is always allowed." />
                         </MudItem>
                     }
@@ -303,7 +303,7 @@
                 </MudText>
                 @if (_isAdmin)
                 {
-                    <MudSelect T="string" Class="mb-2" Label="Where the Organizr cookie signs people in" @bind-Value="OrganizrCookieScope"
+                    <MudSelect T="string" Class="mb-2 hp-long-label" Label="Where the Organizr cookie signs people in" @bind-Value="OrganizrCookieScope"
                                HelperText="Every app under the shared cookie domain receives the organizr_token cookie. Kept for forward auth only, a copy one of those apps steals still passes your gate as that person, but never opens HomePort.">
                         <MudSelectItem Value="@("auto")">@(string.IsNullOrWhiteSpace(Options.CookieDomain) ? "Automatic: everywhere, as there's no shared cookie domain" : "Automatic: only for forward auth, as a cookie domain is set")</MudSelectItem>
                         <MudSelectItem Value="@("forward-auth")">Only for forward auth (the gate's checks)</MudSelectItem>

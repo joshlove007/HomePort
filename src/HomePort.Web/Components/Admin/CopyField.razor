@@ -1,5 +1,5 @@
 @* A value HomePort made for another app's settings: a read-only field with a copy button. *@
-<div class="@($"hp-copy-field {Class}")">
+<div class="@($"hp-copy-field {(Label.Length > 30 ? "hp-long-label" : null)} {Class}")">
     <MudTextField T="string" Value="@Value" ReadOnly="true" Immediate="true" Label="@Label" HelperText="@HelperText" InputId="@Id" Variant="@Variant" Margin="@Margin" />
     <CopyButton For="@Id" What="@What" />
 </div>

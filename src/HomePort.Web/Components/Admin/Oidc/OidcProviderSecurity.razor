@@ -138,7 +138,7 @@
                 up under Account › Security are asked for it after every sign-in with this provider.
             </MudText>
             <MudTextField T="string" Value="@Settings.TwoFactorAcr" ValueChanged="@(value => SetAsync(() => Settings.TwoFactorAcr = value?.Trim() ?? string.Empty))" Immediate="true"
-                          Variant="Variant.Outlined" Margin="Margin.Dense" Class="mt-3" Label="acr value that means multi-factor (optional)"
+                          Variant="Variant.Outlined" Margin="Margin.Dense" Class="mt-3 hp-long-label" Label="acr value that means multi-factor (optional)"
                           HelperText="@AcrHelp" />
         </MudForm>
     </MudCardContent>
