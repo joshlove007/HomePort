@@ -352,15 +352,16 @@ internal sealed record GateLoosened(string App, GateReached Reached, bool Away, 
     /// <summary>One short sentence for each thing, the widest first.</summary>
     public string Words => string.Join(" ", Sentences());
 
-    /// <summary>The words for several apps at once, as an import has them.</summary>
-    public static string? All(IReadOnlyList<GateLoosened> apps)
+    /// <summary>The words for several apps at once, as an import or a plan has them; a plan can have several for one app.</summary>
+    public static string? All(IReadOnlyList<GateLoosened> changes)
     {
         const int Shown = 3;
+        List<string> apps = [.. changes.GroupBy(change => change.App, StringComparer.Ordinal).Select(app => string.Join(" ", app.Select(change => change.Words).Distinct(StringComparer.Ordinal)))];
         return apps.Count switch
         {
             0 => null,
-            <= Shown => string.Join(" ", apps.Select(app => app.Words)),
-            _ => $"{string.Join(" ", apps.Take(Shown).Select(app => app.Words))} {(apps.Count == Shown + 1 ? "One more app opens" : $"{apps.Count - Shown} more apps open")} further too.",
+            <= Shown => string.Join(" ", apps),
+            _ => $"{string.Join(" ", apps.Take(Shown))} {(apps.Count == Shown + 1 ? "One more app opens" : $"{apps.Count - Shown} more apps open")} further too.",
         };
     }
 

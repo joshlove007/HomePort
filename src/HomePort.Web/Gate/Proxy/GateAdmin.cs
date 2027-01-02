@@ -262,13 +262,19 @@ internal static partial class GateAdmin
 
     /// <summary>
     /// Has the person confirm it's them for each group that saving the tracked <paramref name="app"/> asks for
-    /// (<see cref="Asks"/>): null when it may be saved.
+    /// (<see cref="Asks"/>): null when it may be saved. A plan's step isn't asked; its <paramref name="notes"/>
+    /// (<see cref="AdminCall.LoosenedNotes"/>) get what the approval asks with.
     /// </summary>
     internal static async Task<AdminError?> ConfirmAsync(
-        HomePortDb db, GatedApp app, Func<ConfirmGroup, CancellationToken, Task<AdminError?>> confirm, CancellationToken cancellationToken)
+        HomePortDb db, GatedApp app, Func<ConfirmGroup, CancellationToken, Task<AdminError?>> confirm, CancellationToken cancellationToken, List<GateLoosened>? notes = null)
     {
         var lan = await LanAsync(db, cancellationToken);
         var loosened = Loosened(db, app, lan, lan);
+        if (loosened is not null)
+        {
+            notes?.Add(loosened);
+        }
+
         return await ConfirmAsync(Asks(db, app, loosened), loosened?.Words, confirm, cancellationToken);
     }
 

@@ -291,8 +291,12 @@ public sealed class GateOpensMoreTests
         Assert.Null(GateLoosened.All([]));
         Assert.Equal("This lets anyone open a.example.com without signing in. This lets anyone open b.example.com without signing in.",
             GateLoosened.All([opens with { App = "a.example.com" }, opens with { App = "b.example.com" }]));
-        Assert.EndsWith("without signing in. One more app opens further too.", GateLoosened.All([opens, opens, opens, opens]), StringComparison.Ordinal);
-        Assert.EndsWith("without signing in. 2 more apps open further too.", GateLoosened.All([opens, opens, opens, opens, opens]), StringComparison.Ordinal);
+        Assert.EndsWith("without signing in. One more app opens further too.", Many(4), StringComparison.Ordinal);
+        Assert.EndsWith("without signing in. 2 more apps open further too.", Many(5), StringComparison.Ordinal);
+        // One app in several steps of a plan is one app.
+        Assert.Equal(opens.Words, GateLoosened.All([opens, opens, opens, opens]));
+
+        string? Many(int count) => GateLoosened.All([.. Enumerable.Range(0, count).Select(i => opens with { App = $"app{i}.example.com" })]);
     }
 
     [Fact]

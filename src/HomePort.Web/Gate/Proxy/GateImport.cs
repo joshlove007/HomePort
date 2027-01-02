@@ -361,6 +361,7 @@ internal static class GateImport
             return ownerRefusal is null ? failed : (failed.Item1, ownerRefusal);
         }
 
+        call?.LoosenedNotes?.AddRange(loosens);
         if (await GateAdmin.ConfirmAsync(asks, GateLoosened.All(loosens), confirm, CancellationToken.None) is { } unconfirmed)
         {
             return (Failed(changes, lanChange, [unconfirmed.Message]).Item1 with { Refusal = unconfirmed }, unconfirmed);

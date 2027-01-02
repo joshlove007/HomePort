@@ -380,11 +380,6 @@ internal static class PlansAdmin
             }
 
             var high = plan.Risk == nameof(AdminRisk.High);
-            if (high && await CheckCodeAsync(call, code, cancellationToken) is { } wrongCode)
-            {
-                return wrongCode;
-            }
-
             var results = await PlanRunner.RunAsync(ApplyCall(call, plan, maker), document.Steps, PlanRunner.Mode.Apply, null, cancellationToken);
             if (results.FirstOrDefault(r => r.Error is not null) is { } failed)
             {
@@ -397,6 +392,15 @@ internal static class PlansAdmin
                 return StepError(riskier with { Error = PlanRunner.ChangedSince });
             }
 
+            // After the steps, rolled back when it's refused: only they show what the plan opens from what's saved now. When that
+            // changes before the answer, a step finds or leaves something else than the plan says, and it's refused above.
+            var why = GateLoosened.All([.. results.SelectMany(r => r.Loosens)]);
+            if (high && await CheckCodeAsync(call, code, cancellationToken) is { } wrongCode)
+            {
+                wrongCode.Ask?.Why = why;
+                return wrongCode;
+            }
+
             // Whoever approves makes the change, so it asks them what it would ask on its own page.
             if (call.Via.Kind == AdminVia.Ui)
             {
@@ -404,6 +408,7 @@ internal static class PlansAdmin
                     await SignInProof.RequireAndKeepAsync(call, (await StepUp.SettingsAsync(call.Services, cancellationToken)).Strictest(groups), high ? null : code,
                         SignInProof.SettingsPurpose, cancellationToken) is { } unconfirmed)
                 {
+                    unconfirmed.Ask?.Why = why;
                     return unconfirmed;
                 }
 

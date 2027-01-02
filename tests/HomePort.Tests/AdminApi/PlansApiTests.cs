@@ -6,6 +6,7 @@ using HomePort.Web.Admin;
 using HomePort.Web.AdminApi;
 using HomePort.Web.ApiTokens;
 using HomePort.Web.Auth;
+using HomePort.Web.Gate;
 using HomePort.Web.Plans;
 using HomePort.Web.Tabs;
 using Microsoft.EntityFrameworkCore;
@@ -711,6 +712,86 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
         {
             await SetDefaultGroupAsync(defaultGroup);
         }
+    }
+
+    [Fact]
+    public async Task The_approval_says_what_the_plan_opens_from_what_is_saved_now()
+    {
+        // Its own list instead of the gate's: nothing more at first, and more once the gate's is shorter.
+        var wider = await AppAsync("wider", app => app.Mode = GateMode.Lan);
+        string[] opened = [(await AppAsync("one")).Host, (await AppAsync("two")).Host, (await AppAsync("three")).Host];
+        var gate = await Factory.QueryAsync(db => new SettingsStore(db, TimeProvider.System).GetAsync<GateSettings>(GateSettings.Section, Cancel));
+        var lan = gate.LanNetworks;
+        await LanAsync(["192.168.0.0/24", "10.1.0.0/24"]);
+        try
+        {
+            var (token, _) = await AgentAsync(AgentScopes.ConfigPlan, AgentScopes.GateWrite);
+            var id = await PlanAsync(
+                new { op = "gate.app.update", id = wider.Id, body = new { lanNetworks = (string[])["10.1.0.0/24"] } },
+                new { op = "gate.import", body = new { format = "homeport-gate/1.1", apps = opened[..2].Select(host => new { host, mode = "open" }) } });
+            var (approver, secret) = await AdminAsync(withTwoFactor: true);
+            string Code() => Totp.Code(secret!, Totp.StepAt(DateTimeOffset.UtcNow));
+            var two = $"This lets anyone open {opened[0]} without signing in. This lets anyone open {opened[1]} without signing in.";
+
+            var asked = (await ApproveAsync(approver, id, null)).Error!.Ask!;
+            Assert.Equal(two, asked.Why);
+            Assert.Equal(two, asked.Words(null));
+
+            // More than the question said by the time it's answered: the plan isn't what was made any more, so nothing applies.
+            await LanAsync(["192.168.0.0/24"]);
+            Assert.Equal("plan.stale", (await ApproveAsync(approver, id, Code())).Error?.Code);
+            Assert.Equal(GateMode.Gate, await ModeAsync(opened[0]));
+
+            // Made again from there, it says that too.
+            id = await PlanAsync(
+                new { op = "gate.app.update", id = wider.Id, body = new { lanNetworks = (string[])["10.1.0.0/24"] } },
+                new { op = "gate.import", body = new { format = "homeport-gate/1.1", apps = opened[..2].Select(host => new { host, mode = "open" }) } });
+            Assert.Equal($"This counts more networks as your home network for {wider.Host}. {two}", (await ApproveAsync(approver, id, null)).Error!.Ask!.Why);
+            // The refused try didn't use up the code.
+            var applied = await ApproveAsync(approver, id, Code());
+            Assert.True(applied.Applied, applied.Message);
+            Assert.Equal(GateMode.Open, await ModeAsync(opened[0]));
+
+            // The first three are enough.
+            await Confirmed.HoursAreOverAsync(Factory.Services, approver.Id!.Value, Cancel);
+            var many = await PlanAsync([.. await Task.WhenAll(Enumerable.Range(0, 5).Select(async i => (object)new { op = "gate.app.update", id = (await AppAsync("many" + i)).Id, body = new { mode = "open" } }))]);
+            var words = (await ApproveAsync(approver, many, null)).Error!.Ask!.Why!;
+            Assert.EndsWith(" 2 more apps open further too.", words, StringComparison.Ordinal);
+            Assert.Equal(3, words.Split("This lets anyone open").Length - 1);
+
+            async Task<string> PlanAsync(params object[] steps)
+            {
+                using var created = await PostAsync(token, Steps(steps));
+                Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+                return JsonElement.Parse(await created.Content.ReadAsStringAsync(Cancel)).GetProperty("id").GetString()!;
+            }
+        }
+        finally
+        {
+            await LanAsync(lan);
+        }
+
+        Task<GateMode> ModeAsync(string host) => Factory.QueryAsync(db => db.GatedApps.Where(a => a.Host == host).Select(a => a.Mode).SingleAsync(Cancel));
+
+        async Task<GatedApp> AppAsync(string name, Action<GatedApp>? set = null)
+        {
+            var app = new GatedApp { Host = Unique(name) + ".example.com", BackendUrl = "http://192.168.0.30/", MinGroupId = GroupLevels.User };
+            set?.Invoke(app);
+            await Factory.UpdateAsync(async db =>
+            {
+                db.GatedApps.Add(app);
+                await db.SaveChangesAsync(Cancel);
+            });
+            return app;
+        }
+
+        Task LanAsync(List<string> networks) => Factory.UpdateAsync(async db =>
+        {
+            var store = new SettingsStore(db, TimeProvider.System);
+            var settings = await store.GetAsync<GateSettings>(GateSettings.Section, Cancel);
+            settings.LanNetworks = networks;
+            await store.SaveAsync(GateSettings.Section, settings, Cancel);
+        });
     }
 
     [Fact]

@@ -381,7 +381,7 @@ internal static class GateApiEndpoints
         }
 
         var opening = GateAdmin.Opening(db, app!);
-        if (await GateAdmin.ConfirmAsync(db, app!, (group, token) => call.ConfirmAsync(group, token), cancellationToken) is { } unconfirmed)
+        if (await GateAdmin.ConfirmAsync(db, app!, (group, token) => call.ConfirmAsync(group, token), cancellationToken, call.LoosenedNotes) is { } unconfirmed)
         {
             return new(null, null, unconfirmed);
         }

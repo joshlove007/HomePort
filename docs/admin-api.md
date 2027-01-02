@@ -866,7 +866,8 @@ plans*.
 4. A step marked **Changed since the plan was made** (or one HomePort would refuse now) blocks the whole plan. Reject
    it; the agent makes it again.
 5. **Approve**: tick "I checked these changes" for a Normal plan. A High one also asks you to
-   [confirm it's you](sso.md#confirming-sensitive-actions). *Apply N changes now* applies every step at once,
+   [confirm it's you](sso.md#confirming-sensitive-actions), and that question says what the plan opens, worked out at that
+   moment: the first three apps by name and how many more. *Apply N changes now* applies every step at once,
    in your name but within the token's limits, or none of them if anything changed meanwhile. It applies once: a second click, or another Admin at the
    same time, changes nothing and says so. There's no automatic undo; the audit log has each change with
    `Via plan:<id>`.
