@@ -33,7 +33,8 @@ internal sealed partial class CleanUpGuard(IServiceScopeFactory scopes, TimeProv
     private long _timer = time.GetTimestamp();
 
     /// <summary>
-    /// The time to count ages from: now when the clock can be trusted, or an earlier time. Null when nothing may be deleted;
+    /// The time to count ages from: now when the clock can be trusted, or an earlier time, and never one before
+    /// <see cref="UndatedEntries.First"/>. Null when nothing may be deleted;
     /// ask again in a day.
     /// </summary>
     public async Task<DateTime?> CountFromAsync(CancellationToken cancellationToken)
@@ -89,7 +90,9 @@ internal sealed partial class CleanUpGuard(IServiceScopeFactory scopes, TimeProv
             state.Looked = now;
             await settings.SaveAsync(CleanUpClock.Section, state, cancellationToken);
             _timer = timer;
-            return state.WaitingSince is null ? now : state.CountFrom;
+            var from = state.WaitingSince is null ? now : state.CountFrom;
+            // Before there was a HomePort the clock can't be right, however steady it is. That goes for everything that's deleted by age.
+            return from < UndatedEntries.First ? null : from;
 
             void StartWait(DateTime? countFrom, bool sinceStart) =>
                 (state.CountFrom, state.WaitingSince, state.SinceStart, state.Gap, state.Lowest, state.Highest, state.Ran) =

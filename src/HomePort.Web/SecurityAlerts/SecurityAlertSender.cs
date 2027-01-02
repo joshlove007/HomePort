@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using HomePort.Data;
+using HomePort.Web.Hosting;
 using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.SecurityAlerts;
@@ -659,10 +660,11 @@ internal sealed partial class SecurityAlertSender(
     }
 
     /// <summary>Deletes deliveries older than 30 days, counted from <paramref name="from"/>.</summary>
-    internal static Task<int> PruneAsync(HomePortDb db, DateTime from, CancellationToken cancellationToken)
+    internal static async Task<int> PruneAsync(HomePortDb db, TimeProvider time, DateTime from, CancellationToken cancellationToken)
     {
         var cutoff = from - Keep;
-        return db.SecurityAlertDeliveries.Where(d => d.Time < cutoff).ExecuteDeleteAsync(cancellationToken);
+        var undatedUpTo = await UndatedEntries.UpToAsync(db, time, "alerts", db.SecurityAlertDeliveries.Where(d => d.Time < UndatedEntries.First).Select(d => d.Id), Keep, cancellationToken);
+        return await db.SecurityAlertDeliveries.Where(d => d.Time < cutoff && (d.Time >= UndatedEntries.First || d.Id <= undatedUpTo)).ExecuteDeleteAsync(cancellationToken);
     }
 
     // Something that waits for a worker, numbered in the order it came.
