@@ -387,7 +387,7 @@
 }
 
 /* Next to the menu, before there's room for a desktop page, two fields beside each other are too narrow for their labels. */
-@media (min-width: 600px) and (max-width: 959.98px), (min-width: 600px) and (max-width: 59.99875rem) {
+@media (max-width: 959.98px), (max-width: 59.99875rem) {
   #hp-admin-main .mud-grid-item-sm-6 {
     flex-basis: 100%;
     max-width: 100%;
