@@ -342,6 +342,8 @@ public abstract class AdminPage : ComponentBase
                 return AdminError.NotAuthorized;
             }
 
+            RepairWatch.NoteCaller(db, current, now, null);
+
             // Working on an admin page counts as using the session, like any other request. Noted only, never awaited.
             if (current.SessionId is { } sessionId)
             {

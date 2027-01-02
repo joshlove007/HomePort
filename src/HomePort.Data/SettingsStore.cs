@@ -93,7 +93,7 @@ public sealed partial class SettingsStore(HomePortDb db, TimeProvider time, ILog
     }
 
     /// <summary>
-    /// The stored fields of a section read as <paramref name="type"/>, whatever class that is, that can't be read
+    /// The stored fields of a section read as <paramref name="type"/>, a <see cref="CheckedSettings"/>, that can't be read
     /// (<see cref="ReadableWhenDamaged.Lost"/>). Null when none of it can.
     /// </summary>
     public static IReadOnlySet<string>? LostFields(string json, Type type)

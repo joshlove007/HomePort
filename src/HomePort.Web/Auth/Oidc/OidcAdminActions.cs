@@ -390,11 +390,13 @@ internal static class OidcAdminActions
     private static async Task<string?> InWriteLockAsync(HomePortDb db, Func<Task<string?>> change, CancellationToken cancellationToken)
     {
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+        using var watch = new RepairWatch(db);
         try
         {
             var error = await change();
             if (error is null)
             {
+                await watch.SettleAsync(cancellationToken);
                 await transaction.CommitAsync(cancellationToken);
             }
 

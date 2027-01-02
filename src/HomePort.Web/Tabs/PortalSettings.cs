@@ -71,7 +71,7 @@ internal sealed class PortalSettings : ReadableWhenDamaged
     public const string TabFrameSources = "tabs";
 
     [JsonIgnore]
-    public bool LimitsFrameSources => string.Equals(FrameSources?.Trim(), TabFrameSources, StringComparison.OrdinalIgnoreCase);
+    public bool LimitsFrameSources => !string.IsNullOrWhiteSpace(FrameSources) && !string.Equals(FrameSources.Trim(), AnyFrameSources, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The valid origins in <see cref="FrameSourcesList"/>; <paramref name="invalid"/> gets the entries that aren't one.</summary>
     public IReadOnlyList<string> ExtraFrameSources(List<string>? invalid = null)

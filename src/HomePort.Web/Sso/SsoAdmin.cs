@@ -185,6 +185,7 @@ internal static class SsoAdmin
         var services = scope.ServiceProvider;
         var db = services.GetRequiredService<HomePortDb>();
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+        using var watch = new RepairWatch(db);
         var current = await ResolveAsync(services, caller, cancellationToken);
         if (current is null)
         {
@@ -209,6 +210,7 @@ internal static class SsoAdmin
         var details = await save(services, current);
         AdminAudit.Add(db, current, services.GetRequiredService<TimeProvider>(), action, "Settings saved" + details);
         await db.SaveChangesAsync(cancellationToken);
+        await watch.SettleAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return null;
     }

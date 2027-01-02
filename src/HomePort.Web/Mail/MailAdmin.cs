@@ -48,7 +48,7 @@ internal static class MailAdmin
             return ("port", "The port must be between 1 and 65535.");
         }
 
-        if (mail.Security is not (MailSettings.SecurityNone or MailSettings.SecurityStartTls or MailSettings.SecurityTls))
+        if (!MailSettings.KnowsSecurity(mail.Security))
         {
             return ("security", "Choose how to secure the connection.");
         }

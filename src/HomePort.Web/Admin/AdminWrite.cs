@@ -17,7 +17,11 @@ internal static class AdminWrite
     /// make: its "apply without approval" is checked again under the write lock.
     /// </summary>
     public static Task<AdminError?> RunAsync(AdminCall call, Func<Task<AdminError?>> change, CancellationToken cancellationToken) =>
-        RunAsync(call.Db, async () => await ApiTokens.ApiTokenTrust.CheckStillOnAsync(call, cancellationToken) ?? await change(), cancellationToken);
+        RunAsync(call.Db, async () =>
+        {
+            RepairWatch.NoteCaller(call.Db, call.Caller, call.Now, call.Via.Stamp);
+            return await ApiTokens.ApiTokenTrust.CheckStillOnAsync(call, cancellationToken) ?? await change();
+        }, cancellationToken);
 
     /// <summary>
     /// Runs <paramref name="change"/> in a transaction and commits it only when it returns no error. Serializable makes
@@ -40,10 +44,16 @@ internal static class AdminWrite
     private static async Task<AdminError?> RunAsync(HomePortDb db, Func<Task<AdminError?>> change, bool upkeep, CancellationToken cancellationToken)
     {
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+        // What HomePort writes down for itself has nobody to ask, and repairs nothing somebody set.
+        using var watch = upkeep ? null : new RepairWatch(db);
         AdminError? error;
         try
         {
             error = await change();
+            if (error is null && watch is not null)
+            {
+                await watch.SettleAsync(cancellationToken);
+            }
         }
         catch (DamagedSettingsException) when (!upkeep)
         {

@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Reflection;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using HomePort.Data;
 using HomePort.Web.Auth.Oidc;
 using Microsoft.Data.Sqlite;
@@ -35,8 +36,62 @@ internal static class SettingsCheck
         try
         {
             using var document = JsonDocument.Parse(json);
-            return document.RootElement.ValueKind == JsonValueKind.Object && TypesOf(section).All(type =>
-                IsChecked(type) ? !SettingsStore.IsDamaged(json, type) : SettingsStore.Deserialize(json, type) is { } value && MissingValue(value, type.Name, 0) is null);
+            return document.RootElement.ValueKind == JsonValueKind.Object && TypesOf(section).All(type => Fits(json, type));
+        }
+        catch (Exception exception) when (exception is JsonException or NotSupportedException or InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// The stored fields of <paramref name="section"/> that can't be read, by the rules of <see cref="CanBeRead"/>: their names, never
+    /// what's in them. Null when nobody can tell which, or none of it can be read.
+    /// </summary>
+    public static IReadOnlySet<string>? LostFields(string section, string json)
+    {
+        HashSet<string> lost = new(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            if (document.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                return null;
+            }
+
+            foreach (var type in TypesOf(section))
+            {
+                if (IsChecked(type))
+                {
+                    if (SettingsStore.LostFields(json, type) is not { } ofType)
+                    {
+                        return null;
+                    }
+
+                    lost.UnionWith(ofType);
+                    continue;
+                }
+
+                // Each on its own, so one bad field doesn't take the others along.
+                lost.UnionWith(document.RootElement.EnumerateObject()
+                    .Where(field => !Fits(new JsonObject { [field.Name] = JsonSerializer.SerializeToNode(field.Value) }.ToJsonString(), type))
+                    .Select(field => field.Name));
+            }
+        }
+        catch (Exception exception) when (exception is JsonException or NotSupportedException or InvalidOperationException)
+        {
+            return null;
+        }
+
+        return lost.Count == 0 && !CanBeRead(section, json) ? null : lost;
+    }
+
+    // The one rule for a section and for a field of it. A CheckedSettings has its own, and reads a null text as empty.
+    private static bool Fits(string json, Type type)
+    {
+        try
+        {
+            return IsChecked(type) ? !SettingsStore.IsDamaged(json, type) : SettingsStore.Deserialize(json, type) is { } value && MissingValue(value, type.Name, 0) is null;
         }
         catch (Exception exception) when (exception is JsonException or NotSupportedException or InvalidOperationException)
         {

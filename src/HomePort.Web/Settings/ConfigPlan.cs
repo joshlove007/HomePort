@@ -285,7 +285,7 @@ internal sealed class ConfigPlan
 
         // In a section that may be repaired by key: whether one of the fields that can't be read is among these, or none can.
         bool AnyLost(string name, Func<IReadOnlySet<string>, bool> among) => Unreadable(name) && !Backups.SettingsCheck.NeedsItsPage(name) &&
-            Backups.SettingsCheck.TypesOf(name).Any(type => SettingsStore.LostFields(rows[name].Json, type) is not { } lost || among(lost));
+            (Backups.SettingsCheck.LostFields(name, rows[name].Json) is not { } lost || among(lost));
 
         // Where a secret went can't be told from such a field.
         bool Lost(CredentialBindings.Binding binding) => AnyLost(binding.Section, lost => CredentialBindings.DependsOn(binding, lost));

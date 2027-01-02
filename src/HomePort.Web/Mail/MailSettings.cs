@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using HomePort.Data;
 
@@ -22,7 +23,22 @@ internal sealed class MailSettings : ReadableWhenDamaged
     public int Port { get; set; } = 587;
 
     /// <summary><see cref="SecurityStartTls"/> (port 587), <see cref="SecurityTls"/> (port 465) or <see cref="SecurityNone"/>.</summary>
+    [Decides]
     public string Security { get; set; } = SecurityStartTls;
+
+    /// <summary>Whether <paramref name="security"/> is a kind of connection HomePort can make. It never guesses at any other: that would be one without TLS.</summary>
+    public static bool KnowsSecurity(string? security) => security is SecurityNone or SecurityStartTls or SecurityTls;
+
+    protected override bool IsWhole(JsonElement stored) => KnowsSecurity(Security);
+
+    protected override void StayStrict(IReadOnlySet<string> missing)
+    {
+        if (!KnowsSecurity(Security))
+        {
+            NotKnown(nameof(Security));
+            Security = SecurityStartTls;
+        }
+    }
 
     /// <summary>Sign in to the server as this user; empty sends without signing in (a relay that trusts HomePort's address).</summary>
     public string Username { get; set; } = string.Empty;

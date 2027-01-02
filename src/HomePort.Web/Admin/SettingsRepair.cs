@@ -15,18 +15,28 @@ internal static class SettingsRepair
         if (before.Damaged)
         {
             // Every repair comes by here. Whatever the page or route asked, only an Admin decides what to do about what's lost.
-            if (caller.GroupId != GroupLevels.Admin)
+            if (!MayRepair(caller))
             {
                 throw new DamagedSettingsException($"Only an Admin may repair '{section}'.");
             }
 
-            AdminAudit.Add(db, caller, time, Action, $"Saved '{section}' again, which couldn't be read{Listed(before)}{note}");
+            AdminAudit.Add(db, caller, time, Action, Words(section, before.Lost) + note);
+            RepairWatch.NoteRepair(db, section);
         }
     }
 
+    /// <summary>An Admin, and not a token that acts for one within limits.</summary>
+    public static bool MayRepair(CurrentUser caller) => caller is { GroupId: GroupLevels.Admin, IsScopedToken: false };
+
+    /// <summary>The audit entry's text: the section and the names of what was lost.</summary>
+    public static string Words(string section, IReadOnlyCollection<string>? lost) => $"Saved '{section}' again, which couldn't be read{Listed(lost)}";
+
     /// <summary>" (useSsl, groups.mappings)", or nothing when nobody can tell which ones.</summary>
     public static string Listed(ReadableWhenDamaged settings) =>
-        settings.Lost is { Count: > 0 } lost ? $" ({string.Join(", ", lost.Order(StringComparer.Ordinal))})" : string.Empty;
+        Listed(settings.Lost);
+
+    private static string Listed(IReadOnlyCollection<string>? names) =>
+        names is { Count: > 0 } lost ? $" ({string.Join(", ", lost.Order(StringComparer.Ordinal))})" : string.Empty;
 
     /// <summary>For a page's bar: which of its settings can't be read, by name.</summary>
     public static string? Names(params ReadOnlySpan<ReadableWhenDamaged?> settings)

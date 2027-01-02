@@ -145,6 +145,23 @@ public sealed class RepairSettingsTests : IDisposable
     public async Task The_portals_frame_limits(string json, bool damaged) =>
         Assert.Equal(damaged, (await StoredAsync<PortalSettings>(PortalSettings.Section, json)).Damaged);
 
+    /// <summary>A choice HomePort doesn't know is never the looser one.</summary>
+    [Theory]
+    [InlineData("null")]
+    [InlineData("\"\"")]
+    [InlineData("\"STARTTLS\"")]
+    public async Task An_unknown_choice_is_the_strict_one(string security)
+    {
+        await StoreAsync(MailSettings.Section, $$"""{"host":"smtp.example.com","port":587,"security":{{security}},"username":"mailer","fromAddress":"homeport@example.com"}""");
+        var mail = await ToRepairAsync<MailSettings>(MailSettings.Section);
+        Assert.Equal((true, MailSettings.SecurityStartTls, "smtp.example.com"), (mail.Damaged, mail.Security, mail.Host));
+        Assert.Equal(["security"], mail.Lost!);
+        Assert.True(CredentialBindings.NeedsSecretsAgain(MailSettings.Section, mail, FormSnapshot.Copy(mail)));
+
+        Assert.Equal((5, 3), (GroupMapper.Pick([3, 1, 5], "highest"), GroupMapper.Pick([3, 1, 5], OidcSettings.ModeFirst)));
+        Assert.Equal((true, false), (new PortalSettings { FrameSources = "tab" }.LimitsFrameSources, new PortalSettings { FrameSources = "any" }.LimitsFrameSources));
+    }
+
     /// <summary>Texts an older version saved as null read the same for the pages and the admin API.</summary>
     [Fact]
     public async Task Both_ways_of_reading_go_by_the_same_rules()

@@ -84,6 +84,7 @@ internal static class DirectoryGroupsAdmin
             {
                 await SaveOnlyGroupsAsync(store, ldap.Groups, cancellationToken);
                 AdminAudit.Add(db, call.Caller, call.Time, SettingsRepair.Action, $"Set the directory groups again; '{LdapSettings.Section}' couldn't be read{SettingsRepair.Listed(ldap)}");
+                RepairWatch.NoteRepair(db, LdapSettings.Section);
             }
             else
             {
