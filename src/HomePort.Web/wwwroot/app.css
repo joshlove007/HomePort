@@ -534,23 +534,34 @@ h1:focus {
   overflow-clip-margin: 6px;
 }
 
-/* On a phone the card keeps one height from the wait to what it says in the end, which takes more lines on a narrow one. */
+/* On a phone the card keeps one height from the wait to what it says in the end, which takes more lines on a narrow one.
+   What HomePort knows can stand above either, so the two have the same room themselves too. */
 @media (max-width: 37.5rem) {
   .hp-dock-surface[data-dock-away] {
-    min-height: 6rem;
+    --hp-dock-away-room: 6rem;
   }
 }
 
 @media (max-width: 25rem) {
   .hp-dock-surface[data-dock-away] {
-    min-height: 7rem;
+    --hp-dock-away-room: 7rem;
   }
 }
 
 @media (max-width: 21rem) {
   .hp-dock-surface[data-dock-away] {
-    min-height: 9.5rem;
+    --hp-dock-away-room: 9.5rem;
   }
+}
+
+.hp-dock-surface[data-dock-away],
+.hp-dock-surface[data-dock-away] .hp-dock-waiting,
+.hp-dock-surface[data-dock-away][data-state="nohello"] > .hp-dock-surface-fallback {
+  min-height: var(--hp-dock-away-room, 0);
+}
+
+.hp-dock-surface[data-dock-away]:not([data-state="nohello"]) .hp-dock-waiting {
+  display: flow-root;
 }
 
 .hp-dock-surface:is([data-state="nohello"], [data-dock-away]) .hp-dock-surface-frame {
