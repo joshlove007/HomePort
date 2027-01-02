@@ -1565,6 +1565,11 @@ var ldap = await settings.GetAsync<LdapSettings>("ldap", ct);   // new LdapSetti
 await settings.SaveAsync("ldap", ldap, ct);
 ```
 
+Settings that are always needed together come in one query with `ReadTogetherAsync`, as `OidcConfig.LoadAsync` does for all
+sign-in providers. Whoever needs more than one answer about following SHIP asks `ShipMode.NowAsync` once. Use what they return
+in the same piece of work and never keep it: whether somebody may do something is always read again. `PageReadsTests` limits how
+often the account pages and Users read the database.
+
 Give properties sensible defaults; a missing section returns `new T()`. **Secrets never go in settings classes**; see
 the naming rule under [Secrets](#secrets).
 
@@ -1592,7 +1597,7 @@ Record who did what in `AuditLog` (`AuditEntry`), in the same `SaveChanges` (and
   secrets, but that is only a safety net.
 
 The audit log is at `/admin/audit` (Admin and Co-Admin; only admins export CSV or change retention). The `audit`
-settings section holds `retentionDays` (default 365, 0 keeps everything); a background job deletes older entries daily
+settings section holds `retentionDays` (default 365, 0 keeps everything; alerts about a new Admin look back 30 days, as far as the log goes); a background job deletes older entries daily
 in small batches and leaves an `audit.prune` entry. It and the other jobs that delete by age (the Logbook,
 the chat, HealthChecks results, the list of sent alerts) first ask `Hosting/CleanUpGuard.cs`, so
 a server whose clock is wrong doesn't take new entries for old: nothing is deleted in the first hour after a start, and
@@ -1601,9 +1606,13 @@ gaps together and measured from where the clock was furthest back or ahead (so a
 evening a week, say) cleans up at its next start, with ages counted from the start before. That only happens
 at the first look after a start: when the clock jumps by more than two days in all while HomePort runs, or the server slept, it waits
 again. Two starts with a clock that's far ahead, also days apart, can still delete too early. It only sees the clock when a job asks, so a jump there and back between two looks goes unnoticed.
-A clock that stays wrong for the whole 24 hours is believed afterwards. Entries written while the clock was far behind keep
-that date, so they go early once it's right again. A server that always restarts within its first hour never cleans up.
-A new job that deletes by age asks it too.
+A clock that stays wrong for the whole 24 hours is believed afterwards. A server that always restarts within its first hour
+never cleans up. Entries written while the clock was far behind keep that date. They go early once it's right again only when
+that date could be real. From before HomePort existed it can't be (`Hosting/UndatedEntries.cs`: a server without a battery
+clock starts in 1970 until it gets the time), so those go a full retention period after the clean-up first saw them (settings
+sections `cleanup.undated.*`), or up to two when more came meanwhile. That period is counted from look to look, at most two days each time and nothing when the clock went back, so a clock that's put right doesn't end it early and a server that's rarely on keeps them longer. The day is fixed, not the version's build date, which
+every update would move past real entries. While the clock itself is before it, nothing is deleted at all. For chat messages it's before 2018, because imported ones keep their real dates.
+A new job that deletes by age asks the guard and uses this too.
 
 The page shows each entry in words (`Components/Admin/Audit/AuditText.cs`): the action as a phrase ("Changed homepage
 widget") with an icon for its area, and the detail without ids, `True`/`False` or group numbers (a widget's type is its
@@ -1655,14 +1664,14 @@ trailing slash aside) and query exactly: `SecurityAlertNetwork.SameServer`).
   only dropped once the backlog is read; at a start, every one before the cursor still within the window is counted
   again (read in pages), so failures either side of a restart add up. While it works through a backlog (batches of 500), the
   throttle's windows end by the time of the entries read so far, and by the clock once caught up.
-- **Events**: a new Admin or Co-Admin (naming a new email address, a linked sign-in or a deleted account of the same name from the last 30 days: `AdminHistory`); N failed sign-ins (`signin.failed`) for one account or from one address within
+- **Events**: a new Admin or Co-Admin (naming a new email address, a linked sign-in, a password or second-step reset, a second step they turned off themselves, or a deleted account of the same name from the last 30 days: `AdminHistory`; the resets it names don't alert again when their entries are read later); N failed sign-ins (`signin.failed`) for one account or from one address within
   a window, and every lockout (`signin.blocked`, written by the sign-in for the key the failure locked: an account's
   entry names it and says `locked=account`, an address's names no account and says `locked=address`, and is alerted
   and throttled by the address); an Admin's sign-in (`signin.ok`, `signin.oidc`, whose entry names the session it
   started in `AuditEntry.SessionId`) with that session's browser family and network (IPv4 /24, IPv6 /64) not in
   `KnownDevices` for them (the first check seeds it from their sessions started before that one, and an admin with
   nothing to go on learns the first one quietly; a sign-in whose session can't be read, from before entries named it
-  or deleted since, is skipped: no alert and nothing learned, since its browser is unknown); two-factor sign-in removed from an Admin (`user.2fa.off`, `user.2fa.reset`), their new recovery codes (`user.2fa.codes`), a new email address of an
+  or deleted since, is skipped: no alert and nothing learned, since its browser is unknown); two-factor sign-in removed from an Admin (`user.2fa.off`, `user.2fa.reset`), their new recovery codes (`user.2fa.codes`), the password of an Admin or Co-Admin reset by somebody else, a script, an import or an emailed link (`user.password-reset`, `user.password_reset`, or `password` in the list of a `user.update` that isn't their own), a new email address of an
   Admin or Co-Admin, also one from the last 30 days (`user.admin-email`, which `HomePortDb` writes with any save that changes one; those of one sync are one alert), the built-in gate switched
   from on to off, a new API key (`config.apikey`, or `organizrAPI` through the config API); an Organizr
   import (`import.organizr`); an app made public (`gate.app.public`, written next to a gated app's create or update entry

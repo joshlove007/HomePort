@@ -3,6 +3,7 @@ using System.Text;
 using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.Auth;
+using HomePort.Web.Hosting;
 using HomePort.Web.SelfService;
 using Microsoft.EntityFrameworkCore;
 
@@ -140,11 +141,19 @@ internal static class ChatRules
         return count;
     }
 
-    /// <summary>Deletes messages older than the retention; returns how many.</summary>
-    public static async Task<int> PruneAsync(HomePortDb db, ChatSettings settings, DateTime now, CancellationToken cancellationToken) =>
-        settings.RetentionDays > 0
-            ? await db.ChatMessages.Where(m => m.Time < now.AddDays(-settings.RetentionDays)).ExecuteDeleteAsync(cancellationToken)
-            : 0;
+    /// <summary>Deletes messages older than the retention, counted from <paramref name="from"/>; returns how many.</summary>
+    public static async Task<int> PruneAsync(HomePortDb db, TimeProvider time, ChatSettings settings, DateTime from, CancellationToken cancellationToken)
+    {
+        if (settings.RetentionDays <= 0)
+        {
+            return 0;
+        }
+
+        var keep = TimeSpan.FromDays(settings.RetentionDays);
+        var cutoff = from - keep;
+        var undatedUpTo = await UndatedEntries.UpToAsync(db, time, "chat", db.ChatMessages.Where(m => m.Time < UndatedEntries.FirstChat).Select(m => m.Id), keep, cancellationToken);
+        return await db.ChatMessages.Where(m => m.Time < cutoff && (m.Time >= UndatedEntries.FirstChat || m.Id <= undatedUpTo)).ExecuteDeleteAsync(cancellationToken);
+    }
 
     private static async Task<string> NameOfAsync(HomePortDb db, CurrentUser caller, CancellationToken cancellationToken)
     {

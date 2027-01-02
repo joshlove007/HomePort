@@ -22,10 +22,15 @@ public sealed class DockUnreadableTests : IDisposable
 {
     // One comes back; two's rights, three's gate and four's everything can't be known. Five was no app HomePort can show.
     private static readonly string Broken = $$"""
-        {"apps":{"1":{"origin":"https://one.example.com","grants":"theme","manifest":{{Manifest("One")}}},
+        {"apps":{"1":{"origin":"https://one.example.com","grants":"theme","manifest":{{Manifest("One")}},{{FirstRelease}}},
         "2":{"origin":"https://two.example.com","grants":7,"surfaces":"admin.user","manifest":{{Manifest("Two")}}},
         "3":{{JsonSerializer.Serialize(new DockApp { Origin = "https://three.example.com", Gated = true, Manifest = JsonSerializer.Deserialize<string>(Manifest("Three"))! }, JsonSerializerOptions.Web)}},
-        "4":null,"5":{"origin":"https://five.example.com","grants":"theme","manifest":"{}"} },"newer":1}
+        "4":null,"5":{"origin":"https://five.example.com","grants":"theme","manifest":"{}",{{FirstRelease}}} },"newer":1}
+        """;
+
+    /// <summary>What the first version with docking wrote next to an app's address, grants and manifest, also when there was nothing to say.</summary>
+    internal const string FirstRelease = """
+        "permissions":"","sandbox":"","manifestBase":null,"manifestFetched":"2026-12-22T10:00:00Z","paired":"2026-12-22T10:00:00Z","pairedBy":"admin","manual":false,"weakerIsolationAccepted":false,"lastCheck":null,"lastCheckAllowed":true
         """;
 
     private readonly HomePortFactory _factory = new();
@@ -172,9 +177,14 @@ public sealed class DockUnreadableTests : IDisposable
     {
         var admin = await CallerAsync(GroupLevels.Admin);
         await TabsAsync("One");
-        var rest = string.Concat(new[] { ("grants", "\"theme navigate surfaces\""), ("surfaces", "\"admin.user\""), ("permissions", "\"camera\""), ("sandbox", "\"allow-downloads\"") }
-            .Where(right => right.Item1 != field).Select(right => $",\"{right.Item1}\":{right.Item2}"));
-        await StoreAsync(DockApps.Section, "{\"apps\":{\"1\":{\"origin\":\"https://one.example.com\",\"manifest\":" + Manifest("One") + $",\"{field}\":{value}{rest}" + "}}}");
+        var stored = JsonSerializer.SerializeToNode(new DockApp
+        {
+            Origin = "https://one.example.com", Manifest = JsonSerializer.Deserialize<string>(Manifest("One"))!,
+            Grants = "theme navigate surfaces", Surfaces = "admin.user", Permissions = "camera", Sandbox = "allow-downloads",
+        }, JsonSerializerOptions.Web)!;
+        Assert.False(SettingsStore.IsDamaged("{\"apps\":{\"1\":" + stored.ToJsonString() + "}}", typeof(DockApps)));
+        stored[field] = JsonNode.Parse(value);
+        await StoreAsync(DockApps.Section, "{\"apps\":{\"1\":" + stored.ToJsonString() + "}}");
 
         Assert.Empty((await AppsAsync()).Apps);
         Assert.Null(await RepairAsync(admin));

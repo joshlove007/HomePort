@@ -111,6 +111,8 @@ public sealed class DockUnreadableGateTests : IDisposable
     [InlineData("""{"apps":{"1":{"grants":"theme navigate",PARTS}}""")]
     [InlineData("""{"apps":{"1":{"gatedChanged":false,PARTS}}""")]
     [InlineData("""{"apps":{"1":{"shownLinks":"admin.user",PARTS}}""")]
+    [InlineData("""{"apps":{"1":ENTRY},"pairAgain":{"1":{"name":"One","gated":false}}}""")]
+    [InlineData("""{"apps":{"1":ENTRY},"pairAgain":{"1":{"name":"One","gated":true}}}""")]
     [InlineData("""{"apps":{"1":ENTRY},"pairAgain":{"1":{"name":"One","gated":false}},"x":"\ud800","pairAgainUnsure":7}""")]
     public async Task An_app_nobody_can_be_sure_of_doesnt_come_back(string stored)
     {
@@ -134,9 +136,133 @@ public sealed class DockUnreadableGateTests : IDisposable
                 Assert.True(app.Remove(JsonNamingPolicy.CamelCase.ConvertName(later)));
             }
 
-            Assert.False(SettingsStore.IsDamaged("{\"apps\":{\"1\":" + app.ToJsonString() + "}}", typeof(DockApps)), $"release {releases}");
+            // Granted nothing at all, little, and much.
+            foreach (var (grants, more, by) in new[] { ("", "", null), ("theme", "", "admin"), ("theme navigate sections search badge", "camera microphone fullscreen", "admin") })
+            {
+                (app["grants"], app["permissions"], app["sandbox"], app["pairedBy"], app["manifestBase"], app["lastCheck"]) = (grants, more, more.Length > 0 ? "allow-downloads" : "", by, null, null);
+                Assert.False(SettingsStore.IsDamaged(Stored(app), typeof(DockApps)), $"release {releases}");
+            }
+
+            // Every release wrote all of its own and all older ones, empty ones too.
+            foreach (var field in DockApps.Releases.Take(releases).SelectMany(release => release).Select(JsonNamingPolicy.CamelCase.ConvertName).Where(_ => releases is 1 or 2))
+            {
+                if (releases == 2 && field == "surfaces")
+                {
+                    continue;
+                }
+
+                var less = app.DeepClone().AsObject();
+                less.Remove(field);
+                Assert.True(SettingsStore.IsDamaged(Stored(less), typeof(DockApps)), $"release {releases} without {field}");
+            }
+        }
+
+        static string Stored(JsonObject app) => "{\"apps\":{\"1\":" + app.ToJsonString() + "}}";
+    }
+
+    /// <summary>The one a repair makes: it came through the gate, doesn't count, and has to pair again. Any other overlap is damage.</summary>
+    [Theory]
+    [InlineData(true, true, false)]
+    [InlineData(false, true, true)]
+    [InlineData(true, false, true)]
+    public async Task A_docked_app_only_waits_too_when_it_came_through_the_gate(bool changed, bool gated, bool damaged)
+    {
+        var app = JsonSerializer.Deserialize<DockApp>(WholeGated(), JsonSerializerOptions.Web)!;
+        app.GatedChanged = changed;
+        await SeedAsync(JsonSerializer.Serialize(new { apps = new Dictionary<int, DockApp> { [1] = app }, pairAgain = new Dictionary<int, DockPairAgain> { [1] = new() { Name = "One", Gated = gated } } }, JsonSerializerOptions.Web));
+        Assert.Equal(damaged, (await AppsAsync()).Damaged);
+        Assert.NotEqual(DockState.Docked, await StateAsync());
+    }
+
+    /// <summary>What's saved afterwards can always be read: the mark goes in the same write as the pairing, and stays with everything else.</summary>
+    [Theory]
+    [InlineData("pair")]
+    [InlineData("check")]
+    [InlineData("leave")]
+    [InlineData("gate")]
+    public async Task Nothing_saved_after_a_repair_is_damage(string next)
+    {
+        var admin = await SeedAsync($$"""{"apps":{"1":{{WholeGated()}},"2":7}}""");
+        Assert.Null(await RepairAsync(admin));
+        Assert.True((await AppsAsync()) is { Damaged: false } repaired && repaired.Apps.ContainsKey(TabId) && repaired.PairAgain.ContainsKey(TabId));
+        if (next == "leave")
+        {
+            await LeaveAsync(admin, TabId, 2);
+        }
+        else
+        {
+            await InScopeAsync(async services =>
+            {
+                var (db, store) = (services.GetRequiredService<HomePortDb>(), services.GetRequiredService<SettingsStore>());
+                if (next == "gate")
+                {
+                    await DockGate.RecordRoutesAsync(db, store, ["one.example.com"], Ct);
+                    return true;
+                }
+
+                await DockApps.UpdateAsync(db, store, apps =>
+                {
+                    // As DockConnect saves a new pairing and "Check again".
+                    _ = next == "pair" ? apps.Apps[TabId] = new DockApp { Origin = apps.Apps[TabId].Origin, Gated = true, Manifest = apps.Apps[TabId].Manifest } : null;
+                    (apps.Apps[TabId].LastCheck, apps.Apps[TabId].GatedPaused) = (DateTime.UtcNow, false);
+                    return Task.FromResult(true);
+                }, Ct);
+                return true;
+            });
+        }
+
+        var saved = await AppsAsync();
+        Assert.False(saved.Damaged);
+        Assert.Equal(next != "pair", saved.PairAgain.ContainsKey(TabId));
+        Assert.Equal(next == "pair" ? DockState.Docked : DockState.WaitsOnGate, await StateAsync());
+    }
+
+    /// <summary>Alone or with other sections in one query, damaged settings give the same answer, and the log says it once for what's stored.</summary>
+    [Fact]
+    public async Task Both_ways_of_reading_give_the_same_answer()
+    {
+        await SeedAsync("{");
+        var lines = new Lines();
+        string[] shapes =
+        [
+            "{", "null", "7", "{}", """{"apps":5}""", """{"apps":{"1":7}}""", """{"apps":{"1":GATED,"2":7}}""", """{"apps":{"1":ENTRY,"1":ENTRY}}""", """{"apps":{"1":{"\ud800":1}}}""",
+            """{"apps":{"1":ENTRY},"pairAgain":{"1":{"name":"One","gated":false}}}""", """{"apps":{"1":{"origin":"https://one.example.com"}}}""", """{"apps":{"1":ENTRY}}""",
+        ];
+        foreach (var stored in shapes.Select(shape => shape.Replace("GATED", WholeGated(), StringComparison.Ordinal).Replace("ENTRY", Entry(), StringComparison.Ordinal)))
+        {
+            await _factory.UpdateAsync(db => db.Settings.Where(s => s.Name == DockApps.Section).ExecuteUpdateAsync(s => s.SetProperty(x => x.Json, stored), Ct));
+            lines.Count = 0;
+            await InScopeAsync(async services =>
+            {
+                var store = new SettingsStore(services.GetRequiredService<HomePortDb>(), TimeProvider.System, lines);
+                var alone = await store.GetAsync<DockApps>(DockApps.Section, Ct);
+                var together = (await store.ReadTogetherAsync([DockApps.Section, "sso"], Ct)).Get<DockApps>(DockApps.Section);
+                Assert.Equal((alone.Damaged, alone.TabsUnknown, JsonSerializer.Serialize(alone)), (together.Damaged, together.TabsUnknown, JsonSerializer.Serialize(together)));
+                Assert.Equal(alone.Lost, together.Lost);
+                Assert.Equal(alone.Damaged ? 1 : 0, lines.Count);
+                return true;
+            });
         }
     }
+
+    private sealed class Lines : Microsoft.Extensions.Logging.ILogger<SettingsStore>
+    {
+        public int Count { get; set; }
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            Microsoft.Extensions.Logging.LogLevel logLevel, Microsoft.Extensions.Logging.EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) => Count++;
+    }
+
+    private Task<DockState> StateAsync() => InScopeAsync(async services =>
+    {
+        var db = services.GetRequiredService<HomePortDb>();
+        return (await DockApps.LoadAsync(db, services.GetRequiredService<SettingsStore>(), Ct)).StateOf(await db.Tabs.AsNoTracking().SingleAsync(Ct));
+    });
 
     /// <summary>Only those the page showed, and nothing when they can't be read by then.</summary>
     [Fact]
@@ -669,7 +795,7 @@ public sealed class DockUnreadableGateTests : IDisposable
     {
         var manifest = JsonNode.Parse(FakeDockApp.DefaultManifest)!;
         manifest["name"] = "One";
-        return $$"""{"origin":"https://{{host}}.example.com","grants":"theme","manifest":{{JsonSerializer.Serialize(manifest.ToJsonString())}}}""";
+        return $$"""{"origin":"https://{{host}}.example.com","grants":"theme","manifest":{{JsonSerializer.Serialize(manifest.ToJsonString())}},{{DockUnreadableTests.FirstRelease}}}""";
     }
 
     private Task<DockApps> AppsAsync() => InScopeAsync(services => DockApps.LoadAsync(services.GetRequiredService<SettingsStore>(), Ct));

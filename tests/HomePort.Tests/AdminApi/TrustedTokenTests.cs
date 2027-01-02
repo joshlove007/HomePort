@@ -283,8 +283,8 @@ public sealed class TrustedTokenTests(GateApiFixture fixture) : IClassFixture<Ga
     [InlineData("""{"apps":{},"pairAgain":{"ID":{"name":"App","gated":true}}}""", true, false)]
     [InlineData("""{"apps":{},"pairAgain":{"ID":{"name":"App","gated":false}}}""", true, true)]
     [InlineData("""{"apps":{},"pairAgain":{"ID":{"name":"App","gated":false}}}""", true, false)]
-    [InlineData("""{"apps":{"ID":{"origin":"https://APP"}}}""", false, true)]
-    [InlineData("""{"apps":{"ID":{"origin":"https://APP"}}}""", false, false)]
+    [InlineData("""{"apps":{"ID":DOCKED}}""", false, true)]
+    [InlineData("""{"apps":{"ID":DOCKED}}""", false, false)]
     [InlineData("""{"apps":5}""", true, true)]
     [InlineData("""{"apps":5}""", true, false)]
     public async Task A_docked_tab_and_its_app_on_the_gate_need_approval(string stored, bool waits, bool tabsOwn)
@@ -300,7 +300,8 @@ public sealed class TrustedTokenTests(GateApiFixture fixture) : IClassFixture<Ga
             tabId = tab.Id;
             before = await db.Settings.Where(s => s.Name == DockApps.Section).Select(s => s.Json).SingleOrDefaultAsync(Cancel);
         });
-        await StoreAsync(stored.Replace("ID", $"{tabId}", StringComparison.Ordinal).Replace("APP", host, StringComparison.Ordinal));
+        var docked = JsonSerializer.Serialize(new DockApp { Origin = $"https://{host}" }, JsonSerializerOptions.Web);
+        await StoreAsync(stored.Replace("ID", $"{tabId}", StringComparison.Ordinal).Replace("DOCKED", docked, StringComparison.Ordinal));
         try
         {
             foreach (var body in new[] { $$"""{ "url": "https://{{host}}/other" }""", """{ "group": "Guest" }""", """{ "enabled": false }""", """{ "opens": "new-window" }""" })

@@ -1859,13 +1859,14 @@ public sealed class OrganizrImportTests
 
     /// <summary>Also one whose app has to pair again after a repair.</summary>
     [Theory]
-    [InlineData("""{"apps":{"3":{}}}""")]
+    [InlineData("""{"apps":{"3":APP}}""")]
     [InlineData("""{"apps":{},"pairAgain":{"3":{"name":"App","gated":false}}}""")]
     [InlineData("""{"Apps":{},"PairAgain":{"3":{"name":"App","gated":false}}}""")]
     [InlineData("""{"apps":{},"pairAgain":{"+3":{"name":"App","gated":false}}}""")]
-    [InlineData("""{"APPS":{"03":{}}}""")]
+    [InlineData("""{"APPS":{"03":APP}}""")]
     public async Task An_imported_tab_the_gate_or_dock_uses_now_stays_as_it_is(string docks)
     {
+        docks = docks.Replace("APP}", System.Text.Json.JsonSerializer.Serialize(new HomePort.Web.Dock.DockApp(), System.Text.Json.JsonSerializerOptions.Web) + "}", StringComparison.Ordinal);
         using var factory = new HomePortFactory();
         using var organizr = new OrganizrFixture();
         await RunAsync(factory, organizr, apply: true);

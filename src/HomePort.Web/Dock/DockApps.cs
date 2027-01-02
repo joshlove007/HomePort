@@ -189,7 +189,9 @@ public sealed class DockApps : ReadableWhenDamaged
 
         // A tab that's there twice, 1 and 01 too, or an app with a part missing: nobody can tell what was allowed.
         return new[] { Last(stored, nameof(Apps)), Last(stored, nameof(PairAgain)) }.OfType<JsonElement>().All(HasEachTabOnce) &&
-            SettingsJson.Fields(Last(stored, nameof(Apps))!.Value).All(app => HasItsParts(app.Value));
+            SettingsJson.Fields(Last(stored, nameof(Apps))!.Value).All(app => HasItsParts(app.Value)) &&
+            // Docked and waiting at once is only what a repair leaves of an app from the gate (KeepEntries), and that doesn't count as docked.
+            PairAgain.All(again => Apps.GetValueOrDefault(again.Key) is null or { Gated: true, GatedChanged: true } && (again.Value.Gated || !Apps.ContainsKey(again.Key)));
     }
 
     private static bool HasEachTabOnce(JsonElement tabs)
@@ -198,13 +200,13 @@ public sealed class DockApps : ReadableWhenDamaged
         return ids.Distinct().Count() == ids.Count;
     }
 
-    // Nothing twice, and no older part missing next to a newer one.
+    // Nothing twice, nothing missing of what the first release always wrote, and no older part missing next to a newer one.
     private static bool HasItsParts(JsonElement app)
     {
         var names = SettingsJson.Fields(app).Select(field => field.Name).OfType<string>().ToList();
         var there = names.ToHashSet(StringComparer.OrdinalIgnoreCase);
         var newest = Array.FindLastIndex(Releases, release => release.Any(there.Contains));
-        return there.Count == names.Count && (newest < 1 || Releases.Take(newest + 1).All(release => release.All(there.Contains)));
+        return there.Count == names.Count && Releases.Take(Math.Max(newest, 0) + 1).All(release => release.All(there.Contains));
     }
 
     // As reading them does.
