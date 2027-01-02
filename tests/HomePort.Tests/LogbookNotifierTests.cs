@@ -89,7 +89,7 @@ public sealed class LogbookNotifierTests : IClassFixture<SecurityAlertsFixture>
     [Fact]
     public async Task The_tenth_alert_says_more_are_held_back_and_the_first_after_the_hour_counts_them()
     {
-        const string HeldBack = "That's alert number 10 from it within an hour";
+        const string HeldBack = "That's 10 ordinary alerts from it within an hour";
         await ChannelAsync();
         var source = Source();
         // Different types and settings share the limit.
@@ -112,7 +112,10 @@ public sealed class LogbookNotifierTests : IClassFixture<SecurityAlertsFixture>
         Assert.Equal(LogbookNotify.Capped, await StateAsync(ids[11]));
         Assert.Equal(LogbookNotify.Held, await StateAsync(repeat));
 
-        // A run that stopped before delivering the tenth says it again; the ninth still doesn't.
+        // A run that stopped before delivering the tenth says it again, also when the others are long past by then; the
+        // ninth still doesn't.
+        await _factory.UpdateAsync(db => db.LogbookEntries.Where(e => ids.Take(8).Contains(e.Id))
+            .ExecuteUpdateAsync(s => s.SetProperty(e => e.Notified, Now.AddHours(-2)), Cancel));
         await _factory.UpdateAsync(db => db.LogbookEntries.Where(e => e.Id == ids[8] || e.Id == ids[9])
             .ExecuteUpdateAsync(s => s.SetProperty(e => e.Notify, LogbookNotify.Queued), Cancel));
         sent = await DeliverAsync();
@@ -139,9 +142,34 @@ public sealed class LogbookNotifierTests : IClassFixture<SecurityAlertsFixture>
     }
 
     [Fact]
+    public async Task The_limit_looks_back_an_hour_so_the_next_alert_goes_out_when_the_oldest_is_past_it()
+    {
+        await ChannelAsync();
+        var source = Source();
+        var ids = new List<long>();
+        for (var i = 0; i <= LogbookNotifier.HourlyLimit; i++)
+        {
+            ids.Add(await AddAsync(source, "host/" + i));
+        }
+
+        await DeliverAsync();
+        Assert.Equal(LogbookNotify.Capped, await StateAsync(ids[^1]));
+        await _factory.UpdateAsync(db => db.LogbookEntries.Where(e => e.Id == ids[0]).ExecuteUpdateAsync(s => s.SetProperty(e => e.Notified, Now.AddHours(-2)), Cancel));
+
+        // One place is free: it takes it, counts the one that wasn't sent and is the tenth again.
+        var next = await AddAsync(source, "host/next");
+        var over = await AddAsync(source, "host/over");
+        var text = TextOf(await DeliverAsync(), next);
+
+        Assert.Contains(" 1 other alert(s) from it weren't sent", text, StringComparison.Ordinal);
+        Assert.Contains("That's 10 ordinary alerts from it within an hour", text, StringComparison.Ordinal);
+        Assert.Equal(LogbookNotify.Capped, await StateAsync(over));
+    }
+
+    [Fact]
     public async Task The_thirtieth_critical_alert_says_the_rest_are_only_summed_up()
     {
-        const string Summed = "That's critical alert number 30 from it within an hour";
+        const string Summed = "That's 30 critical alerts from it within an hour";
         await ChannelAsync();
         var source = Source();
         var ids = new List<long>();

@@ -52,7 +52,10 @@ public sealed class LogbookEntry
     /// <summary>When its notification (or the summary that counted it) was queued.</summary>
     public DateTime? Notified { get; set; }
 
-    /// <summary>The entry whose notification counted this held or capped one.</summary>
+    /// <summary>
+    /// The entry whose notification counted this held or capped one. On an entry that was sent, its own id: its notification
+    /// reached the source's limit and says so.
+    /// </summary>
     public long? CountedIn { get; set; }
 }
 

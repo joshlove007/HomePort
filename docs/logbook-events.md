@@ -817,18 +817,19 @@ unknown types alike:
 
 **Notifications.** For alerts, HomePort deduplicates per `(source, type, subject)` (a left-out `subject` counts as a
 value of its own) per hour, so one install can't silence another's alerts: the first goes out, later ones within the
-next 60 minutes are only counted, and the next one sent after that says how many were held. At most 10 alert
-notifications an hour go out per source, over all its types and subjects. The tenth says that further ones from that
-source are held back for the rest of the hour; they still show in HomePort. The next notification that goes out after
-that says how many weren't sent. If the source sends no more alerts, no notification with that number follows.
+next 60 minutes are only counted, and the next one sent after that says how many were held. At most 10 ordinary
+alert notifications go out per source within any 60 minutes, over all its types and subjects. The one that reaches the limit
+says that further ordinary ones are only kept in the Logbook until there's room again, which is within
+an hour. The next notification that goes out after that says how many weren't sent. If the source sends no more alerts,
+no notification with that number follows.
 
 **Critical events.** An event with `critical` and without `delivered` is always sent, through every security alert
 channel, email included. It ignores the kind's alerts switch, the deduplication per `(source, type, subject)` and the
 ordinary limit of 10 an hour, and isn't counted towards them. It has its own, higher cap instead: 30 an hour per
-source, and the thirtieth says so. Above that, HomePort sends one summary an hour per source, through every security alert channel, with the
-count of critical events it didn't send. So a compromised sender can't send critical notifications without limit, but it can't hide a critical event behind
-ordinary ones either. An event with `critical` and `"delivered": "source"` is recorded and shown, marked "Also
-delivered by <app>", and not sent.
+source, and the one that reaches it says so. Above that, HomePort sends one summary an hour per source, through every
+security alert channel, with the count of critical events it didn't send. So a compromised sender can't send critical
+notifications without limit, but it can't hide a critical event behind ordinary ones either. An event with
+`critical` and `"delivered": "source"` is recorded and shown, marked "Also delivered by <app>", and not sent.
 
 These alerts go through HomePort's usual security alert delivery (its channels, bounded queue and retries): ordinary
 alerts as ordinary ones, and `critical` events as urgent ones. A `critical` event within its cap is never counted
@@ -860,8 +861,8 @@ its schema is refused with `invalid-envelope`.
 | Requests per token, before parsing | about 300 a minute (HomePort may tune it; senders stay far below) | `429 rate-limited` |
 | Events (not heartbeats) | 60 a minute and 600 an hour | `429 rate-limited` |
 | Heartbeats | 2 a minute | `429 rate-limited` |
-| Ordinary alert notifications | 10 an hour | not sent; the tenth says so, and the next one after the hour counts them |
-| Critical alert notifications (`critical`, without `delivered`) | 30 an hour | not sent; the thirtieth says so, and one summary an hour, through every channel, has the count |
+| Ordinary alert notifications | 10 an hour | not sent; the one that reaches the limit says so, and the next one sent after them counts them |
+| Critical alert notifications (`critical`, without `delivered`) | 30 an hour | not sent; the one that reaches the limit says so, and one summary an hour, through every channel, has the count |
 | Acceptance records in the 7-day window (not heartbeats) | 100,000 without `critical`, plus a reserve of 1,000 with it | `503 store-full` / `503 critical-store-full` |
 
 Each rate limit is a token bucket that starts full: the per-token bucket holds 300 and refills 5 a second; events take
