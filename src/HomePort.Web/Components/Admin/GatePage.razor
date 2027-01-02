@@ -40,7 +40,7 @@
 
         @if (string.IsNullOrWhiteSpace(Options.PublicUrl))
         {
-            <MudAlert Severity="Severity.Warning" Class="mb-4">Set <code>HomePort__PublicUrl</code> before turning the gate on: it sends people to HomePort's sign-in page there.</MudAlert>
+            <MudAlert Severity="Severity.Warning" Class="hp-gate-note mb-4">Set <code>HomePort__PublicUrl</code> before turning the gate on: it sends people to HomePort's sign-in page there.</MudAlert>
         }
 
         @if (_apps is not null)
@@ -77,7 +77,7 @@
                         }
                         @if (GateAdmin.LanWarning("The gate's", _gate?.LanNetworks ?? []) is { } lanWarning)
                         {
-                            <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2">@lanWarning</MudAlert>
+                            <MudAlert Severity="Severity.Warning" Dense="true" Class="hp-gate-note mt-2">@lanWarning</MudAlert>
                         }
                     </MudCardContent>
                 </MudCard>
@@ -102,7 +102,7 @@
 
                 @foreach (var warning in _apps.SelectMany(app => new[] { GateAdmin.PortWarning(app.Host, Config.UsesHandshake(app)), GateAdmin.CrossSiteWarning(app.Host, Config.UsesHandshake(app), Config.PortalHost, _framedTabs), GateAdmin.LanWarning($"{app.Host}{app.PathPrefix}'s", app.LanCidrs) }).OfType<string>())
                 {
-                    <MudAlert Severity="Severity.Warning" Dense="true">@warning</MudAlert>
+                    <MudAlert Severity="Severity.Warning" Dense="true" Class="hp-gate-note">@warning</MudAlert>
                 }
 
                 @if (_apps.Count == 0)
@@ -127,7 +127,7 @@
                     }
                     else if (Config.LoadProblem is { } problem)
                     {
-                        <MudAlert Severity="Severity.Error" Dense="true" Class="mb-2">@problem</MudAlert>
+                        <MudAlert Severity="Severity.Error" Dense="true" Class="hp-gate-note mb-2">@problem</MudAlert>
                     }
                     <MudTable T="GatedApp" Items="_apps" Hover="true" Outlined="true" Elevation="0" Dense="true" Breakpoint="Breakpoint.Sm" Class="hp-access-table hp-gate-table">
                         <HeaderContent>
