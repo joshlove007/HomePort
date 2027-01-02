@@ -66,7 +66,8 @@ internal static class TabSites
             known.Add(TabUrls.SiteOf(tab.LocalUrl) ?? string.Empty);
         }
 
-        if (Uri.TryCreate(options.PublicUrl, UriKind.Absolute, out var portal))
+        // Not an address that's only being tried.
+        if (Uri.TryCreate((await Address.AddressInForce.ReadAsync(db, options, cancellationToken)).Settled.PublicUrl, UriKind.Absolute, out var portal))
         {
             known.Add(TabUrls.SiteOf(portal.AbsoluteUri) ?? string.Empty);
             foreach (var host in await db.GatedApps.AsNoTracking().Where(a => a.PathPrefix == null).Select(a => a.Host).ToListAsync(cancellationToken))

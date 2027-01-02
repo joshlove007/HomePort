@@ -160,6 +160,9 @@ internal sealed record AdminCall(IServiceProvider Services, CurrentUser Caller, 
     /// </summary>
     public List<Gate.Proxy.GateLoosened>? LoosenedNotes { get; init; }
 
+    /// <summary>The name the person's browser has HomePort open at, when the page says so: a plan's address change is checked against it.</summary>
+    public string? RequestHost { get; init; }
+
     /// <summary>
     /// What the person gave to confirm it's them, for a change that asks (<see cref="ConfirmAsync"/>). Without it only
     /// something from the last minutes counts, so a caller that forgets it is refused.

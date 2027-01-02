@@ -103,13 +103,18 @@
     [Parameter]
     public string? Why { get; set; }
 
+    /// <summary>What it asks for is no longer there: it closes, as if they cancelled.</summary>
+    [Parameter]
+    public CancellationToken Gone { get; set; }
+
     private ConfirmAsk Ask => (ConfirmAsk)What;
 
     /// <summary>
     /// Runs <paramref name="save"/>. When it's refused because the person has to confirm it's them first, asks for that in a
     /// box on the page and runs it again. Null once it worked, else the last refusal; nothing was changed then.
     /// </summary>
-    internal static async Task<AdminError?> RunAsync(IDialogService dialogs, Func<Task<AdminError?>> save, string? why = null)
+    /// <param name="gone">What it was asked for is no longer there: the box closes, as if they cancelled.</param>
+    internal static async Task<AdminError?> RunAsync(IDialogService dialogs, Func<Task<AdminError?>> save, string? why = null, CancellationToken gone = default)
     {
         while (true)
         {
@@ -119,7 +124,7 @@
                 return error;
             }
 
-            if (!await AskAsync(dialogs, ask, why))
+            if (!await AskAsync(dialogs, ask, why, gone))
             {
                 return error with { Ask = null, Message = Cancelled };
             }
@@ -153,9 +158,9 @@
 
     internal const string Cancelled = "Nothing was changed, because you didn't confirm it's you.";
 
-    private static async Task<bool> AskAsync(IDialogService dialogs, ConfirmAsk ask, string? why)
+    private static async Task<bool> AskAsync(IDialogService dialogs, ConfirmAsk ask, string? why, CancellationToken gone = default)
     {
-        var parameters = new DialogParameters<ConfirmBox> { { d => d.What, ask }, { d => d.Why, ask.Words(why) } };
+        var parameters = new DialogParameters<ConfirmBox> { { d => d.What, ask }, { d => d.Why, ask.Words(why) }, { d => d.Gone, gone } };
         var dialog = await dialogs.ShowAsync<ConfirmBox>("Confirm it's you", parameters, new DialogOptions { MaxWidth = MaxWidth.ExtraSmall, FullWidth = true, BackdropClick = false, CloseOnNavigation = true });
         return await dialog.Result is { Canceled: false };
     }
@@ -169,6 +174,7 @@
     private string? _waitingFor;
     private CancellationTokenSource? _waiting;
     private bool _closed;
+    private CancellationTokenRegistration _whenGone;
     private DotNetObjectReference<ConfirmBox>? _self;
     private IJSObjectReference? _module;
     private IJSObjectReference? _listener;
@@ -186,7 +192,12 @@
         return _offer!.SecondStep ? OidcConfirm.Url(provider.Id, done) : OidcConfirm.SignInsUrl(provider.Id, done);
     }
 
-    protected override Task OnInitializedAsync() => LoadAsync();
+    protected override Task OnInitializedAsync()
+    {
+        // From any thread, while the box may only be closed from the page's own.
+        _whenGone = Gone.Register(() => _ = InvokeAsync(() => Close(DialogResult.Cancel())));
+        return LoadAsync();
+    }
 
     // Looks at what counts now, and closes the box once this person is confirmed.
     private async Task LoadAsync()
@@ -196,19 +207,19 @@
         var offer = await SignInProof.OfferForPageAsync(scope.ServiceProvider, caller, Ask.Need, CancellationToken.None, Ask.JustNow);
         if (offer is { Confirmed: true })
         {
-            Close();
+            Close(DialogResult.Ok(true));
             return;
         }
 
         (_offer, _ended) = (offer, offer is null);
     }
 
-    private void Close()
+    private void Close(DialogResult result)
     {
         if (!_closed && !_disposed)
         {
             _closed = true;
-            Dialog.Close(DialogResult.Ok(true));
+            Dialog.Close(result);
         }
     }
 
@@ -232,7 +243,7 @@
                 new { code, password, noRecoveryCode = Ask.Need == ConfirmNeed.NoRecoveryCode });
             if (answer.Ok)
             {
-                Close();
+                Close(DialogResult.Ok(true));
                 return;
             }
 
@@ -336,6 +347,7 @@
     public async ValueTask DisposeAsync()
     {
         _disposed = true;
+        await _whenGone.DisposeAsync();
         _waiting?.Cancel();
         _waiting?.Dispose();
         await StopAsync();

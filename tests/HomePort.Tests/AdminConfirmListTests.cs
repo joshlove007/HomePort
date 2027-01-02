@@ -24,7 +24,7 @@ public sealed partial class AdminConfirmListTests
     {
         // Nothing to save there, or it only finishes what was confirmed before.
         "PAGE /admin", "PAGE /admin/gate/try", "PAGE /admin/logbook", "PAGE /admin/logbook/{Id:long}", "PAGE /admin/plans", "PAGE /admin/plugins",
-        "PAGE /admin/dock/return", "POST /admin/address/confirm", "POST /api/directory-groups/preview", "POST /api/tabs/frame-check",
+        "PAGE /admin/dock/return", "POST /api/directory-groups/preview", "POST /api/tabs/frame-check",
         "POST /api/admin/v1/tabs/{id:int}/frame-check",
         // Ctrl+K's people: only reads names, and is a POST so that what's typed stays out of addresses and logs.
         "POST /api/admin/people/search",

@@ -155,7 +155,7 @@ internal static class ApiTokensAdmin
             return (null, refused);
         }
 
-        if (request.Scopes.Contains(AgentScopes.SigninWrite) && await NeedsOwnSecondStepAsync(call, owner, cancellationToken) is { } without)
+        if (request.Scopes.FirstOrDefault(IsForScripts) is { } forScripts && await NeedsOwnSecondStepAsync(call, owner, forScripts, cancellationToken) is { } without)
         {
             return (null, without);
         }
@@ -373,7 +373,7 @@ internal static class ApiTokensAdmin
         var networksWidened = NetworksWidened(oldNetworks, networks);
         if (scopeWidened || networksWidened)
         {
-            // certificates:write and signin:write take a second step, as when making the token.
+            // certificates:write, signin:write and address:write take a second step, as when making the token.
             var unconfirmed = NeedsSecondStep(scopes.Except(oldScopes, StringComparer.Ordinal))
                 ? await SignInProof.RequireAsync(call, ConfirmGroup.StrongTokens, twoFactorCode, UpdatePurpose, cancellationToken, ConfirmNeed.SecondStep)
                 : await SignInProof.RequireAsync(call, ConfirmGroup.Tokens, twoFactorCode, UpdatePurpose, cancellationToken);
@@ -382,8 +382,8 @@ internal static class ApiTokensAdmin
                 return unconfirmed.Named("token.update-");
             }
 
-            if (scopes.Contains(AgentScopes.SigninWrite) && !oldScopes.Contains(AgentScopes.SigninWrite) &&
-                await NeedsOwnSecondStepAsync(call, row.User!, cancellationToken) is { } without)
+            if (scopes.Except(oldScopes, StringComparer.Ordinal).FirstOrDefault(IsForScripts) is { } forScripts &&
+                await NeedsOwnSecondStepAsync(call, row.User!, forScripts, cancellationToken) is { } without)
             {
                 return without;
             }
@@ -425,17 +425,20 @@ internal static class ApiTokensAdmin
     /// <summary>Whether a token only gets one of these with a second step, not with a password alone.</summary>
     public static bool NeedsSecondStep(IEnumerable<string> scopes) => scopes.Any(TakesSecondStep);
 
-    private static bool TakesSecondStep(string scope) => scope is AgentScopes.AdminHigh or AgentScopes.CertificatesWrite or AgentScopes.SigninWrite;
+    private static bool TakesSecondStep(string scope) => scope is AgentScopes.AdminHigh or AgentScopes.CertificatesWrite || IsForScripts(scope);
+
+    /// <summary>Only on a script's token, whose Admin gives it on the API tokens page and has a second step.</summary>
+    internal static bool IsForScripts(string scope) => scope is AgentScopes.SigninWrite or AgentScopes.AddressWrite;
 
     // Also while sensitive actions aren't confirmed: without one the token wouldn't work anyway.
-    private static async Task<AdminError?> NeedsOwnSecondStepAsync(AdminCall call, User owner, CancellationToken cancellationToken) =>
+    private static async Task<AdminError?> NeedsOwnSecondStepAsync(AdminCall call, User owner, string scope, CancellationToken cancellationToken) =>
         await StepUp.SecondStepAsync(call.Services, owner.Id, cancellationToken) switch
         {
             SecondStep.Has => null,
             SecondStep.NotNow => new AdminError(StatusCodes.Status503ServiceUnavailable,
                 "HomePort can't check your second step right now: your single sign-on can't be reached. Try again later, or set up two-factor sign-in under Account > Security.", Code: "token.signin-not-now"),
             _ => new AdminError(StatusCodes.Status409Conflict,
-                "signin:write only works while you have a second step. Set up two-factor sign-in under Account > Security first.", Code: "token.signin-needs-2fa"),
+                $"{scope} only works while you have a second step. Set up two-factor sign-in under Account > Security first.", Code: "token.signin-needs-2fa"),
         };
 
     /// <summary>Whether a newly allowed network includes anything outside the old restriction.</summary>
@@ -571,9 +574,14 @@ internal static class ApiTokensAdmin
             return (null, Invalid("scopes", "certificates:write is only for Rigging's service token."));
         }
 
-        if (scopes.Contains(AgentScopes.SigninWrite) && agent)
+        if (agent && scopes.Find(IsForScripts) is { } forScripts)
         {
-            return (null, Invalid("scopes", "signin:write is only for a script's token, never an agent's or a service's."));
+            return (null, Invalid("scopes", $"{forScripts} is only for a script's token, never an agent's or a service's."));
+        }
+
+        if (scopes.Contains(AgentScopes.AddressWrite) && !(high && scopes.Contains(AgentScopes.Read)))
+        {
+            return (null, Invalid("scopes", "address:write does nothing without read and admin:high."));
         }
 
         if (high && service)
@@ -650,7 +658,7 @@ internal static class ApiTokensAdmin
     public const string HighExtendAction = "apitoken.extend-high";
 
     /// <summary>
-    /// <see cref="AgentScopes.AdminHigh"/>, <see cref="AgentScopes.CertificatesWrite"/> and <see cref="AgentScopes.SigninWrite"/> only from an Admin on the API tokens page, who confirms it's them
+    /// <see cref="AgentScopes.AdminHigh"/>, <see cref="AgentScopes.CertificatesWrite"/>, <see cref="AgentScopes.SigninWrite"/> and <see cref="AgentScopes.AddressWrite"/> only from an Admin on the API tokens page, who confirms it's them
     /// (<see cref="ConfirmNeed.SecondStep"/>).
     /// </summary>
     private static async Task<AdminError?> CheckOnPageAsync(AdminCall call, User owner, string scope, string? code, CancellationToken cancellationToken)

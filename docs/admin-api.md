@@ -77,6 +77,7 @@ users of the machine could read it. The examples below write this as `hp_curl`:
 | `certificates:read` | HomePort's [certificates](#certificates): names, dates, issuer and state, never a private key. `read` doesn't include it. |
 | `certificates:write` | Get certificates for HomePort and remove its own. Only for Rigging's service token, and only an Admin on the API tokens page gives it, confirming it's them. |
 | `signin:write` | Change [how people sign in](#how-people-sign-in): the sign-in page, the directory, single sign-on, recovery. Only for a script's token, and only its Admin gives it, on the API tokens page with a second step. No token has it unless somebody ticked it. |
+| `address:write` | Change [HomePort's address and network settings](#address-and-network) directly. Only for a script's token that has `read` and `admin:high` too, and only its Admin gives it, on the API tokens page with a second step. |
 | `logbook:write` | Sending [Logbook events](logbook-events.md): only Rigging's or SHIP's service token, on its own, and only on the Logbook routes (a year at most). |
 | `admin:high` | High-risk changes without a plan approval. See [below](#adminhigh). |
 
@@ -391,13 +392,57 @@ The settings on [Address and network](deploy.md#address-and-network).
 
 - `GET /address` (`read`): `publicUrl`, `trustedProxyNetworks`, `frameAncestors`, `cookieDomain` and `additionalHosts`,
   each with `value`, `source` (`compose` or `saved`) and `compose`, plus `pending` (`until`, `by`) while a change waits to
-  be confirmed. With an ETag.
-- `PATCH /address` (`config:apply` plus `admin:high`, tokens only): send the settings to change; an empty value means
-  none. `useCompose` lists settings to give back to Compose, `keepOldHost` (default true) keeps the old public name as an
-  additional one, `acceptWarnings` accepts what a 422 `address.warnings` said.
+  be confirmed. With an ETag. Reading these settings by API needs the same rights as the page.
+- `PATCH /address` (`address:write` with `read` and `admin:high`, tokens only): send the settings to change, with the ETag
+  you read as `If-Match` (without it `428` `precondition-required`, an old one is `412`). It answers like `GET`, plus
+  `notes`: what else needs a look, such as the redirect addresses at your single sign-on provider.
 
-A change is undone after two minutes (five once the new address is reached) unless an Admin confirms it on the page; a token can't confirm. While one waits,
-another change is refused (409 `address.pending`).
+  | Field | |
+  | --- | --- |
+  | The five settings | The new value. An empty one (`""` or `[]`) means none; `null` is `422`. |
+  | `useCompose` | The names of settings to give back to Compose. |
+  | `keepOldHost` | Keep the old public name as an additional one. Default `true`. |
+
+```bash
+etag=$(hp_curl -s -D - -o /dev/null https://homeport.example.com/api/admin/v1/address | sed -n 's/^etag: //Ip' | tr -d '\r')
+hp_curl -s https://homeport.example.com/api/admin/v1/address -X PATCH -H "Content-Type: application/json" -H "If-Match: $etag" \
+  --data '{ "frameAncestors": ["https://dashboard.example.com"] }'
+```
+
+Saved settings that can't be read are `409` `settings.unreadable`, for both and for a plan. An Admin sets them up again on the
+page first, or restores a backup.
+
+**A change is tried, not kept.** It works at once and is undone after two minutes (five once the new address is reached)
+unless an Admin keeps it on the page and confirms it's them. A token can't keep or undo one. That also goes for a change that
+only saves today's Compose values. Rights that go by the address, such as the names a trusted token may use or ask a
+certificate for, go by the settled values, not by a change that's on trial.
+
+- While a change waits, a token's next one is `409` `address.pending`. An Admin can undo it on the page, or save their own
+  instead: that undoes the token's first.
+- After a token's change that nobody kept, all tokens wait 10 minutes before the next one: `429` `address.token-pause`, with
+  `Retry-After`.
+- **Only an Admin accepts warnings**, such as a trusted network of more than one address. Moving the public address to
+  another host or port is one too, as links in emails lead there at once. So is a cookie domain that reaches
+  more names than today's, or that HomePort has no public address to check against. A direct change with one is `422`
+  `address.warnings`, with the `warnings`, and sending `acceptWarnings` is `422` too. Send the same fields as a
+  [plan](#plans) with the step `address.update`.
+
+### An address change in a plan
+
+```bash
+hp_curl -s https://homeport.example.com/api/admin/v1/plans -X POST -H "Content-Type: application/json" --data '{
+  "note": "The new proxy",
+  "steps": [ { "op": "address.update", "body": { "trustedProxyNetworks": ["192.0.2.0/28"] } } ] }'
+```
+
+- The token needs `config:plan` and `read`, and no owner; an agent's token will do.
+- It's the plan's only step (else `422` `plan.address-alone`) and always High risk. The step's `warnings` say what HomePort
+  warns about.
+- An Admin approves it on the plan's page, never with `admin approve-plan`, and confirms it's them as for the same change on
+  the page. That accepts the warnings and starts the two minutes; HomePort then opens the page where they keep or undo it.
+- It's checked again for the Admin who looks and approves: the values it started from, the warnings, and whether a network
+  covers the device they're using. Without a public address, a cookie domain has to cover the name they have HomePort open at. If anything differs, it isn't applied.
+- It doesn't count for the tokens' 10 minutes, as an Admin started it.
 
 ## Settings
 
@@ -773,6 +818,7 @@ happens. Each step is one of the writes above, run by the same code, with the sa
 | `gate.app.update` | `id`, `body` (and `gate:write`) | `PATCH /gate/apps/{id}` |
 | `gate.app.delete` | `id` (and `gate:write`); no `body` | `DELETE /gate/apps/{id}`: Normal risk. A tab the app was made for opens its own address again, which the approval page shows as that tab's change |
 | `gate.import` | `body`: the import file (and `gate:write`) | `POST /gate/import?preview=false` |
+| `address.update` | `body` (and `read`); the plan's only step | `PATCH /address`, [with warnings too](#an-address-change-in-a-plan) |
 
 | Route | Scope | |
 | --- | --- | --- |
@@ -790,7 +836,8 @@ them all, and any of them may cancel a pending one. `external` tokens don't shar
 owner. Agent tokens and tokens without an owner keep their own. A session sees everyone's.
 
 There's no route that approves or applies a plan: that's an Admin on the [approval page](#approving-an-agents-plan),
-or `admin approve-plan <id>` on the server, never a token, whatever its scopes.
+or `admin approve-plan <id>` on the server (not for [an address change](#an-address-change-in-a-plan)), never a token,
+whatever its scopes.
 
 ```bash
 hp_curl -s https://homeport.example.com/api/admin/v1/plans -X POST -H "Content-Type: application/json" --data '{
@@ -871,8 +918,8 @@ plans*.
    [confirm it's you](sso.md#confirming-sensitive-actions), and that question says what the plan opens, worked out at that
    moment: the first three apps by name and how many more. *Apply N changes now* applies every step at once,
    in your name but within the token's limits, or none of them if anything changed meanwhile. It applies once: a second click, or another Admin at the
-   same time, changes nothing and says so. There's no automatic undo; the audit log has each change with
-   `Via plan:<id>`.
+   same time, changes nothing and says so. There's no automatic undo, except for
+   [an address change](#an-address-change-in-a-plan); the audit log has each change with `Via plan:<id>`.
 6. **Reject** with an optional reason (say what to change, or ask it to split the plan). The agent reads it in the
    plan's `reason`.
 
