@@ -155,6 +155,27 @@ public sealed class AdminShellTests : IClassFixture<HomePortFactory>
         }
     }
 
+    /// <summary>A preload for another address than the stylesheet's would load the font twice and help nobody.</summary>
+    [Theory]
+    [InlineData("/admin/users")]
+    [InlineData("/account")]
+    public async Task The_font_is_asked_for_by_the_address_the_stylesheet_has(string path)
+    {
+        using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync("shell-font" + path.Replace('/', '-'), GroupLevels.Admin));
+
+        var html = await GetHtmlAsync(client, path);
+
+        var preload = Assert.Single(Regex.Matches(html, "<link rel=\"preload\" href=\"([^\"]+)\" as=\"font\" type=\"font/woff2\" crossorigin=\"anonymous\""));
+        var styles = Assert.Single(Regex.Matches(html, "<link rel=\"stylesheet\" href=\"([^\"]*OwnWaters\\.UI/ownwaters[^\"]*)\""));
+        Assert.True(preload.Index < styles.Index, "the font is asked for before the styles");
+        var css = await GetHtmlAsync(client, "/" + styles.Groups[1].Value);
+        var font = Regex.Match(css, "font-family: \"Inter\";[^}]*src: url\\(\"([^\"]+)\"\\)").Groups[1].Value;
+        var root = new Uri("http://localhost/");
+        Assert.Equal(new Uri(new Uri(root, styles.Groups[1].Value), font), new Uri(root, preload.Groups[1].Value));
+        using var file = await client.GetAsync(new Uri("/" + preload.Groups[1].Value, UriKind.Relative), Ct);
+        Assert.Equal("font/woff2", file.Content.Headers.ContentType?.MediaType);
+    }
+
     [Fact]
     public async Task Folded_groups_are_remembered_and_the_open_pages_group_never_folds()
     {

@@ -394,3 +394,18 @@
 .mud-drop-container:not(:has(.hp-dragging)) .mud-drop-item-preview-start {
   pointer-events: none;
 }
+
+/* A status with a detail can be a whole sentence ("Problem · its two-factor sign-in is missing, ..."). With little room it
+   takes more lines instead of pushing the page or its card wider than the screen. */
+@media (max-width: 960px) {
+  .ow-status:has(.ow-status-detail) {
+    display: inline;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .ow-status:has(.ow-status-detail)::before {
+    display: inline-block;
+    margin-right: 6px;
+  }
+}

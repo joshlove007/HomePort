@@ -277,7 +277,23 @@
   overflow-wrap: anywhere;
 }
 
-/* The list of apps: the sentences about sign-in need room, and a long address can break. */
+/* A status can be a whole sentence ("Problem · HomePort can't use its settings, ..."), and an address one long word. Both
+   take more lines instead of making every row or card wider than the screen. */
+.hp-gate-table .ow-status {
+  display: inline;
+  white-space: normal;
+}
+
+.hp-gate-table .ow-status::before {
+  display: inline-block;
+  margin-right: 6px;
+}
+
+.hp-gate-table code {
+  overflow-wrap: anywhere;
+}
+
+/* The list of apps: the sentences about sign-in need room. */
 @media (min-width: 960.02px) {
   .hp-gate-table .mud-table-root .mud-table-row .mud-table-cell {
     padding-inline: 8px;
@@ -289,21 +305,6 @@
 
   .hp-gate-table .mud-table-cell[data-label="Where the app listens"] {
     min-width: 9rem;
-  }
-
-  .hp-gate-table code {
-    overflow-wrap: anywhere;
-  }
-
-  /* "Problem · unreachable" may take two lines. */
-  .hp-gate-table .ow-status {
-    display: inline;
-    white-space: normal;
-  }
-
-  .hp-gate-table .ow-status::before {
-    display: inline-block;
-    margin-right: 6px;
   }
 
   .hp-gate-table .mud-table-cell[data-label="Who gets in"] .mud-chip {
@@ -331,8 +332,27 @@
 /* In a card the label stands beside its value and stays whole. */
 @media (max-width: 960px) {
   .hp-gate-table .mud-table-cell[data-label="Sign-in"]::before,
+  .hp-gate-table .mud-table-cell[data-label="Status"]::before,
   .hp-gate-table .mud-table-cell[data-label="Who gets in"]::before {
     flex-shrink: 0;
+  }
+
+  .hp-gate-table .mud-table-cell[data-label="Web address"] {
+    overflow-wrap: anywhere;
+  }
+
+  .hp-gate-table .mud-table-cell:is([data-label="Web address"], [data-label="Where the app listens"])::before {
+    overflow-wrap: normal;
+  }
+
+  .hp-gate-table :is(.ow-status, code) {
+    text-align: end;
+  }
+
+  /* The label wraps before the address does, down to its longest word. */
+  .hp-gate-table .mud-table-cell > code {
+    flex-shrink: 0;
+    max-width: calc(100% - 5rem);
   }
 
   .hp-gate-table .mud-table-cell[data-label="Who gets in"] {

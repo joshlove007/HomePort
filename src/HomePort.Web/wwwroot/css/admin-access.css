@@ -144,6 +144,26 @@
   min-width: 0;
 }
 
+/* The name opens what a click on its row opens, for the keyboard. It looks like the text it was. */
+.hp-access-open {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.hp-access-open:focus-visible {
+  outline: 2px solid var(--hp-focus);
+  outline-offset: 2px;
+}
+
 .hp-access-person-name {
   display: flex;
   flex-wrap: wrap;
@@ -287,6 +307,16 @@
 @media (max-width: 959.98px) {
   .hp-access-table .mud-table-cell[data-label="Person"] .hp-access-person-email {
     max-width: min(60vw, 20rem);
+  }
+
+  /* The cards are as wide as the list, whatever is in them: a docked app's status shrinks instead of pushing the edge out. */
+  .hp-users-table .mud-table-root {
+    table-layout: fixed;
+  }
+
+  /* What's beside a label may break anywhere; the label itself only between its words, unless one alone doesn't fit. */
+  .hp-users-table .mud-table-body .mud-table-cell::before {
+    overflow-wrap: break-word;
   }
 }
 
@@ -770,6 +800,10 @@
 .hp-ship-changes { margin: 0 0 8px; padding-left: 20px; overflow-wrap: anywhere; }
 .hp-ship-rest > summary { min-height: 24px; cursor: pointer; }
 #levels, #people, [id^="people-"] { scroll-margin-top: calc(var(--hp-header-height, 64px) + 16px); }
+/* The steps to follow in SHIP (ShipSetupPage.razor): room for the numbers inside the card, which the browser puts left of the text. */
+.hp-ship-setup-steps { margin: 8px 0 0; padding-left: 24px; }
+.hp-ship-setup-steps > li + li { margin-top: 4px; }
+
 .hp-ship-steps { list-style: none; margin: 0 0 16px; padding: 0; }
 .hp-ship-steps > li { display: flex; align-items: flex-start; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--mud-palette-lines-default); }
 .hp-ship-steps > li:last-child { border-bottom: 0; }

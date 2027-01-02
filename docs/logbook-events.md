@@ -2,8 +2,8 @@
 
 | | |
 | --- | --- |
-| Contract | 1.0 |
-| Status | Contract 1.0 draft. HomePort has pairing, event intake, key rotation, alert notifications, the silence warning, the Logbook page and retention; the shared vectors aren't built yet. |
+| Contract | 1.1 ([what changed](#changes-in-11)) |
+| Status | Built in HomePort, with the shared vectors. |
 | Owner | HomePort, which owns intake, the Logbook and alerts |
 | Senders | Rigging first (its types: [Rigging #39](https://github.com/joshlove007/Rigging/pull/39), `docs/design-events.md`), SHIP's events-out next, later any docked app |
 | Files | This page, [`vectors/pairing-words.txt`](vectors/pairing-words.txt), and `vectors/events-v1.json` ([section 11](#11-test-vectors), added with intake) |
@@ -14,7 +14,7 @@ them, keeps them, shows them, and turns the serious ones into security alerts. T
 own audit log.
 
 This page is the one contract every OwnWaters app that sends events uses: the envelope, the signature, pairing, keys, delivery, HomePort's
-answers and what a sender does with each, the limits, and the two event types every sender shares. Each sender's own
+answers and what a sender does with each, the limits, and the event types every sender shares. Each sender's own
 event types (their `data`, severity and subject) live in that sender's docs. Where a sender's doc and this page
 differ, this page wins.
 
@@ -33,8 +33,8 @@ differ, this page wins.
 ## 1. Words
 
 - **Sender kind** (or kind): what sort of app is sending, as a word of 1 to 16 letters `a-z`. HomePort derives it from
-  the owner of the sender's `logbook:write` token ([section 5.1](#51-the-token)). In 1.0 the only kind is `rigging`.
-  SHIP becomes kind `ship` once HomePort has an owner scope `ship`; each later kind needs its own owner scope first.
+  the owner of the sender's `logbook:write` token ([section 5.1](#51-the-token)). The kinds today are `rigging`
+  and `ship`; each later kind needs its own owner scope in HomePort first.
   `logbook` is reserved and is never a kind.
 - **Install id**: 32 lowercase hex characters (128 random bits) that a sender makes on its first start and never
   changes.
@@ -174,12 +174,13 @@ HomePort parses the bytes whose signature it verified, never another copy. It re
 with HomePort's state (the registration's source, the current key, the generation) are steps of their own in the
 check tables, with their own answers.
 
-**Known and unknown types.** HomePort knows the shared types of [section 8](#8-shared-event-types) and every sender
-type it has implemented from that sender's catalogue. A type it doesn't know (a new type, or a newer version of a
-known one, such as a `v2` when HomePort knows `v1`) skips only the per-type `data` check of the last bullet. Every
-other rule above still applies to it: the envelope (including `critical` only on an alert), plain unescaped and
-unrepeated member names, integers only, no `null`, and at most 8 levels. It's stored and shown generically ([section 9](#9-what-homeport-shows-and-does)), so a
-sender may start sending a new type before HomePort knows it, and nothing is lost.
+**Known and unknown types.** HomePort knows the shared types of [section 8](#8-shared-event-types) (the status at the
+top says if one isn't built yet) and every sender type it has implemented from that sender's catalogue. A type it
+doesn't know (a new type, or a newer version of a known one, such as a `v2` when HomePort knows `v1`) skips only the
+per-type `data` check of the last bullet. Every other rule above still applies to it: the envelope (including `critical`
+only on an alert), plain unescaped and unrepeated member names, integers only, no `null`, and at most 8 levels. It's
+stored and shown generically ([section 9](#9-what-homeport-shows-and-does)), so a sender may start sending a new type
+before HomePort knows it, and nothing is lost.
 
 A sender must only send bodies that pass. HomePort keeps its own small parser held to the test vectors; it doesn't
 depend on a sender's code, and a sender doesn't depend on HomePort's.
@@ -328,10 +329,10 @@ owner scope: a `rigging`-owned token can only ever speak for `rigging://` source
 - The Admin pastes the token into the sender, which stores it encrypted at rest.
 - A `logbook:write` token's end date defaults to 365 days ahead, which is also the most it can be. That limit counts
   from when the end date is set: making the token sets it at most 365 days ahead, and the Admin can extend it before
-  it ends (an "Extend" action on the API tokens page, still to be built), each time to at most 365 days after the day
-  of extending, as often as needed while the token is live. The registration still ends with its token
-  ([6.3](#63-revocation-and-ending)), but a healthy source never has to pair again just because of time. HomePort's sources page shows when each source's token ends, and its credential reminders warn the
-  Admin 14 days before.
+  it ends ("Extend" on the token's page), each time to at most 365 days after the day of extending, as often as needed
+  while the token is live. The registration still ends with its token ([6.3](#63-revocation-and-ending)), but a healthy
+  source never has to pair again just because of time. HomePort's sources page shows when each source's token ends, and
+  its credential reminders warn the Admin 14 days before.
 - To pair again before the token ends, the Admin first revokes the old source (or its token), since a live
   registration keeps its `source` (`source-taken`), then gives the sender a new token. Events wait in the sender's
   queue until the new registration is approved.
@@ -567,14 +568,24 @@ The sender keeps its queue, asks the Admin to pair again, and keeps the earlier 
 is approved, so a forged `revoked` costs nothing. After the new approval it re-signs the queued events with the new
 key.
 
-A sender's own "Disconnect" deletes its keys, its token and its queue, but first it releases any held A/B events
-without `delivered`, queues its own exception A event for the disconnect, and sends every queued `critical` event,
-deleting only once HomePort has accepted or refused each of them for good. If HomePort doesn't take them within about
-a minute (no answer, or a pause), the sender tells its admin that these critical events would never reach HomePort and
-disconnects only after the admin confirms. This is the one way a sender gives up a `critical` event other than a
+A sender's own "Disconnect" deletes its keys, its token and its queue, but first it releases any held A/B events without
+`delivered`, queues its own exception A event for the disconnect (or sends that one last, as the final event below,
+which this paragraph's question to the admin needn't cover), and sends every queued `critical` event, deleting only once
+HomePort has accepted or refused each of them for good. If HomePort doesn't take them within about a minute (no answer, or a
+pause), the sender tells its admin that these critical events would never reach HomePort and disconnects only after the
+admin confirms. This and the final event below are the only ways a sender gives up a `critical` event other than a
 refusal for good. Last, before deleting its token, the sender revokes it with `DELETE /logbook/sources/me`
-([5.8](#58-revoking-its-own-token)), so the token can't be used again. Only a `204` confirms it; after any answer other than `204`, or
-none, it tells its admin to check the token in HomePort and revoke it there.
+([5.8](#58-revoking-its-own-token)), so the token can't be used again. Only a `204` confirms it; after any answer other
+than `204`, or none, it tells its admin to check the token in HomePort and revoke it there.
+
+**The final event.** The sender's own exception A event for the disconnect may be sent last, once the disconnect is
+decided, so HomePort never hears of one that doesn't happen. It isn't held back first
+([Who delivers an app's alerts](#who-delivers-an-apps-alerts)): it's sent at once, without `delivered` unless the
+sender's own delivery has already succeeded and counts. If HomePort hasn't taken it within about a minute of the first
+attempt to send it (or, when the sender is paused or inside a `Retry-After` and so can't try, of when it would have),
+the sender may treat it as lost and disconnect anyway. The sender needn't ask its admin about this event, here or in
+the paragraph above. It then counts it as a loss and records that in its own audit log. Every other `critical` event still
+needs the admin's confirmation above.
 
 ## 7. Delivery
 
@@ -624,8 +635,8 @@ Each sender's doc gives its own queue size, admission rule and age limit. Every 
 - age entries out by when they were queued locally, never by the event's `time` (more than 7 days is pointless,
   [7.4](#74-time-ahead-and-clock-limits));
 - send one event request at a time, with the backoff of [section 4](#4-answers-and-what-a-sender-does);
-- never drop, evict or age out an event that carries or will carry `critical` (except on a confirmed Disconnect,
-  [6.3](#63-revocation-and-ending)): admit it even when the queue is full, evicting an
+- never drop, evict or age out an event that carries or will carry `critical` (except on a Disconnect, as
+  [6.3](#63-revocation-and-ending) allows): admit it even when the queue is full, evicting an
   ordinary entry if it must, and keep it until HomePort accepts it or refuses it for good (one stamped behind becomes
   `too-old` within 7 days; one stamped ahead waits until HomePort's clock reaches it);
 - send queued `critical` events, once released ([Who delivers an app's alerts](#who-delivers-an-apps-alerts)), before
@@ -665,15 +676,29 @@ as `too-old`.
 
 A **loss** is an event the sender made that HomePort will never accept: dropped when the queue was full, evicted,
 aged out, or refused for good (`invalid-envelope`, `too-old`, `413`). An event with `critical` can only be lost by
-being refused for good, or on a confirmed Disconnect ([6.3](#63-revocation-and-ending)), never by the queue filling,
+being refused for good, or on a Disconnect as [6.3](#63-revocation-and-ending) allows, never by the queue filling,
 eviction or age (7.3). Heartbeats are never losses.
 
 - Every loss adds to durable counters per severity, kept outside the queue.
-- When the queue has room and no loss report is queued, the sender queues one `io.logbook.events.dropped.v1`
-  ([8.2](#82-iologbookeventsdroppedv1)) with the counts so far, and resets them in the same transaction. If that
-  report is itself lost, its counts go back into the counters, and the counters' start time becomes the earlier of
-  their own and the lost report's `since`, so the next report covers both intervals.
+- When the queue has room, no loss report is queued and the sender isn't waiting after a refused one (below), it queues
+  one `io.logbook.events.dropped.v1` ([8.2](#82-iologbookeventsdroppedv1)) with the counts so far, and resets them in
+  the same transaction. If that report is itself lost, its counts go back into the counters, and the counters' start
+  time becomes the earlier of their own and the lost report's `since`, so the next report covers both intervals.
 - Reports are coalesced, never one per loss.
+
+**Waiting after a refused report.** When HomePort refuses a loss report itself for good, the sender should wait before
+it queues the next one, so a report that can't succeed doesn't become a stream of them. The wait is 1 hour after the
+first refusal and doubles with each further one, up to 24 hours. What resets it (ends the wait, and makes the next one
+1 hour again) depends on why the latest report was refused:
+
+| The latest report was refused with | What resets the wait |
+| --- | --- |
+| `400 too-old` | Any `202` after it, a heartbeat's included: HomePort most likely takes what the sender sends now again |
+| `400 invalid-envelope`, or any `413` | Only a `202` for a loss report (`accepted` or `duplicate`), or an update of the sender (a restart alone isn't one). Another event's `202` doesn't show that the next report would be accepted. |
+
+The wait and its current length are kept with the counters, so they survive a restart. The counters keep counting during
+the wait, so the next report covers everything lost since. The wait holds back loss reports only, never other events or
+heartbeats.
 
 ### 7.6 Heartbeats and silence
 
@@ -703,8 +728,9 @@ Who then delivers the alerts themselves is in [Who delivers an app's alerts](#wh
 
 ## 8. Shared event types
 
-Any sender may send these, in the `logbook` namespace. HomePort knows them, so their `data` is checked exactly. They
-have no `subject` and no `link`.
+Any sender may send these, in the `logbook` namespace. HomePort knows them, so their `data` is checked exactly (the
+status at the top says if one isn't built yet). None has a `link`, and only `io.logbook.security.weakened.v1`
+([8.3](#83-iologbooksecurityweakenedv1)) has a `subject`.
 
 ### 8.1 `io.logbook.source.heartbeat.v1`
 
@@ -731,6 +757,53 @@ format): when the counters were last reset or, if an earlier report was lost and
 queue like any event. HomePort shows it as a Logbook warning that says how many events, and how many alerts among them,
 the source lost.
 
+### 8.3 `io.logbook.security.weakened.v1`
+
+Since 1.1.
+
+| | |
+| --- | --- |
+| `severity` | `alert`, and nothing else |
+| `subject` | required: exactly the value of `data.setting`, and nothing else |
+| `critical` | left out |
+| `data` | `{ "setting": "<word>", "by": "<name>", "before": "<word>", "after": "<word>" }` |
+
+Someone changed one of the sender's security settings so that it protects less than before: for example, "Confirm it's
+you" asks for less, or more proxies are trusted.
+
+| Member | Exact form |
+| --- | --- |
+| `setting` | The setting's fixed name, from the list in the sender's docs |
+| `by` | Who changed it: a name the source owns ([2.5](#25-names-and-untrusted-text)), 1 to 64 code points. Required whenever someone made the change through the sender: its pages, its API or its command line (below). Left out only when the sender read the change from its configuration (a file or the environment) or made it automatically, since it sees no person acting there. |
+| `before`, `after` | What the setting was and what it is now, each a fixed word from the sender's docs |
+
+- `setting`, `before` and `after` are 1 to 64 characters: words of letters `a-z`, joined by single hyphens, such as
+  `trusted-proxies`, `none` and `any`. They never hold free text, an address or a value someone typed. `before` and
+  `after` may be the same word, when a change weakens a setting within what one word covers (one more proxy on a list,
+  `listed` to `listed`).
+- What decides about `by` is how the change reached the sender. A sender that sends this type keeps track of who changes
+  these settings through it, and never leaves `by` out for a change that came through its own pages, API or commands:
+  - a change with an API token names the person or key that owns the token;
+  - a change from a command line names the account it runs as, if the sender knows it, else a fixed name the sender
+    documents;
+  - a name longer than 64 code points is cut to its first 64 (and a space that leaves at the end is dropped). It's never
+    left out for its length, and it never costs the event.
+- One event is one setting. A change that only makes a setting stricter isn't sent as this type.
+- It's a routine alert: HomePort delivers it, and `delivered` works as on any other
+  ([Who delivers an app's alerts](#who-delivers-an-apps-alerts)). A change on the A or B lists there is sent as the
+  sender's own A/B type instead, with `critical`, and never as this one. A change that already has a type of its own
+  isn't sent a second time as this one.
+- The `subject` is the setting's fixed name as it is, with no prefix, path or anything else added: `"trusted-proxies"`
+  for the setting `trusted-proxies`. Every such name already fits the form of a `subject` ([2.2](#22-attributes)).
+  HomePort refuses the event with `invalid-envelope` when the `subject` is missing or isn't the same text as
+  `data.setting`.
+- So each setting is notified on its own, within two limits of [section 9](#9-what-homeport-shows-and-does):
+  - the same setting again, from the same source within an hour, is held, and the next one sent mentions it;
+  - after 10 ordinary alert notifications in an hour from one source, over all its types and settings, further ones
+    aren't sent. HomePort doesn't know a sender's list of settings, so this is also what bounds made-up ones.
+
+  Either way, every event is in the Logbook.
+
 ## 9. What HomePort shows and does
 
 **Severities.** The event's `severity` is the source's suggestion, and HomePort applies it like this, for known and
@@ -744,17 +817,19 @@ unknown types alike:
 
 **Notifications.** For alerts, HomePort deduplicates per `(source, type, subject)` (a left-out `subject` counts as a
 value of its own) per hour, so one install can't silence another's alerts: the first goes out, later ones within the
-next 60 minutes are only counted, and the next one sent after that says how many were held. At most 10 alert
-notifications an hour go out per source; past that, alerts still show in HomePort, and the next notification that
-goes out says how many weren't sent.
+next 60 minutes are only counted, and the next one sent after that says how many were held. At most 10 ordinary
+alert notifications go out per source within any 60 minutes, over all its types and subjects. The one that reaches the limit
+says that further ordinary ones are only kept in the Logbook until there's room again, which is within
+an hour. The next notification that goes out after that says how many weren't sent. If the source sends no more alerts,
+no notification with that number follows.
 
 **Critical events.** An event with `critical` and without `delivered` is always sent, through every security alert
 channel, email included. It ignores the kind's alerts switch, the deduplication per `(source, type, subject)` and the
 ordinary limit of 10 an hour, and isn't counted towards them. It has its own, higher cap instead: 30 an hour per
-source. Above that, HomePort sends one summary an hour per source, through every security alert channel, with the
-count of critical events it didn't send. So a compromised sender can't send critical notifications without limit, but it can't hide a critical event behind
-ordinary ones either. An event with `critical` and `"delivered": "source"` is recorded and shown, marked "Also
-delivered by <app>", and not sent.
+source, and the one that reaches it says so. Above that, HomePort sends one summary an hour per source, through every
+security alert channel, with the count of critical events it didn't send. So a compromised sender can't send critical
+notifications without limit, but it can't hide a critical event behind ordinary ones either. An event with
+`critical` and `"delivered": "source"` is recorded and shown, marked "Also delivered by <app>", and not sent.
 
 These alerts go through HomePort's usual security alert delivery (its channels, bounded queue and retries): ordinary
 alerts as ordinary ones, and `critical` events as urgent ones. A `critical` event within its cap is never counted
@@ -786,8 +861,8 @@ its schema is refused with `invalid-envelope`.
 | Requests per token, before parsing | about 300 a minute (HomePort may tune it; senders stay far below) | `429 rate-limited` |
 | Events (not heartbeats) | 60 a minute and 600 an hour | `429 rate-limited` |
 | Heartbeats | 2 a minute | `429 rate-limited` |
-| Alert notifications | 10 an hour | not sent; counted in the next one |
-| Critical alert notifications (`critical`, without `delivered`) | 30 an hour | not sent; one summary an hour, through every channel, with the count |
+| Ordinary alert notifications | 10 an hour | not sent; the one that reaches the limit says so, and the next one sent after them counts them |
+| Critical alert notifications (`critical`, without `delivered`) | 30 an hour | not sent; the one that reaches the limit says so, and one summary an hour, through every channel, has the count |
 | Acceptance records in the 7-day window (not heartbeats) | 100,000 without `critical`, plus a reserve of 1,000 with it | `503 store-full` / `503 critical-store-full` |
 
 Each rate limit is a token bucket that starts full: the per-token bucket holds 300 and refills 5 a second; events take
@@ -940,7 +1015,7 @@ All binary values are standard base64 unless a member name says otherwise.
 
 ```json
 {
-  "contract": "logbook-events 1.0",
+  "contract": "logbook-events 1.1",
   "warning": "TEST KEYS ONLY. These private keys are public. Never use them anywhere but tests.",
   "words": { "file": "pairing-words.txt", "sha256": "a14e96de73acba501ad72cc3c125f88a839554827c1c5e5ac3cf68d16ff1e5ac" },
   "homeportId": "<32 lowercase hex>",
@@ -1030,6 +1105,12 @@ All binary values are standard base64 unless a member name says otherwise.
   nested `data` allowed (8 levels); `charset=utf-8` on the content type; a body of exactly 16,384 bytes; untrusted text
   at 128 code points and with non-ASCII letters, and a name at 64; event `time` at both edges of the window; a heartbeat
   at both edges of its window.
+- **`io.logbook.security.weakened.v1`** (1.1, added when HomePort checks the type): with and without `by`; the same word
+  before and after; with `"delivered": "source"`; two settings within an hour (both `notified`), then one of them again
+  (not); and refused with `400 invalid-envelope` for a `subject` that is missing, names another setting, or has anything
+  before or after the name; another severity, a `critical`, a missing or extra member, an empty or 65-character word, a
+  word with a digit, a dot, a space, an uppercase letter, or a hyphen first, last or doubled, and a `by` that is empty
+  or over 64 code points.
 - **Unknown types:** an unknown `io.rigging.*` type, and a newer version of a known one (`io.logbook.events.dropped.v2`),
   each with `data` members no schema lists: accepted, stored and shown generically (`known` is `false`). The same with
   a repeated name, an escaped name, a fraction or a `null` inside `data`, or `data` 9 levels deep:
@@ -1089,17 +1170,38 @@ that:
   succeeded through a channel that didn't change, and after 24 hours they carry it again when it does;
 - a banner alone, a failed or late delivery, or a restart during the hold-back never leads to `delivered`;
 - with its "deliver routine alerts myself as well" setting on, routine alerts are delivered by the sender too and
-  marked `delivered` only when that delivery counts; with it off (the default once paired), they are left to HomePort.
+  marked `delivered` only when that delivery counts; with it off (the default once paired), they are left to HomePort;
+- if it sends `io.logbook.security.weakened.v1`, `by` is there for every change made through its own pages,
+  API or command line, and left out only for one it read from its configuration or made automatically.
 
 ## 12. Versions
 
-This is contract 1.0. The tags (`logbook/event/v1`, `logbook/key-rotation/v1`, `logbook/pairing/v1`) and the file name
-`events-v1.json` carry the wire version, 1. Within 1.x, HomePort may add shared types, codes and limits. A sender
-treats a code it doesn't know as the table of [section 4](#4-answers-and-what-a-sender-does) says ("anything else",
+This is contract 1.1. The tags (`logbook/event/v1`, `logbook/key-rotation/v1`, `logbook/pairing/v1`) and the file name
+`events-v1.json` carry the wire version, 1. Within 1.x, HomePort may add shared types, codes and limits, and this
+page may add advice ("should") and permissions ("may") for senders, but no new "must" for what a sender already does,
+except where a security fix needs one.
+A sender treats a code it doesn't know as the table of [section 4](#4-answers-and-what-a-sender-does) says ("anything else",
 or by its status). A new attribute, or a change to signing or parsing, is a new wire version. An existing type
 version never gains a member: a new shape is a new `v<n>` ([2.2](#22-attributes)). A type's `severity`, `subject`,
 `critical` and `delivered` rules are part of its version too: changing any of them, including adding an existing type
 to a sender's A/B lists or marking or unmarking it as a channel-change type, means a new `v<n>`.
+
+A sender that copies a newer vector file needs that minor's shared types in its parser before it runs the file's cases
+for them. The copy it already has stays valid.
+
+### Changes in 1.1
+
+Nothing a 1.0 sender or a 1.0 HomePort does becomes invalid. A HomePort on 1.0 takes the new type as one it doesn't
+know: stored, and raised as an alert.
+
+- After HomePort refuses a loss report for good, the sender should wait before the next one: 1 hour, doubling up to 24,
+  reset by what the refusal was for ([7.5](#75-losses)).
+- On Disconnect, the sender may treat its own final event as lost after about a minute and disconnect anyway
+  ([6.3](#63-revocation-and-ending)).
+- New shared type `io.logbook.security.weakened.v1` ([8.3](#83-iologbooksecurityweakenedv1)), the first shared type with
+  a `subject`: the setting's fixed name.
+- HomePort's notification that reaches a source's hourly limit says that further ones are held back
+  ([section 9](#9-what-homeport-shows-and-does)). Senders change nothing for it.
 
 ## 13. Open questions
 
@@ -1134,7 +1236,7 @@ This contract started as Rigging's design in [Rigging #39](https://github.com/jo
 **Changes of substance.** Rigging's later commits on #39 already carry some of these (the kind and namespace
 binding, the dedupe key, unknown types, heartbeat ids, token expiry); this list is against its first reviewed draft.
 
-1. The two shared types leave out `subject` (Rigging's draft used `rigging`), have no `link`, and have fixed
+1. The two shared types of 1.0 leave out `subject` (Rigging's draft used `rigging`), have no `link`, and have fixed
    severities.
 2. The kind is bound to the token's owner, and `type` to the kind or `logbook` ([2.2](#22-attributes), [5.1](#51-the-token)).
    A token without `logbook:write` gets HomePort's usual `403 auth.scope` rather than a `401`; senders treat it as a
