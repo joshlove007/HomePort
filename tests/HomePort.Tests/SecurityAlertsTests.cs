@@ -1877,6 +1877,153 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         }
     }
 
+    private SecurityAlert Filler(int i, bool urgent = true, bool always = false) =>
+        new(urgent ? SecurityEvent.ProtectionOff : SecurityEvent.NewDevice, $"Own place check {i}", "Synthetic", Now, $"own-place:{Guid.NewGuid():N}") { Always = always };
+
+    [Fact]
+    public async Task Alerts_no_switch_turns_off_have_places_of_their_own_up_to_a_limit()
+    {
+        await UseWebhookAsync();
+        // Not started: nothing leaves the queue.
+        using var sender = ActivatorUtilities.CreateInstance<SecurityAlertSender>(Factory.Services);
+        Assert.All(Enumerable.Range(0, SecurityAlertSender.Capacity), i => Assert.True(sender.TryQueue(Filler(i))));
+        Assert.False(sender.TryQueue(Filler(-1)));
+
+        // Full for the rest: those that aren't urgent leave some places for the urgent ones.
+        const int Ordinary = SecurityAlertSender.AlwaysCapacity - SecurityAlertSender.AlwaysReserved;
+        Assert.All(Enumerable.Range(0, Ordinary), i => Assert.True(sender.TryQueue(Filler(i, urgent: false, always: true))));
+        Assert.False(sender.TryQueue(Filler(-2, urgent: false, always: true)));
+        var urgent = Enumerable.Range(0, SecurityAlertSender.AlwaysReserved).Select(i => Filler(i, always: true)).ToList();
+        Assert.All(urgent, alert => Assert.True(sender.TryQueue(alert)));
+        // The same one again isn't queued twice.
+        Assert.True(sender.TryQueue(urgent[0]));
+        Assert.False(sender.TryQueue(Filler(-3, always: true)));
+
+        var (_, pending, heldBack) = sender.Checkpoint();
+        Assert.Equal(SecurityAlertSender.Capacity + SecurityAlertSender.AlwaysCapacity, pending.Count);
+        Assert.Equal(3, heldBack.Values.Sum());
+
+        // A restart keeps every one of them, and the limits.
+        using var restarted = ActivatorUtilities.CreateInstance<SecurityAlertSender>(Factory.Services);
+        restarted.Restore(pending, heldBack);
+        Assert.Equal(pending.Select(a => a.Id).Order(), restarted.Pending().Select(a => a.Id).Order());
+        Assert.Equal(heldBack, restarted.Checkpoint().HeldBack);
+        Assert.False(restarted.TryQueue(Filler(-4, always: true)));
+        Assert.False(restarted.TryQueue(Filler(-5)));
+    }
+
+    [Fact]
+    public void Restarts_in_a_row_with_more_alerts_each_time_never_pass_the_limit_or_lose_one()
+    {
+        using var data = new TempDirectory();
+        var path = Path.Combine(data.Path, SecurityAlertState.FileName);
+        var raised = 0;
+        new SecurityAlertState().Save(path);
+        for (var run = 0; run < 5; run++)
+        {
+            var saved = SecurityAlertState.Load(path)!;
+            using var sender = ActivatorUtilities.CreateInstance<SecurityAlertSender>(Factory.Services);
+            sender.Restore(saved.Pending, saved.HeldBack);
+
+            // Every alert that had a place has it again, and nothing was added in front of them.
+            var restored = sender.Checkpoint();
+            Assert.Equal(saved.Pending.Select(a => a.Id).Order(), restored.Pending.Select(a => a.Id).Order());
+            Assert.Equal(saved.HeldBack, restored.HeldBack);
+
+            // More than fits, of every sort, in another order each time.
+            for (var i = 0; i < 200; i++)
+            {
+                sender.TryQueue(Filler(i, urgent: (i + run) % 2 == 0, always: (i + run) % 3 == 0));
+                raised++;
+            }
+
+            var (_, pending, heldBack) = sender.Checkpoint();
+            Assert.InRange(pending.Count, SecurityAlertSender.Capacity, SecurityAlertSender.Capacity + SecurityAlertSender.AlwaysCapacity);
+            Assert.InRange(pending.Count(a => !a.Always), 1, SecurityAlertSender.Capacity);
+            Assert.Equal(raised, pending.Sum(a => a.Count) + heldBack.Values.Sum());
+            new SecurityAlertState { Pending = pending, HeldBack = heldBack }.Save(path);
+        }
+    }
+
+    [Fact]
+    public void Alerts_queued_before_a_full_state_is_restored_dont_take_it_over_the_limit()
+    {
+        const int Full = SecurityAlertSender.Capacity + SecurityAlertSender.AlwaysCapacity;
+        var saved = Enumerable.Range(0, Full).Select(i => Filler(i, always: i >= SecurityAlertSender.Capacity)).ToList();
+        using var sender = ActivatorUtilities.CreateInstance<SecurityAlertSender>(Factory.Services);
+        // One of the saved ones is already back under its own id (the Logbook does that), and two are new.
+        SecurityAlert[] early = [saved[0], Filler(-1), Filler(-2, always: true)];
+        Assert.All(early, alert => Assert.True(sender.TryQueue(alert)));
+
+        sender.Restore(saved, new Dictionary<SecurityEvent, int> { [SecurityEvent.NewDevice] = 3 });
+
+        // The two that no longer fit are counted with the rest, not lost, and nothing is there twice.
+        var (_, pending, heldBack) = sender.Checkpoint();
+        Assert.Equal(Full, pending.Count);
+        Assert.Equal(Full, pending.Select(a => a.Id).Distinct().Count());
+        Assert.All(early, alert => Assert.Contains(pending, a => a.Id == alert.Id));
+        Assert.Equal((3, 2), (heldBack[SecurityEvent.NewDevice], heldBack[SecurityEvent.ProtectionOff]));
+    }
+
+    [Fact]
+    public async Task A_full_state_saved_before_these_places_existed_is_restored_whole_and_its_summary_follows_once()
+    {
+        await UseWebhookAsync();
+        using var data = new TempDirectory();
+        var path = Path.Combine(data.Path, SecurityAlertState.FileName);
+        // As that version wrote it: 80 ordinary alerts, 20 urgent ones (some that no switch turns off), and 7 that didn't fit.
+        var alerts = Enumerable.Range(0, SecurityAlertSender.Capacity).Select(i => $$"""
+            {"event":{{(int)(i < 80 ? SecurityEvent.NewDevice : SecurityEvent.ProtectionOff)}},"title":"Saved {{i}}","text":"Synthetic","time":"2026-12-01T10:00:00Z",
+             "throttleKey":"saved:{{i}}","account":null,"address":null,"id":"{{Guid.NewGuid()}}","count":1,"privileged":false,"always":{{(i >= 90 ? "true" : "false")}},"subjects":[],"nameAgain":false}
+            """);
+        await File.WriteAllTextAsync(path, $$"""{"auditCursor":5,"admins":{},"adminNames":{},"gateOn":false,"tls":{},"pending":[{{string.Join(',', alerts)}}],"heldBack":{"NewDevice":7} }""", Ct);
+        var saved = SecurityAlertState.Load(path)!;
+        // Not started: nothing leaves the queue unless the test delivers it.
+        using var sender = ActivatorUtilities.CreateInstance<SecurityAlertSender>(Factory.Services);
+
+        sender.Restore(saved.Pending, saved.HeldBack);
+
+        Assert.Equal(SecurityAlertSender.Capacity, saved.Pending.Count);
+        Assert.Equal(saved.Pending.Select(a => a.Id).Order(), sender.Pending().Select(a => a.Id).Order());
+        Assert.Equal(7, sender.Checkpoint().HeldBack[SecurityEvent.NewDevice]);
+
+        // The 10 that no switch turns off use their own places now, so 11 of the others make room for the summary.
+        foreach (var alert in saved.Pending.Take(11))
+        {
+            await sender.DeliverAsync(alert, Ct);
+        }
+
+        Assert.Equal(7, Assert.Single(sender.Pending(), a => a.ThrottleKey == "held-back").Count);
+        Assert.Empty(sender.Checkpoint().HeldBack);
+    }
+
+    [Fact]
+    public async Task An_alert_no_switch_turns_off_gets_through_while_another_channel_is_stuck_with_a_full_queue()
+    {
+        var hang = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var smtp = new SelfService.FakeSmtpServer { Hang = hang.Task };
+        await UseWebhookAndMailAsync(smtp, "alerts-own-place");
+        using var sender = ActivatorUtilities.CreateInstance<SecurityAlertSender>(Factory.Services);
+        await sender.StartAsync(Ct);
+        try
+        {
+            Assert.All(Enumerable.Range(0, SecurityAlertSender.Capacity), i => Assert.True(sender.TryQueue(Filler(i))));
+            Assert.False(sender.TryQueue(Filler(-1)));
+            var alert = Filler(0, always: true) with { Title = $"Own place through {Guid.NewGuid():N}" };
+
+            Assert.True(sender.TryQueue(alert));
+
+            await NextRequestAsync(r => r.Text.Contains(alert.Title, StringComparison.Ordinal));
+            Assert.Contains(sender.Pending(), a => a.Id == alert.Id);
+        }
+        finally
+        {
+            smtp.Hang = null;
+            hang.SetResult();
+            await sender.StopAsync(Ct);
+        }
+    }
+
     [Fact]
     public async Task The_held_back_summary_goes_out_as_soon_as_pending_work_finishes()
     {
