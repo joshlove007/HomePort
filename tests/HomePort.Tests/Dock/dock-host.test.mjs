@@ -1072,6 +1072,38 @@ test('a forgotten app is left alone when the window or the network comes back, u
   same(loads.map(count => count()), [0, 1]);
 });
 
+test('the page keeps no room for a card whose app no longer knew HomePort last time, until it says hello', async () => {
+  const stored = new Map();
+  const visitWith = state => {
+    const surface = new FakeSurface('account.security');
+    surface.dataset.tabId = '7';
+    const host = pageWith({ stored, answers: { '/api/dock/7/known': () => knownAnswer(state) } }, surface);
+    host.appear();
+    return { surface, host, isAway: () => surface.attributes.has('data-dock-away') };
+  };
+
+  const first = visitWith('forgotten');
+  assert.equal(first.isAway(), false);
+  first.host.load(first.surface);
+  first.host.runAfter(4000);
+  await settle();
+  assert.equal(first.isAway(), true);
+
+  const next = visitWith('unknown');
+  assert.equal(next.isAway(), true);
+  next.host.receive(surfaceHello(), { source: next.surface.frame.contentWindow });
+  assert.equal(next.isAway(), false);
+  assert.equal(stored.size, 0);
+
+  // An app that only doesn't answer may be back next time.
+  const down = visitWith('unknown');
+  down.host.load(down.surface);
+  down.host.runAfter(4000);
+  await settle();
+  assert.equal(down.isAway(), false);
+  assert.equal(stored.size, 0);
+});
+
 test('any other answer, and one that comes after a hello, changes nothing', async () => {
   for (const state of ['known', 'unknown']) {
     const surface = new FakeSurface('account.security');

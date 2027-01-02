@@ -280,6 +280,7 @@
       return;
     }
     s.spoke = true;
+    setAway(pane, false);
     forgetTries(pane);
     forgetAsking(pane);
     // The app itself says it works. The server asks it too before it drops what it kept.
@@ -385,6 +386,31 @@
       // As above.
     }
   });
+  // An app that no longer knows HomePort has no card to keep room for. That's remembered as well, so from the next page on
+  // nothing jumps when it turns out again. Once the app says hello, the room is back.
+  const AWAY = 'hp-dock-away';
+  const setAway = (pane, isAway) => {
+    if (!REMEMBERED.includes(pane.dataset.dockSurface)) {
+      return;
+    }
+    pane.toggleAttribute('data-dock-away', isAway);
+    try {
+      if (isAway) {
+        localStorage.setItem(AWAY, '1');
+      } else {
+        localStorage.removeItem(AWAY);
+      }
+    } catch {
+      // As above.
+    }
+  };
+  const wasAway = pane => {
+    try {
+      return REMEMBERED.includes(pane.dataset.dockSurface) && localStorage.getItem(AWAY) !== null;
+    } catch {
+      return false;
+    }
+  };
   const expectDrawing = (pane, wait = DRAWN_MS) => {
     const s = state(pane);
     clearTimeout(s.drawing);
@@ -437,7 +463,12 @@
     // A tab or card that's drawn, and a frame that gets an address: from then on something should load.
     new MutationObserver(changes => {
       if (changes.some(change => change.addedNodes.length > 0)) {
-        hosts().filter(pane => !states.has(pane)).forEach(started);
+        hosts().filter(pane => !states.has(pane)).forEach(pane => {
+          if (wasAway(pane)) {
+            pane.toggleAttribute('data-dock-away', true);
+          }
+          started(pane);
+        });
       }
       changes.forEach(change => {
         const frame = change.type === 'attributes' && change.target instanceof HTMLIFrameElement ? change.target : null;
@@ -697,6 +728,7 @@
   const isForgotten = pane => refusal(pane) === 'forgotten';
   const setForgotten = pane => {
     pane.dataset.frameHint = 'forgotten';
+    setAway(pane, true);
     giveUp(pane);
     emit(pane, 'forgotten', {});
   };
