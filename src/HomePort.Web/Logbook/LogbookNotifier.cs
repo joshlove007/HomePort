@@ -329,7 +329,7 @@ internal sealed partial class LogbookNotifier(
         _ => kind,
     };
 
-    private static SecurityEvent EventOf(string kind) => kind == "ship" ? SecurityEvent.ShipAlert : SecurityEvent.RiggingAlert;
+    internal static SecurityEvent EventOf(string kind) => kind == "ship" ? SecurityEvent.ShipAlert : SecurityEvent.RiggingAlert;
 
     internal static string Install(string source) => source[(source.IndexOf("://", StringComparison.Ordinal) + 3)..][..8];
 

@@ -47,7 +47,10 @@ internal sealed record SecurityAlert(
     /// <summary>About an Admin or Co-Admin account: never capped or merged with others, and queued with the urgent ones.</summary>
     public bool Privileged { get; init; }
 
-    /// <summary>Raised whatever its event's switch says: the warning that alerts were switched off.</summary>
+    /// <summary>
+    /// Raised whatever its event's switch says, like the warning that alerts were switched off, and queued in places of its
+    /// own (<see cref="SecurityAlertSender.AlwaysCapacity"/>).
+    /// </summary>
     public bool Always { get; init; }
 
     /// <summary>The accounts (names, redacted) or addresses it's about, for summaries that merge several.</summary>
