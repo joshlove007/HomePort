@@ -19,6 +19,16 @@ public sealed partial class AdminDragTests
     }
 
     [Fact]
+    public void The_strips_and_lists_stay_where_they_are_when_a_finger_drags()
+    {
+        var css = File.ReadAllText(Path.Combine(Web, "wwwroot", "css", "admin.css"));
+
+        // MudBlazor sets both as inline styles when a touch starts, so only !important wins.
+        Assert.Matches(@"\n\.mud-drop-zone \{\s*position: relative !important;\s*\}", css);
+        Assert.Matches(@"\n\.mud-drop-item-preview-start \{\s*position: absolute !important;\s*\}", css);
+    }
+
+    [Fact]
     public void Every_list_marks_the_dragged_row_so_first_place_takes_the_drop()
     {
         var containers = Directory.EnumerateFiles(Web, "*.razor", SearchOption.AllDirectories)
@@ -37,7 +47,7 @@ public sealed partial class AdminDragTests
         var names = System.Text.Encoding.Unicode.GetString(File.ReadAllBytes(typeof(MudBlazor.MudDropContainer<>).Assembly.Location));
         var shifted = System.Text.Encoding.Unicode.GetString(File.ReadAllBytes(typeof(MudBlazor.MudDropContainer<>).Assembly.Location).AsSpan(1));
 
-        Assert.All(["mud-drop-container", "mud-drop-item-preview-start"], name =>
+        Assert.All(["mud-drop-container", "mud-drop-zone", "mud-drop-item-preview-start", "mud-dropitem-placeholder"], name =>
             Assert.True(names.Contains(name, StringComparison.Ordinal) || shifted.Contains(name, StringComparison.Ordinal), name));
     }
 

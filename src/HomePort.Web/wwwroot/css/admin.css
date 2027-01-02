@@ -409,3 +409,27 @@
     margin-right: 6px;
   }
 }
+
+/* When a finger starts a drag, MudBlazor takes the strips out of their place over the lists and into the page (inline
+   styles, and it never puts them back). Every list then slid down, each further than the one above it, and the drop
+   went to whatever had moved under the finger. So they stay where a mouse finds them. */
+.mud-drop-zone {
+  position: relative !important;
+}
+
+.mud-drop-item-preview-start {
+  position: absolute !important;
+}
+
+/* For a finger (js/admin-drag.js) the mark that shows where the row goes is a line without a height. On touch MudBlazor
+   draws it in the list the row came from, where its usual box would push the lists below away from the finger. */
+html[data-hp-touch] .mud-dropitem-placeholder {
+  height: 0;
+  padding: 0 !important;
+  border: 0 !important;
+  outline: 1px solid var(--mud-palette-primary);
+}
+
+html[data-hp-touch] .gap-2 > .mud-dropitem-placeholder {
+  margin-bottom: -8px;
+}
