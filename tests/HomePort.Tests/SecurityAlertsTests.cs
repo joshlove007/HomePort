@@ -1127,7 +1127,7 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         {
             refused = Enumerable.Range(0, SecurityAlertSender.Capacity + 50)
                 .Count(i => !sender.TryQueue(new SecurityAlert(SecurityEvent.NewDevice, $"Flood check {i}", "Synthetic", Now, $"flood-check:{i}")));
-            urgent = sender.TryQueue(new SecurityAlert(SecurityEvent.ProtectionOff, "Urgent flood check", "Synthetic", Now, "urgent-flood-check"));
+            urgent = sender.TryQueue(new SecurityAlert(SecurityEvent.AppPublic, "Urgent flood check", "Synthetic", Now, "urgent-flood-check"));
         }
         finally
         {
@@ -1896,7 +1896,7 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
             }
 
             Assert.False(sender.TryQueue(new SecurityAlert(SecurityEvent.NewDevice, "Bound check over", "Synthetic", Now, "bound-check-over")));
-            Assert.True(sender.TryQueue(new SecurityAlert(SecurityEvent.ProtectionOff, "Bound check urgent", "Synthetic", Now, "bound-check-urgent")));
+            Assert.True(sender.TryQueue(new SecurityAlert(SecurityEvent.AppPublic, "Bound check urgent", "Synthetic", Now, "bound-check-urgent")));
             Assert.Equal(1, sender.Checkpoint().HeldBack[SecurityEvent.NewDevice]);
         }
         finally
@@ -1907,8 +1907,12 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         }
     }
 
+    // An app made public is the urgent sort without places of its own.
     private SecurityAlert Filler(int i, bool urgent = true, bool always = false) =>
-        new(urgent ? SecurityEvent.ProtectionOff : SecurityEvent.NewDevice, $"Own place check {i}", "Synthetic", Now, $"own-place:{Guid.NewGuid():N}") { Always = always };
+        Filler(i, urgent ? SecurityEvent.AppPublic : SecurityEvent.NewDevice, always);
+
+    private SecurityAlert Filler(int i, SecurityEvent kind, bool always = false) =>
+        new(kind, $"Own place check {i}", "Synthetic", Now, $"own-place:{Guid.NewGuid():N}") { Always = always };
 
     [Fact]
     public async Task Alerts_no_switch_turns_off_have_places_of_their_own_up_to_a_limit()
@@ -1920,17 +1924,17 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         Assert.False(sender.TryQueue(Filler(-1)));
 
         // Full for the rest: those that aren't urgent leave some places for the urgent ones.
-        const int Ordinary = SecurityAlertSender.AlwaysCapacity - SecurityAlertSender.AlwaysReserved;
+        const int Ordinary = SecurityAlertSender.OwnCapacity - SecurityAlertSender.OwnReserved;
         Assert.All(Enumerable.Range(0, Ordinary), i => Assert.True(sender.TryQueue(Filler(i, urgent: false, always: true))));
         Assert.False(sender.TryQueue(Filler(-2, urgent: false, always: true)));
-        var urgent = Enumerable.Range(0, SecurityAlertSender.AlwaysReserved).Select(i => Filler(i, always: true)).ToList();
+        var urgent = Enumerable.Range(0, SecurityAlertSender.OwnReserved).Select(i => Filler(i, always: true)).ToList();
         Assert.All(urgent, alert => Assert.True(sender.TryQueue(alert)));
         // The same one again isn't queued twice.
         Assert.True(sender.TryQueue(urgent[0]));
         Assert.False(sender.TryQueue(Filler(-3, always: true)));
 
         var (_, pending, heldBack) = sender.Checkpoint();
-        Assert.Equal(SecurityAlertSender.Capacity + SecurityAlertSender.AlwaysCapacity, pending.Count);
+        Assert.Equal(SecurityAlertSender.Capacity + SecurityAlertSender.OwnCapacity, pending.Count);
         Assert.Equal(3, heldBack.Values.Sum());
 
         // A restart keeps every one of them, and the limits.
@@ -1940,6 +1944,58 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         Assert.Equal(heldBack, restarted.Checkpoint().HeldBack);
         Assert.False(restarted.TryQueue(Filler(-4, always: true)));
         Assert.False(restarted.TryQueue(Filler(-5)));
+    }
+
+    [Fact]
+    public void A_new_admin_has_a_place_when_everything_else_is_full_and_new_admins_leave_the_others_theirs()
+    {
+        using var sender = ActivatorUtilities.CreateInstance<SecurityAlertSender>(Factory.Services);
+        Assert.All(Enumerable.Range(0, SecurityAlertSender.OwnCapacity + SecurityAlertSender.Capacity), i => Assert.True(sender.TryQueue(Filler(i, SecurityEvent.ProtectionOff, always: i % 2 == 0))));
+        Assert.False(sender.TryQueue(Filler(-1, SecurityEvent.ProtectionOff, always: true)));
+        Assert.All(Enumerable.Range(0, SecurityAlertSender.NewAdminCapacity), i => Assert.True(sender.TryQueue(Filler(i, SecurityEvent.NewAdmin))));
+        Assert.False(sender.TryQueue(Filler(-2, SecurityEvent.NewAdmin)));
+
+        // A restart keeps them all, and the limits.
+        var (_, pending, heldBack) = sender.Checkpoint();
+        using var restarted = ActivatorUtilities.CreateInstance<SecurityAlertSender>(Factory.Services);
+        restarted.Restore(pending, heldBack);
+        Assert.Equal(pending.Select(a => a.Id).Order(), restarted.Pending().Select(a => a.Id).Order());
+        Assert.Equal((1, 1), (restarted.Checkpoint().HeldBack[SecurityEvent.ProtectionOff], restarted.Checkpoint().HeldBack[SecurityEvent.NewAdmin]));
+        Assert.False(restarted.TryQueue(Filler(-3, SecurityEvent.NewAdmin)));
+
+        // The other way round: as many new admins as fit don't take the places of the rest, also after a restart.
+        using var crowd = ActivatorUtilities.CreateInstance<SecurityAlertSender>(Factory.Services);
+        Assert.Equal(SecurityAlertSender.NewAdminCapacity + SecurityAlertSender.Capacity, Enumerable.Range(0, 200).Count(i => crowd.TryQueue(Filler(i, SecurityEvent.NewAdmin))));
+        using var after = ActivatorUtilities.CreateInstance<SecurityAlertSender>(Factory.Services);
+        after.Restore(crowd.Pending(), new Dictionary<SecurityEvent, int>());
+        Assert.All(Enumerable.Range(0, SecurityAlertSender.OwnCapacity), i => Assert.True(after.TryQueue(Filler(i, SecurityEvent.ProtectionOff))));
+    }
+
+    [Theory]
+    [InlineData(nameof(SecurityEvent.NewAdmin), true)]
+    [InlineData(nameof(SecurityEvent.ProtectionOff), true)]
+    [InlineData(nameof(SecurityEvent.BackupRestore), true)]
+    [InlineData(nameof(SecurityEvent.AppPublic), false)]
+    [InlineData(nameof(SecurityEvent.FailedSignIns), false)]
+    public void Alerts_about_gained_power_or_less_protection_fit_when_the_shared_places_are_full(string kind, bool fits)
+    {
+        using var sender = ActivatorUtilities.CreateInstance<SecurityAlertSender>(Factory.Services);
+        Assert.All(Enumerable.Range(0, SecurityAlertSender.Capacity), i => Assert.True(sender.TryQueue(Filler(i))));
+
+        Assert.Equal(fits, sender.TryQueue(Filler(-1, Enum.Parse<SecurityEvent>(kind)) with { Privileged = true }));
+    }
+
+    [Fact]
+    public void The_held_back_summary_never_takes_a_place_kept_for_others()
+    {
+        using var sender = ActivatorUtilities.CreateInstance<SecurityAlertSender>(Factory.Services);
+        sender.Restore(
+            [Filler(0, SecurityEvent.NewAdmin) with { ThrottleKey = "held-back" }, Filler(1, SecurityEvent.ProtectionOff) with { ThrottleKey = "held-back" }],
+            new Dictionary<SecurityEvent, int>());
+
+        Assert.Equal(SecurityAlertSender.Capacity - 2, Enumerable.Range(0, SecurityAlertSender.Capacity).Count(i => sender.TryQueue(Filler(i))));
+        Assert.All(Enumerable.Range(0, SecurityAlertSender.NewAdminCapacity), i => Assert.True(sender.TryQueue(Filler(i, SecurityEvent.NewAdmin))));
+        Assert.All(Enumerable.Range(0, SecurityAlertSender.OwnCapacity), i => Assert.True(sender.TryQueue(Filler(i, SecurityEvent.ProtectionOff))));
     }
 
     [Fact]
@@ -1963,13 +2019,15 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
             // More than fits, of every sort, in another order each time.
             for (var i = 0; i < 200; i++)
             {
-                sender.TryQueue(Filler(i, urgent: (i + run) % 2 == 0, always: (i + run) % 3 == 0));
+                var always = (i + run) % 3 == 0;
+                sender.TryQueue(i % 5 == 0 ? Filler(i, i % 2 == 0 ? SecurityEvent.NewAdmin : SecurityEvent.ProtectionOff, always && i % 2 == 1)
+                    : Filler(i, urgent: (i + run) % 2 == 0, always));
                 raised++;
             }
 
             var (_, pending, heldBack) = sender.Checkpoint();
-            Assert.InRange(pending.Count, SecurityAlertSender.Capacity, SecurityAlertSender.Capacity + SecurityAlertSender.AlwaysCapacity);
-            Assert.InRange(pending.Count(a => !a.Always), 1, SecurityAlertSender.Capacity);
+            Assert.InRange(pending.Count, SecurityAlertSender.Capacity, SecurityAlertSender.Capacity + SecurityAlertSender.OwnCapacity + SecurityAlertSender.NewAdminCapacity);
+            Assert.InRange(pending.Count(a => !a.Always && a.Event is SecurityEvent.AppPublic or SecurityEvent.NewDevice), 1, SecurityAlertSender.Capacity);
             Assert.Equal(raised, pending.Sum(a => a.Count) + heldBack.Values.Sum());
             new SecurityAlertState { Pending = pending, HeldBack = heldBack }.Save(path);
         }
@@ -1978,7 +2036,7 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
     [Fact]
     public void Alerts_queued_before_a_full_state_is_restored_dont_take_it_over_the_limit()
     {
-        const int Full = SecurityAlertSender.Capacity + SecurityAlertSender.AlwaysCapacity;
+        const int Full = SecurityAlertSender.Capacity + SecurityAlertSender.OwnCapacity;
         var saved = Enumerable.Range(0, Full).Select(i => Filler(i, always: i >= SecurityAlertSender.Capacity)).ToList();
         using var sender = ActivatorUtilities.CreateInstance<SecurityAlertSender>(Factory.Services);
         // One of the saved ones is already back under its own id (the Logbook does that), and two are new.
@@ -1992,7 +2050,7 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         Assert.Equal(Full, pending.Count);
         Assert.Equal(Full, pending.Select(a => a.Id).Distinct().Count());
         Assert.All(early, alert => Assert.Contains(pending, a => a.Id == alert.Id));
-        Assert.Equal((3, 2), (heldBack[SecurityEvent.NewDevice], heldBack[SecurityEvent.ProtectionOff]));
+        Assert.Equal((3, 2), (heldBack[SecurityEvent.NewDevice], heldBack[SecurityEvent.AppPublic]));
     }
 
     [Fact]
@@ -2017,11 +2075,8 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         Assert.Equal(saved.Pending.Select(a => a.Id).Order(), sender.Pending().Select(a => a.Id).Order());
         Assert.Equal(7, sender.Checkpoint().HeldBack[SecurityEvent.NewDevice]);
 
-        // The 10 that no switch turns off use their own places now, so 11 of the others make room for the summary.
-        foreach (var alert in saved.Pending.Take(11))
-        {
-            await sender.DeliverAsync(alert, Ct);
-        }
+        // The 20 urgent ones use their own places now, so one of the others makes room for the summary.
+        await sender.DeliverAsync(saved.Pending[0], Ct);
 
         Assert.Equal(7, Assert.Single(sender.Pending(), a => a.ThrottleKey == "held-back").Count);
         Assert.Empty(sender.Checkpoint().HeldBack);
@@ -2587,14 +2642,14 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         await UseWebhookAsync();
         // Not started: nothing leaves the queue unless the test delivers it.
         using var sender = ActivatorUtilities.CreateInstance<SecurityAlertSender>(Factory.Services);
-        var full = Enumerable.Range(0, SecurityAlertSender.Capacity)
+        var full = Enumerable.Range(0, SecurityAlertSender.OwnCapacity + SecurityAlertSender.Capacity)
             .Select(i => new SecurityAlert(SecurityEvent.ProtectionOff, $"Full queue check {i}", "Synthetic", Now, $"full-queue-check:{i}")).ToList();
         Assert.All(full, alert => Assert.True(sender.TryQueue(alert)));
         Assert.False(sender.TryQueue(new SecurityAlert(SecurityEvent.NewDevice, "Held device", "Synthetic", Now, "held-device")));
         Assert.False(sender.TryQueue(new SecurityAlert(SecurityEvent.BackupRestore, "Held restore", "Synthetic", Now, "held-restore")));
 
         // Room for ordinary alerts again: the summary goes in.
-        foreach (var alert in full.Take(SecurityAlertSender.Reserved + 1))
+        foreach (var alert in full.Skip(SecurityAlertSender.OwnCapacity).Take(SecurityAlertSender.Reserved + 1))
         {
             await sender.DeliverAsync(alert, Ct);
         }
