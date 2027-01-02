@@ -570,8 +570,8 @@ key.
 
 A sender's own "Disconnect" deletes its keys, its token and its queue, but first it releases any held A/B events without
 `delivered`, queues its own exception A event for the disconnect (or sends that one last, as the final event below,
-outside this paragraph's question to the admin), and sends every queued `critical` event, deleting only once HomePort
-has accepted or refused each of them for good. If HomePort doesn't take them within about a minute (no answer, or a
+which this paragraph's question to the admin needn't cover), and sends every queued `critical` event, deleting only once
+HomePort has accepted or refused each of them for good. If HomePort doesn't take them within about a minute (no answer, or a
 pause), the sender tells its admin that these critical events would never reach HomePort and disconnects only after the
 admin confirms. This and the final event below are the only ways a sender gives up a `critical` event other than a
 refusal for good. Last, before deleting its token, the sender revokes it with `DELETE /logbook/sources/me`
@@ -583,8 +583,8 @@ decided, so HomePort never hears of one that doesn't happen. It isn't held back 
 ([Who delivers an app's alerts](#who-delivers-an-apps-alerts)): it's sent at once, without `delivered` unless the
 sender's own delivery has already succeeded and counts. If HomePort hasn't taken it within about a minute of the first
 attempt to send it (or, when the sender is paused or inside a `Retry-After` and so can't try, of when it would have),
-the sender may treat it as lost and disconnect anyway. The admin isn't asked about this event, here or in the paragraph
-above. The sender then counts it as a loss and records that in its own audit log. Every other `critical` event still
+the sender may treat it as lost and disconnect anyway. The sender needn't ask its admin about this event, here or in
+the paragraph above. It then counts it as a loss and records that in its own audit log. Every other `critical` event still
 needs the admin's confirmation above.
 
 ## 7. Delivery
