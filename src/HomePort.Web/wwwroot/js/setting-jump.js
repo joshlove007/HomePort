@@ -1,9 +1,10 @@
 // A setting chosen in Ctrl+K (js/palette.js) opens its page with #find=<label>&in=<card's heading>. This finds it there:
 // the card is scrolled below the header and outlined for two seconds, and its heading gets the focus, so a screen reader says
-// where it is and nothing can be changed by accident. One that isn't there until something else is used (&how=press&by=Add app)
-// leads to that, with a line saying so; any other that isn't there now to its card, or the top of the page, and a line that
-// says that. Only words that are on the page are repeated in it, as anybody can write an address. Anything somebody does
-// themselves meanwhile ends it. Plain JavaScript, no build step.
+// where it is and nothing can be changed by accident. One that isn't there until something else is used leads to
+// that, with a line saying so; any other that isn't there now to its card, or the top of the page, and a line that says that.
+// What to use, and so what the line says, only comes from HomePort's own list (SettingsSearch). Only a button
+// that just opens something gets the focus; of one that does something, its heading does. Anything somebody does themselves
+// meanwhile ends it. Plain JavaScript, no build step.
 (() => {
   'use strict';
 
@@ -12,6 +13,7 @@
   }
 
   const patience = 5000;
+  const longest = 60000;
   const step = 100;
   const shownFor = 2000;
   let current = null;
@@ -24,7 +26,7 @@
     }
     const parts = new URLSearchParams(hash.slice(1));
     const [label, card] = [parts.get('find') ?? '', parts.get('in') ?? ''];
-    return label || card ? { label, card, how: parts.get('how') ?? '', by: parts.get('by') ?? '' } : null;
+    return label || card ? { label, card } : null;
   };
 
   const page = () => document.getElementById('hp-admin-main');
@@ -42,21 +44,40 @@
   const notes = {
     press: by => `This is in what \u201c${by}\u201d opens. Choose that to get to it.`,
     'press or edit': by => `This is in an editor. Choose \u201c${by}\u201d, or edit one in the list.`,
+    use: by => `This shows after you use \u201c${by}\u201d.`,
     unfold: by => `This is in \u201c${by}\u201d. Open that to see it.`,
     'turn on': by => `Turn on \u201c${by}\u201d to see this.`,
     choose: by => `Whether you see this depends on what\u2019s chosen for \u201c${by}\u201d.`,
   };
   const notThere = 'This isn\u2019t on the page at the moment.';
 
+  // HomePort's own list, read once it's needed: null until it's there, and empty when it can't be read.
+  let pages = null;
+  let reading = false;
+  const readList = () => {
+    if (reading) {
+      return;
+    }
+    reading = true;
+    const address = document.querySelector('template[data-hp-settings]')?.dataset.hpSettings;
+    (address ? fetch(address, { credentials: 'same-origin', headers: { Accept: 'application/json' } }) : Promise.reject(new Error('no list')))
+      .then(response => (response.ok ? response.json() : Promise.reject(new Error(String(response.status)))))
+      .then(body => { pages = body.pages; })
+      .catch(() => { pages = []; });
+  };
+  const listed = ({ path, label, card }) => pages?.find(one => one.href === path)?.settings.find(one => one.label === label && one.card === card);
+
   // What brings it up, by the name it has on the page.
-  const opener = ({ how, by }, titles) => {
+  const opener = (job, titles) => {
+    const { how, through: by } = listed(job) ?? {};
     if (!by || !Object.hasOwn(notes, how)) {
       return null;
     }
     const name = element => element.getAttribute('aria-label') ?? plain(element);
     const press = how.startsWith('press');
+    const button = press || how === 'use';
     const field = how === 'unfold' ? [...page().querySelectorAll('.mud-expand-panel-header')].find(element => name(element).startsWith(by))
-      : [...page().querySelectorAll(press ? 'button' : 'label, legend, [role="radiogroup"]')].find(element => name(element) === by);
+      : [...page().querySelectorAll(button ? 'button' : 'label, legend, [role="radiogroup"]')].find(element => name(element) === by);
     return field ? { field, heading: headingOf(field, titles) ?? undefined, note: notes[how](by), button: press } : null;
   };
 
@@ -66,7 +87,11 @@
       return {};
     }
     const found = locate(job, main);
-    return found.field || (found.heading && !job.label) ? found : opener(job, [...main.querySelectorAll('h1, h2, h3')]) ?? { ...found, missing: true };
+    if (found.field || (found.heading && !job.label)) {
+      return found;
+    }
+    readList();
+    return opener(job, [...main.querySelectorAll('h1, h2, h3')]) ?? { ...found, missing: true };
   };
 
   const locate = ({ label, card }, main) => {
@@ -214,7 +239,8 @@
       // The page put the focus on its title after all.
       focus(job);
     }
-    if (Date.now() > job.until) {
+    // Not while the list is still on its way, for up to a minute.
+    if (Date.now() > (job.missing && !pages ? job.started + longest : job.until)) {
       if (!job.shown) {
         top(job);
       }
@@ -225,10 +251,15 @@
     }
   };
 
-  const start = (target, path, wait) => {
+  const start = (target, path) => {
     stop();
     say(null);
-    const job = { ...target, path, from: location.pathname, until: Date.now() + wait };
+    if (pages?.length === 0) {
+      // It couldn't be read last time.
+      pages = null;
+      reading = false;
+    }
+    const job = { ...target, path, from: location.pathname, started: Date.now(), until: Date.now() + longest };
     current = job;
     job.timer = setInterval(() => look(job), step);
     look(job);
@@ -259,13 +290,13 @@
       event.preventDefault();
     }
     // After the switcher has closed and put the focus back. The question about unsaved changes can take a while.
-    setTimeout(() => start(target, link.pathname, 60000));
+    setTimeout(() => start(target, link.pathname));
   }, true);
 
   const arrive = () => {
     const target = wanted(location.hash);
     if (target) {
-      start(target, location.pathname, 60000);
+      start(target, location.pathname);
     }
   };
   window.HomePortSettingJump = { arrive, stop };

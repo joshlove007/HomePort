@@ -138,7 +138,7 @@
 /admin/gate/try		From the IP address
 /admin/gate/try		Page
 /admin/gate/try		Person
-/admin/gate/try	Header rules		admins	press	Try it
+/admin/gate/try	Header rules		admins	use	Try it
 /admin/homepage	Custom certificate authority					root CA TLS SSL TLS
 /admin/homepage	Integrations and API keys		admins
 /admin/homepage	Integrations and API keys	Searches a day	admins
@@ -671,7 +671,7 @@
 /admin/plugins/shuckstop	Drives to watch	WD Elements
 /admin/plugins/shuckstop	Drives to watch	WD My Book
 /admin/plugins/shuckstop	Drives to watch	WD easystore
-/admin/plugins/shuckstop	Last check		admins	press	Check now
+/admin/plugins/shuckstop	Last check		admins	use	Check now
 /admin/plugins/speedtest		Minimum group
 /admin/plugins/speedtest		Turn on the speed test
 /admin/plugins/speedtest	Recent results	

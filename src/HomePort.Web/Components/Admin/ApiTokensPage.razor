@@ -13,7 +13,7 @@
 <AdminPageShell Title="API tokens" Wide="true" Docs="api-tokens.md"
                 Description="Tokens for scripts and AI agents that call HomePort's APIs. Each one does only what its scopes allow and stops working on its end date, unless you let a service token never expire.">
 <Actions>
-    <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.SmartToy" OnClick="OpenAgentForm" Disabled="_showForm" id="hp-token-agent">For an AI agent</MudButton>
+    <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.SmartToy" OnClick="OpenAgentForm" Disabled="_showForm">For an AI agent</MudButton>
     <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="OpenForm" Disabled="_showForm">New token</MudButton>
 </Actions>
 <Help>
@@ -116,7 +116,7 @@
                                  HelperText="@ExpiryHint" />
                 @if (CanNeverExpire)
                 {
-                    <MudCheckBox T="bool" @bind-Value="_never" Dense="true" Color="Color.Primary" id="hp-token-never">
+                    <MudCheckBox T="bool" @bind-Value="_never" Dense="true" Color="Color.Primary">
                         <span class="hp-choice-name">Never expires</span>
                         <span class="hp-choice-hint">For a service that runs for good. Limit it below to the networks it's used from; it can't have Apply without approval.</span>
                     </MudCheckBox>

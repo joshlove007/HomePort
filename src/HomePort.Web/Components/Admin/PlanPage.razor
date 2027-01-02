@@ -206,13 +206,13 @@ else
                     <MudText Class="mb-2">All or nothing: if any step fails, none apply. There's no automatic undo; the audit log records each change.</MudText>
                     <MudCheckBox T="bool" @bind-Value="_confirmed" Color="Color.Primary" Label="I checked these changes" />
                     <MudButton Variant="Variant.Filled" Color="@(High ? Color.Error : Color.Primary)" Class="mt-2" OnClick="ApproveAsync"
-                               Disabled="@(_busy || !CanApprove)" id="hp-plan-approve">@ApplyWords</MudButton>
+                               Disabled="@(_busy || !CanApprove)">@ApplyWords</MudButton>
                 }
 
                 <div class="hp-plan-reject">
                     <MudTextField T="string" @bind-Value="_reason" Label="Reason for the agent (optional)" MaxLength="@PlansAdmin.ReasonLimit"
                                   HelperText="Say what to change, or ask it to split the plan." />
-                    <MudButton Variant="Variant.Outlined" OnClick="RejectAsync" Disabled="_busy" id="hp-plan-reject">Reject</MudButton>
+                    <MudButton Variant="Variant.Outlined" OnClick="RejectAsync" Disabled="_busy">Reject</MudButton>
                 </div>
             </section>
         }
