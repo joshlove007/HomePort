@@ -193,9 +193,11 @@ public sealed class AdminPageRefreshTests : IClassFixture<HomePortFactory>
         var stays = await _factory.AddUserAsync("refresh-stays", GroupLevels.User);
         await using var open = await OpenAsync<PeoplePage>("refresh-people");
         var shown = 0;
+        IDialogReference? last = null;
         open.Services.GetRequiredService<IDialogService>().DialogInstanceAddedAsync += dialog =>
         {
             shown++;
+            last = dialog;
             dialog.RenderCompleteTaskCompletionSource.TrySetResult(true);
             return Task.CompletedTask;
         };
@@ -207,6 +209,7 @@ public sealed class AdminPageRefreshTests : IClassFixture<HomePortFactory>
 
         await open.RunAsync(page => page.FollowAsync(stays.Id));
         Assert.Equal(1, shown);
+        last!.Dismiss(DialogResult.Cancel());
 
         // A second link while the first one's list is still being read: only the last one's person.
         await open.RunAsync(page =>
@@ -215,6 +218,30 @@ public sealed class AdminPageRefreshTests : IClassFixture<HomePortFactory>
             return page.FollowAsync(open.User.Id);
         });
         Assert.Equal(2, shown);
+    }
+
+    /// <summary>A double-click is two clicks, and the second comes when the first one's window is there but not drawn yet.</summary>
+    [Fact]
+    public async Task Clicking_a_person_twice_opens_one_editor()
+    {
+        var one = await _factory.AddUserAsync("refresh-twice", GroupLevels.User);
+        var other = await _factory.AddUserAsync("refresh-other", GroupLevels.User);
+        await using var open = await OpenAsync<PeoplePage>("refresh-clicks");
+        var shown = new List<IDialogReference>();
+        open.Services.GetRequiredService<IDialogService>().DialogInstanceAddedAsync += dialog =>
+        {
+            shown.Add(dialog);
+            dialog.RenderCompleteTaskCompletionSource.TrySetResult(true);
+            return Task.CompletedTask;
+        };
+
+        await open.RunAsync(page => page.ClickAsync(one.Id));
+        await open.RunAsync(page => page.ClickAsync(one.Id));
+        Assert.Single(shown);
+
+        // Somebody else clicked right after: theirs, as with SHIP's window.
+        await open.RunAsync(page => page.ClickAsync(other.Id));
+        Assert.Equal(2, shown.Count);
     }
 
     [Theory]
@@ -256,14 +283,17 @@ public sealed class AdminPageRefreshTests : IClassFixture<HomePortFactory>
         {
             await using var open = await OpenAsync<T>($"refresh-rights-{name}", level);
             var shown = 0;
+            IDialogReference? last = null;
             open.Services.GetRequiredService<IDialogService>().DialogInstanceAddedAsync += dialog =>
             {
                 shown++;
+                last = dialog;
                 dialog.RenderCompleteTaskCompletionSource.TrySetResult(true);
                 return Task.CompletedTask;
             };
             await open.RunAsync(follow);
             Assert.Equal(1, shown);
+            last!.Dismiss(DialogResult.Cancel());
             var before = reads(open.Page);
             await _factory.UpdateAsync(db => db.Users.Where(u => u.Id == open.User.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.GroupId, becomes), Ct));
 

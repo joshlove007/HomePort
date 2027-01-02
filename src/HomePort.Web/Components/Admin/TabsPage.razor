@@ -481,7 +481,7 @@ else
     private async Task OpenDialogAsync(Tab tab, bool isNew, HomePort.Web.Dock.PendingDock? returning = null, bool pairAgain = false)
     {
         var address = new AppAddressState();
-        var parameters = new DialogParameters<TabDialog>
+        var parameters = new EditorParameters<TabDialog>(isNew ? null : tab.Id)
         {
             { d => d.Tab, tab },
             { d => d.IsNew, isNew },

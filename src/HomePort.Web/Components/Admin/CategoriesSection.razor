@@ -146,7 +146,7 @@ else
 
     private async Task OpenDialogAsync(Category? category)
     {
-        var parameters = new DialogParameters<NameIconDialog>
+        var parameters = new EditorParameters<NameIconDialog>(category?.Id)
         {
             { d => d.Name, category?.Name ?? string.Empty },
             { d => d.Image, category?.Image },

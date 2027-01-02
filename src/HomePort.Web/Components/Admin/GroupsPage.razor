@@ -308,7 +308,7 @@ else
 
     private async Task OpenDialogAsync(Group? group)
     {
-        var parameters = new DialogParameters<NameIconDialog>
+        var parameters = new EditorParameters<NameIconDialog>(group?.Id)
         {
             { d => d.Name, group?.Name ?? string.Empty },
             { d => d.Image, group?.Image },
