@@ -534,6 +534,37 @@ public sealed class ConfigCompatTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
+    public async Task Single_sign_on_keys_say_who_gets_admin_rights_first_and_keep_what_waits_waiting()
+    {
+        using var factory = new HomePortFactory();
+        using var client = await Confirmed.ClientAsync(factory, await factory.AddUserAsync(Unique("admin"), GroupLevels.Admin));
+        await factory.UpdateAsync(async db =>
+        {
+            db.Settings.Add(new SettingsSection { Name = "oidc", Json = """{"enabled":true,"updateGroupsOnLogin":true,"groupMappings":{"family":3}}""" });
+            db.Settings.Add(new SettingsSection { Name = "oidc.entra", Json = """{"enabled":true,"tenantId":"00000000-0000-0000-0000-000000000001","clientId":"synthetic","heldGroups":["Crew"]}""" });
+            await db.SaveChangesAsync(Cancel);
+        });
+
+        // Another way to write what waits: nobody gets anything by it, so nothing is asked.
+        (await PutAsync(client, "/api/v2/config", new { oidcGroupMappings = """{"family":3,"/Crew":0}""" })).AssertSuccess("Config items updated");
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var provider = await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetAsync<OidcProviderSettings>("oidc.entra", Cancel);
+            Assert.Equal(["Crew", "/Crew"], provider.HeldGroups!);
+        }
+
+        var mappings = """{"family":3,"/Crew":0,"Bosses":0}""";
+        var refused = await PutAsync(client, "/api/v2/config", new { oidcGroupMappings = mappings });
+        Assert.Equal(HttpStatusCode.Conflict, refused.Status);
+        Assert.Contains("everyone in \"Bosses\" becomes an Admin", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("giveAdminRights: true", refused.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("Bosses", (await GetAsync(client, "/api/v2/config/oidcGroupMappings")).Data.GetString()!, StringComparison.Ordinal);
+
+        (await PutAsync(client, "/api/v2/config", new { oidcGroupMappings = mappings, giveAdminRights = true })).AssertSuccess("Config items updated");
+        Assert.Contains("Bosses", (await GetAsync(client, "/api/v2/config/oidcGroupMappings")).Data.GetString()!, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task With_two_rows_for_a_widget_the_one_the_homepage_shows_is_read_and_written()
     {
         using var factory = new HomePortFactory();

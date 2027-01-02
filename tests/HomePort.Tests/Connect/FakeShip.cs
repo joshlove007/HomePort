@@ -51,6 +51,9 @@ internal sealed class FakeShip : HttpMessageHandler, IAsyncDisposable
     /// <summary>Changes a good answer.</summary>
     public Action<Dictionary<string, object?>>? Change { get; set; }
 
+    /// <summary>Changes the text of it, for what JSON written properly can't say.</summary>
+    public Func<string, string>? Rewrite { get; set; }
+
     /// <summary>The bodies of exchanges with a code, as they arrived.</summary>
     public List<string> Exchanges { get; } = [];
 
@@ -161,7 +164,8 @@ internal sealed class FakeShip : HttpMessageHandler, IAsyncDisposable
             throw new HttpRequestException("The connection broke.");
         }
 
-        var content = new StringContent(JsonSerializer.Serialize(answer), Encoding.UTF8);
+        var json = JsonSerializer.Serialize(answer);
+        var content = new StringContent(Rewrite?.Invoke(json) ?? json, Encoding.UTF8);
         content.Headers.Remove("Content-Type");
         content.Headers.TryAddWithoutValidation("Content-Type", ContentType);
         return new(HttpStatusCode.OK) { Content = content };

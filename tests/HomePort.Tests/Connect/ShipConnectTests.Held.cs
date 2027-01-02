@@ -170,7 +170,7 @@ public sealed partial class ShipConnectTests
     private static OidcPreset Ship => OidcPresets.Find(OidcPresets.Ship)!;
 
     private Task<RightsQuestion?> AskAsync(OidcProviderSettings form) =>
-        OidcAdminRights.QuestionAsync(_app.Scopes, now => now.With(OidcPresets.Ship, OidcAdminRights.AsSaved(Ship, now.GetProvider(OidcPresets.Ship), form)), Ct);
+        OidcAdminRights.QuestionAsync(_app.Scopes, now => now.With(OidcPresets.Ship, OidcAdminRights.AsSaved(Ship, now.GetProvider(OidcPresets.Ship), form, now.Global)), Ct);
 
     private Task<string?> SaveFormAsync(Admin admin, OidcProviderSettings form, RightsQuestion? agreed) =>
         OidcAdminActions.SaveProviderAsync(_app.Scopes, admin.User, OidcPresets.Ship, FormSnapshot.Copy(form), "another-secret", Confirmed.Passed, Ct, agreed: agreed);
@@ -205,9 +205,9 @@ public sealed partial class ShipConnectTests
         Assert.Contains("\"Crew\"", question!.Text, StringComparison.Ordinal);
         Assert.Equal([new(OidcPresets.Ship, "Crew", level)], question.LetGo);
 
-        // Nobody was asked, or about another group: it stays.
+        // About another group, or nobody was asked: it stays.
+        Assert.Equal(OidcAdminActions.HeldChanged, await SaveFormAsync(admin, form, question with { LetGo = [new(OidcPresets.Ship, "Others", level)] }));
         Assert.Null(await SaveFormAsync(admin, form, null));
-        Assert.Null(await SaveFormAsync(admin, form, question with { LetGo = [new(OidcPresets.Ship, "Others", level)] }));
         Assert.Equal(("other-client", "Crew"), ((await ProviderAsync()).ClientId, Assert.Single((await ProviderAsync()).HeldGroups!)));
 
         // What was asked is about the settings as they are now.
@@ -356,6 +356,97 @@ public sealed partial class ShipConnectTests
         Assert.Null(await HeldMappings.LetGoAsync(_app.Scopes, admin.User, OidcPresets.Ship, again, Confirmed.Passed, Ct));
     }
 
+    private Task<RightsQuestion?> AskSharedAsync(OidcSettings form) =>
+        OidcAdminRights.QuestionAsync(_app.Scopes, now => OidcAdminRights.WithShared(now, OidcAdminActions.SharedAsSaved(now.Global, form, null)), Ct);
+
+    private Task<string?> SaveSharedAsync(Admin admin, OidcSettings form, RightsQuestion? agreed) =>
+        OidcAdminActions.SaveGlobalAsync(_app.Scopes, admin.User, FormSnapshot.Copy(form), null, Confirmed.Passed, Ct, agreed);
+
+    [Theory]
+    [InlineData("shared")]
+    [InlineData("provider")]
+    public async Task A_save_that_asked_nothing_asks_when_a_mapping_was_let_go_meanwhile(string where)
+    {
+        var admin = await ConnectedWithLeftoversAsync();
+        await UpdatesOffAsync();
+        var (shared, form) = (FormSnapshot.Copy((await ConfigAsync()).Global), FormSnapshot.Copy(await ProviderAsync()));
+        shared.UpdateGroupsOnLogin = true;
+        form.UpdateGroupsOnLogin = OidcProviderSettings.UpdateOn;
+        Task<RightsQuestion?> AskNowAsync() => where == "shared" ? AskSharedAsync(shared) : AskAsync(form);
+        Task<string?> SaveAsync(RightsQuestion? agreed) => where == "shared" ? SaveSharedAsync(admin, shared, agreed) : SaveFormAsync(admin, form, agreed);
+        // It waits, so nobody gets anything.
+        Assert.Null(await AskNowAsync());
+        // While the box to confirm it's them is open, another Admin lets it go.
+        _app.Writes.Before = async () =>
+        {
+            _app.Writes.Before = null;
+            await ChangeAsync(p => (p.HeldGroups, p.HeldFor) = ([], null));
+        };
+
+        Assert.Equal(OidcAdminActions.HeldChanged, await SaveAsync(null));
+
+        var (config, provider) = (await ConfigAsync(), await ProviderAsync());
+        Assert.False(provider.ShouldUpdateGroups(config.Global));
+        var asked = (await AskNowAsync())!;
+        Assert.Contains("everyone in \"Crew\" becomes an Admin", asked.Text, StringComparison.Ordinal);
+        Assert.Null(await SaveAsync(asked));
+    }
+
+    [Fact]
+    public async Task A_save_that_asked_nothing_while_following_ship_asks_when_that_stopped_meanwhile()
+    {
+        var admin = await ConnectedWithLeftoversAsync();
+        await ChangeAsync(p => (p.HeldGroups, p.HeldFor) = ([], null));
+        await FollowAsync(true);
+        var shared = FormSnapshot.Copy((await ConfigAsync()).Global);
+        shared.GroupMappings = new(shared.GroupMappings!) { ["Visitors"] = GroupLevels.Admin };
+        Assert.Null(await AskSharedAsync(shared));
+        _app.Writes.Before = async () =>
+        {
+            _app.Writes.Before = null;
+            await FollowAsync(false);
+        };
+
+        Assert.Equal(OidcAdminActions.HeldChanged, await SaveSharedAsync(admin, shared, null));
+        Assert.Contains("\"Visitors\"", (await AskSharedAsync(shared))!.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Stopping_to_follow_ship_asks_about_what_counts_from_then_on()
+    {
+        var admin = await ConnectedWithLeftoversAsync();
+        await FollowAsync(true);
+        // Held: nothing to ask.
+        Assert.Null(await AfterFollowingAsync());
+        await ChangeAsync(p => (p.HeldGroups, p.HeldFor) = ([], null));
+        var asked = (await AfterFollowingAsync())!;
+        Assert.Contains("\"Crew\"", asked.Text, StringComparison.Ordinal);
+
+        Assert.Equal(OidcAdminActions.HeldChanged, (await StopAsync(null))?.Message);
+        await MapAsync("Visitors", GroupLevels.Admin);
+        Assert.Equal(OidcAdminActions.HeldChanged, (await StopAsync(asked))?.Message);
+        // Only the confirmation is left then, which this session can't give while HomePort follows SHIP.
+        Assert.Equal("stepup.needs-2fa", (await StopAsync(await AfterFollowingAsync()))?.Code);
+
+        Task<RightsQuestion?> AfterFollowingAsync() => _app.WithDbAsync(db => OidcAdminRights.AfterFollowingAsync(db, new SettingsStore(db, TimeProvider.System), Ct));
+
+        async Task<AdminError?> StopAsync(RightsQuestion? agreed)
+        {
+            await using var scope = _app.App.Services.CreateAsyncScope();
+            return await AdminWrite.RunAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), () => ShipSwitch.TurnOffAsync(
+                scope.ServiceProvider, admin.User, scope.ServiceProvider.GetRequiredService<TimeProvider>(), null, new HashSet<int>(), null, Ct, agreed), Ct);
+        }
+    }
+
+    private async Task FollowAsync(bool on)
+    {
+        await using var scope = _app.App.Services.CreateAsyncScope();
+        var store = scope.ServiceProvider.GetRequiredService<SettingsStore>();
+        var settings = await store.GetAsync<ShipDirectorySettings>(ShipDirectorySettings.Section, Ct);
+        settings.On = on;
+        await store.SaveAsync(ShipDirectorySettings.Section, settings, Ct);
+    }
+
     [Fact]
     public async Task Group_updates_switched_on_later_let_nothing_go()
     {
@@ -379,6 +470,75 @@ public sealed partial class ShipConnectTests
         Assert.Contains("\"Crew\"", (await AskAsync(form))!.Text, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("/Crew", true)]
+    [InlineData(" crew ", true)]
+    [InlineData("EXAMPLE\\Crew", true)]
+    [InlineData("crew@example.test", true)]
+    [InlineData("staff/Crew", true)]
+    [InlineData("Crewmates", false)]
+    [InlineData("Crew/Night", false)]
+    public async Task Another_spelling_of_a_held_mapping_waits_too(string spelling, bool held)
+    {
+        foreach (var shared in new[] { true, false })
+        {
+            var admin = await ConnectedWithLeftoversAsync();
+            await RenamedAsync(admin, spelling, shared);
+
+            var provider = await ProviderAsync();
+            var table = provider.MappingTable((await ConfigAsync()).Global);
+            Assert.False(table.ContainsKey("Crew") && !provider.Holds("Crew"));
+            Assert.Equal(held, provider.Holds(spelling.Trim()));
+            // By the rule sign-in uses: what Crew's people are sent gives nobody a level.
+            Assert.All(SentForCrew,
+                sent => Assert.True(GroupMapper.Find(table, sent) is not { } found || provider.Holds(found.Key) || found.Key == "Family"));
+            await ResetShipAsync();
+        }
+    }
+
+    private static readonly string[] SentForCrew = ["Crew", "/Crew", "EXAMPLE\\Crew", "crew@example.test", "staff/Crew"];
+
+    /// <summary>An Admin writes the mapping another way, in the shared mappings or the provider's own.</summary>
+    private async Task RenamedAsync(Admin admin, string spelling, bool shared)
+    {
+        var mappings = new Dictionary<string, int> { [spelling] = GroupLevels.Admin, ["Family"] = GroupLevels.PowerUser };
+        if (shared)
+        {
+            var settings = FormSnapshot.Copy((await ConfigAsync()).Global);
+            settings.GroupMappings = mappings;
+            Assert.Null(await SaveSharedAsync(admin, settings, await AskSharedAsync(settings)));
+            return;
+        }
+
+        var form = FormSnapshot.Copy(await ProviderAsync());
+        form.GroupMappings = mappings;
+        // A yes to the ordinary question isn't one for it.
+        Assert.Null(await SaveFormAsync(admin, form, await AskAsync(form)));
+    }
+
+    private async Task ResetShipAsync()
+    {
+        await StartOverAsync();
+        await _app.WithDbAsync(db => db.AuditLog.ExecuteDeleteAsync(Ct));
+    }
+
+    [Fact]
+    public async Task Another_spelling_is_let_go_by_the_yes_that_names_it()
+    {
+        var admin = await ConnectedWithLeftoversAsync();
+        var form = FormSnapshot.Copy(await ProviderAsync());
+        form.GroupMappings = new() { ["Crew"] = GroupLevels.Admin, ["/Crew"] = GroupLevels.CoAdmin };
+        Assert.Null(await SaveFormAsync(admin, form, await AskAsync(form)));
+        Assert.Equal(["Crew", "/Crew"], (await ProviderAsync()).HeldGroups!);
+        Assert.Contains(await _app.WithDbAsync(db => db.AuditLog.Where(a => a.Action == OidcAdminActions.AdminGroupsAction).ToListAsync(Ct)), a => a.Detail!.Contains("/Crew", StringComparison.Ordinal));
+
+        form = await FormElsewhereAsync();
+        var asked = (await AskAsync(form))!;
+        Assert.Equal(["/Crew", "Crew"], asked.LetGo.Select(m => m.Group).Order(StringComparer.Ordinal));
+        Assert.Null(await SaveFormAsync(admin, form, asked));
+        Assert.Empty((await ProviderAsync()).HeldGroups!);
+    }
+
     [Fact]
     public async Task A_form_from_before_other_changes_isnt_refused_for_what_the_save_puts_right_itself()
     {
@@ -389,7 +549,7 @@ public sealed partial class ShipConnectTests
         // User attributes has a page of its own, and its save doesn't touch this form.
         await ChangeAsync(p => p.Attributes = new() { Email = "mail" });
 
-        var asked = await OidcAdminRights.QuestionAsync(_app.Scopes, now => now.With(OidcPresets.Ship, OidcAdminRights.AsSaved(Ship, now.GetProvider(OidcPresets.Ship), form, loaded)), Ct);
+        var asked = await OidcAdminRights.QuestionAsync(_app.Scopes, now => now.With(OidcPresets.Ship, OidcAdminRights.AsSaved(Ship, now.GetProvider(OidcPresets.Ship), form, now.Global, loaded)), Ct);
 
         Assert.Null(await OidcAdminActions.SaveProviderAsync(_app.Scopes, admin.User, OidcPresets.Ship, form, "another-secret", Confirmed.Passed, Ct, loaded: loaded, agreed: asked));
         Assert.Empty((await ProviderAsync()).HeldGroups!);

@@ -187,7 +187,8 @@ It needs https on both sides, two names under one domain of your own (`home.exam
 HomePort open at its public address. HomePort connects to one SHIP at a time. Nobody becomes an Admin or Co-Admin by
 connecting: group mappings that would do that are held back. HomePort shows each one with the people in the group, on the
 result page, under Groups and on the SHIP and single sign-on pages, and it counts only once you tick it and choose **Allow**.
-Changing the mapping or saving the provider doesn't let it go. Until then it gives nobody its level, and whoever is an
+Changing the mapping or saving the provider doesn't let it go, and a new mapping for the same group written another way
+(`/Crew` next to `Crew`) is held back too. Until then it gives nobody its level, and whoever is an
 Admin or Co-Admin already stays what they are. HomePort needs SHIP's people for that list, so connect with **People and
 groups**. Your other ways to sign in stay as they are.
 
@@ -208,7 +209,9 @@ there.
 The approval holds for 2 minutes and works once. HomePort's server must be able to open SHIP's address. When another
 SHIP answers, when SHIP's answer doesn't match what HomePort asked for, or when SHIP says the approval was used before,
 HomePort connects nothing, docking included. Start again then. A SHIP tab you had before stays. The first and the last
-also raise a security alert. After any other problem with sign-in, docking goes on.
+also raise a security alert. An answer HomePort can't read in full counts as one that doesn't match. After another refusal,
+or an answer that got lost, docking goes on. If HomePort itself fails
+before it's done with SHIP's answer, it stops too and adds no tab. It says so, and you can connect again right away.
 If HomePort's public address changes in between, SHIP's admin has to allow it again. When signing in with SHIP works
 already, HomePort keeps it as it is, unless you ask for a new one. A new one means a new secret in SHIP, so the old one stops. If that goes wrong halfway, signing in with SHIP may
 stop until you connect again. Other ways to sign in aren't affected.
@@ -420,6 +423,8 @@ HomePort manages its own people again, and HomePort passwords work again. Choose
 - **Keep everyone as they are now.** Accounts that came from SHIP have no password, so they keep signing in with SHIP.
 - **Put back as before.** Levels, names and accounts go back to what they were, and accounts that came from SHIP are
   disabled. The page lists all of it first. People SHIP disabled stay disabled unless you tick them.
+
+Single sign-on's own group mappings count again from then on. When they give people admin rights, HomePort says who and asks first.
 
 If you turn it on again, whoever was blocked only by "Put back as before" is listed separately, with one button that ticks
 them all.
@@ -760,6 +765,7 @@ The page lists what's in each group. In more detail:
   last and which hosts people may return to. Where the sign-in page's links lead (**Forgot password**, **Forgot username**,
   **Create account**) asks too, and only an Admin may change it; what the page says doesn't ask. `PUT /api/v2/config`
   with a session asks for the same as `current_password` or `code`, and for every key but the portal's and the homepage's.
+  When a single sign-on key gives people admin rights, it says who and wants `giveAdminRights: true` with it.
 - **Admin › App sign-on** for Jellyfin and Seerr, which get people's passwords when they sign in.
 - **Where things go that people type or send**: a new gate app, another host or address for one (also through its tab's app
   address, an import of gate rules and an agent's plan), passing the Organizr-compatible cookie or more cookies to it, sending

@@ -166,7 +166,7 @@ internal static class ShipSignIn
     {
         var (global, stored) = (FormSnapshot.Copy(config.Global), config.GetProvider(OidcPresets.Ship));
         global.Enabled = true;
-        return (config with { Global = global }).With(OidcPresets.Ship, OidcAdminRights.AsSaved(Ship, stored, Submitted(stored, request), loaded));
+        return (config with { Global = global }).With(OidcPresets.Ship, OidcAdminRights.AsSaved(Ship, stored, Submitted(stored, request), config.Global, loaded));
     }
 
     private static OidcPreset Ship => OidcPresets.Find(OidcPresets.Ship)!;
@@ -256,18 +256,12 @@ internal static class ShipSignIn
 
         confirmation ??= new Confirmation(request.Code);
         if (await OidcAdminActions.SaveProviderAsync(
-                scopes, caller, OidcPresets.Ship, Submitted(provider, request), typed.Length > 0 ? typed : SecretStore.Masked, confirmation, cancellationToken, forgotten, loaded, agreed) is { } refused)
+                scopes, caller, OidcPresets.Ship, Submitted(provider, request), typed.Length > 0 ? typed : SecretStore.Masked, confirmation, cancellationToken, forgotten, loaded, agreed, turnOn: true) is { } refused)
         {
             // There's no file field here to clear.
             return refused == CredentialBindings.ReenterFile("client secret") ? SecretFileMoved : refused;
         }
 
-        if (config.Global.Enabled)
-        {
-            return null;
-        }
-
-        config.Global.Enabled = true;
-        return await OidcAdminActions.SaveGlobalAsync(scopes, caller, config.Global, confirmation, cancellationToken);
+        return null;
     }
 }

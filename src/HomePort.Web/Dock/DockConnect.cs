@@ -151,7 +151,7 @@ internal static class DockConnect
 
         // Kept as the editor had it, for going back there (its address isn't always the page the app is shown at).
         copy.Url = draft.Url;
-        var state = services.GetRequiredService<DockPairing>().Start(admin, host, manifest, request, copy);
+        var state = services.GetRequiredService<DockPairing>().Start(admin, host, manifest, request, copy, connect: extra is not null);
         Audit(services, admin, "tab.dock.start", $"Started pairing tab {copy.Name} with {manifest.Origin}: {DockRules.Join(request.Capabilities)}");
         await db.SaveChangesAsync(cancellationToken);
         return (DockPairing.PairingUrl(host, manifest, request, state, extra?.Invoke(state)), null);
@@ -165,7 +165,7 @@ internal static class DockConnect
     /// (<see cref="DockOutcome.CanRetry"/>). One try at a time, which is limit enough: these don't count as address checks.
     /// </summary>
     public static async Task<DockOutcome> FinishAsync(IServiceProvider services, CurrentUser caller, string? state, string? result, string? returned,
-        string? returnedSurfaces, CancellationToken cancellationToken, string? gated = null)
+        string? returnedSurfaces, CancellationToken cancellationToken, string? gated = null, bool connect = false)
     {
         if (await AdminAsync(services, caller, cancellationToken) is not { } admin)
         {
@@ -173,6 +173,11 @@ internal static class DockConnect
         }
 
         var pairing = services.GetRequiredService<DockPairing>();
+        if (pairing.Look(state, admin).Pending is { } asked && asked.Connect != connect)
+        {
+            return DockOutcome.Failed(ConnectsElsewhere);
+        }
+
         var (turn, pending) = pairing.Begin(state, admin);
         if (turn != DockTurn.Open || pending is null)
         {
@@ -198,6 +203,8 @@ internal static class DockConnect
             pairing.End(pending, end);
         }
     }
+
+    public const string ConnectsElsewhere = "This belongs to connecting the app, which saves the tab itself once everything is checked. Go on there.";
 
     private static async Task<DockOutcome> FinishAsync(IServiceProvider services, CurrentUser admin, PendingDock pending, string? result, string? returned,
         string? returnedSurfaces, string? gated, CancellationToken cancellationToken)

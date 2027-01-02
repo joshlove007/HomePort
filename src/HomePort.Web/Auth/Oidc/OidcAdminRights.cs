@@ -17,9 +17,8 @@ internal sealed record LetGoMapping(string ProviderId, string Group, int Level)
 }
 
 /// <summary>What an Admin is asked, and which waiting mappings its words name: a yes is about those and no others.</summary>
-/// <param name="Effect">Everything the words come from, for every provider they're about. A yes counts only while it's the same (<see cref="OidcAdminRights.StillMeans"/>).</param>
-/// <param name="TurnsOn">The change turns single sign-on on too.</param>
-internal sealed record RightsQuestion(string Text, IReadOnlyList<LetGoMapping> LetGo, string Effect, bool TurnsOn);
+/// <param name="Effect">Everything the words come from, for every provider they're about. A yes counts only while it's the same (<see cref="OidcAdminRights.NeedsAnotherYesAsync"/>).</param>
+internal sealed record RightsQuestion(string Text, IReadOnlyList<LetGoMapping> LetGo, string Effect);
 
 /// <summary>
 /// The question the single sign-on pages ask before a save that can make more people Admins or Co-Admins, as Directory groups
@@ -42,7 +41,12 @@ internal static class OidcAdminRights
         HomePortDb db, SettingsStore store, Func<OidcConfig, OidcConfig> change, CancellationToken cancellationToken, bool whileFollowing = false)
     {
         var before = await OidcConfig.LoadAsync(store, cancellationToken);
-        var after = change(before);
+        return await QuestionAsync(db, before, change(before), cancellationToken, whileFollowing);
+    }
+
+    /// <summary>As above, for whoever has both: the settings from before and as they are after the change.</summary>
+    public static async Task<RightsQuestion?> QuestionAsync(HomePortDb db, OidcConfig before, OidcConfig after, CancellationToken cancellationToken, bool whileFollowing = false)
+    {
         // While HomePort follows SHIP, SHIP's groups decide and none of this counts until that stops. A mapping that waits is only
         // let go by an answer, so that's asked now too.
         if (!whileFollowing && await ShipMode.IsOnAsync(db, cancellationToken) &&
@@ -139,25 +143,34 @@ internal static class OidcAdminRights
         var others = links.Count > 0 || unsaid.Count > 0 || mapped.Any(m => m.Updates) ? string.Empty : " People who already have an account keep their group.";
         return Question($"With these settings, {Join(parts, "and")}.{others} Admins control all of HomePort and Co-Admins most of it: only confirm if you trust them with that.");
 
-        RightsQuestion Question(string text) => new(text, letGo, JsonSerializer.Serialize<string[]>([text, .. effects]), after.Global.Enabled && !before.Global.Enabled);
+        RightsQuestion Question(string text) => new(text, letGo, JsonSerializer.Serialize<string[]>([text, .. effects]));
     }
 
     /// <summary>
-    /// Whether the change an Admin said yes to would still do exactly what <paramref name="agreed"/> said, from the settings as they
-    /// are inside the write. Everything is compared, not only the mappings that wait: somebody may have switched on group
-    /// updates, say, while the question was open.
+    /// For every save that can change who gets a level, inside its write: whether <paramref name="change"/> has to be asked about,
+    /// from the settings as they are by now, and <paramref name="agreed"/> wasn't that question. Somebody may have let a mapping
+    /// go or switched on group updates, say, while the question or the code was open, also when there was nothing to ask at first.
+    /// Everything is compared, not only the mappings that wait. Nothing may be saved then (<see cref="OidcAdminActions.HeldChanged"/>).
     /// </summary>
-    /// <param name="after">As for <see cref="Ask"/>; single sign-on itself may still be off when the change turns it on.</param>
-    public static bool StillMeans(RightsQuestion agreed, OidcConfig before, OidcConfig after, IReadOnlyList<Group> groups)
-    {
-        if (agreed.TurnsOn)
-        {
-            var global = FormSnapshot.Copy(after.Global);
-            global.Enabled = true;
-            after = after with { Global = global };
-        }
+    /// <param name="change">What the save writes, and nothing else.</param>
+    /// <param name="agreed">The question an Admin said yes to, or null when nothing was asked.</param>
+    public static async Task<bool> NeedsAnotherYesAsync(
+        HomePortDb db, SettingsStore store, Func<OidcConfig, OidcConfig> change, RightsQuestion? agreed, CancellationToken cancellationToken) =>
+        await QuestionAsync(db, store, change, cancellationToken) is { } now ? now.Effect != agreed?.Effect
+            // A mapping is only let go by a question that names it.
+            : agreed is { LetGo.Count: > 0 };
 
-        return Ask(before, after, groups)?.Effect == agreed.Effect;
+    /// <summary>
+    /// The question before HomePort stops following SHIP. Until then SHIP's groups decide and nobody is asked about these settings
+    /// (<see cref="QuestionAsync(HomePortDb, SettingsStore, Func{OidcConfig, OidcConfig}, CancellationToken, bool)"/>); from then on they
+    /// count. Inside the caller's transaction or snapshot; null when they give nobody admin rights.
+    /// </summary>
+    public static async Task<RightsQuestion?> AfterFollowingAsync(HomePortDb db, SettingsStore store, CancellationToken cancellationToken)
+    {
+        var config = await OidcConfig.LoadAsync(store, cancellationToken);
+        var nothing = FormSnapshot.Copy(config.Global);
+        nothing.Enabled = false;
+        return Ask(config with { Global = nothing }, config, await db.Groups.AsNoTracking().ToListAsync(cancellationToken));
     }
 
     /// <summary>
@@ -342,13 +355,15 @@ internal static class OidcAdminRights
 
     /// <summary><paramref name="form"/> as a save over <paramref name="stored"/> leaves it after a yes, but for when.</summary>
     /// <param name="loaded">What the form started from, as the save takes it (<see cref="ForgetTrust(OidcPreset, OidcProviderSettings, OidcProviderSettings, DateTime, OidcProviderSettings?)"/>).</param>
-    public static OidcProviderSettings AsSaved(OidcPreset preset, OidcProviderSettings stored, OidcProviderSettings form, OidcProviderSettings? loaded = null)
+    public static OidcProviderSettings AsSaved(OidcPreset preset, OidcProviderSettings stored, OidcProviderSettings form, OidcSettings shared, OidcProviderSettings? loaded = null)
     {
         var saved = FormSnapshot.Copy(form);
         // As the save does: User attributes is a page of its own.
         (saved.Attributes, saved.PinnedKeys) = (stored.Attributes, OidcKeyPins.Normalize(form.PinnedKeys));
-        (saved.HeldGroups, saved.HeldFor) = LetGo(preset, stored, form).Count > 0 ? ([], null) : (stored.HeldGroups, stored.HeldFor);
         saved.SecretConnected = stored.SecretConnected;
+        var letsGo = LetGo(preset, stored, form).Count > 0;
+        saved.HeldGroups = letsGo ? [] : stored.HeldGroups is { } held ? [.. held, .. HeldToo(stored, shared, form, shared)] : null;
+        saved.HeldFor = letsGo ? null : stored.HeldFor;
         ForgetTrust(preset, stored, saved, default, loaded);
         return saved;
     }
@@ -360,6 +375,42 @@ internal static class OidcAdminRights
     /// </summary>
     public static IReadOnlyList<string> LetGo(OidcPreset preset, OidcProviderSettings stored, OidcProviderSettings next) =>
         stored is { HeldGroups: { Count: > 0 } held, HeldFor: { } from } && from != AddressText(preset, next) ? held : [];
+
+    /// <summary>
+    /// The mappings in <paramref name="next"/> that wait as well, because they're new or give another group than before and find
+    /// people that one which waits would find ("/Crew" besides "Crew"): another spelling isn't a way around the wait.
+    /// </summary>
+    public static IReadOnlyList<string> HeldToo(OidcProviderSettings stored, OidcSettings sharedBefore, OidcProviderSettings next, OidcSettings sharedAfter)
+    {
+        if (stored.HeldGroups is not { Count: > 0 } held)
+        {
+            return [];
+        }
+
+        var before = stored.MappingTable(sharedBefore);
+        return [.. next.MappingTable(sharedAfter)
+            .Where(row => !(before.TryGetValue(row.Key, out var group) && group == row.Value) && !stored.Holds(row.Key) && held.Exists(name => GroupMapper.CanMatchTheSame(name, row.Key)))
+            .Select(row => row.Key)];
+    }
+
+    /// <summary><paramref name="config"/> as saving the shared settings leaves it: their mappings may wait for a provider too (<see cref="HeldToo"/>).</summary>
+    public static OidcConfig WithShared(OidcConfig config, OidcSettings shared) => Holding(config, config with { Global = shared });
+
+    /// <summary><paramref name="after"/> with every mapping held that has to wait too, coming from <paramref name="before"/> (<see cref="HeldToo"/>).</summary>
+    public static OidcConfig Holding(OidcConfig before, OidcConfig after)
+    {
+        foreach (var (id, stored) in before.Providers)
+        {
+            if (HeldToo(stored, before.Global, after.GetProvider(id), after.Global) is { Count: > 0 } more)
+            {
+                var provider = FormSnapshot.Copy(after.GetProvider(id));
+                provider.HeldGroups = [.. stored.HeldGroups!, .. more];
+                after = after.With(id, provider);
+            }
+        }
+
+        return after;
+    }
 
     /// <summary>The names from <see cref="ForgetTrust"/> as a list in a sentence.</summary>
     public static string Listed(IReadOnlyList<string> off) => Join([.. off], "and");

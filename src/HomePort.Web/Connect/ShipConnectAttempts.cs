@@ -43,6 +43,25 @@ internal enum ConnectNext
 
 internal sealed record ConnectStep(ConnectState State, string? Message = null, ConnectNext Next = ConnectNext.None);
 
+/// <summary>
+/// How the exchange came out, when that's an outcome the docking is kept after (C29 §6 and §7). There's none until it's sure, and
+/// without one no tab is saved: an answer that couldn't be checked to its end is nobody's yes.
+/// </summary>
+internal enum ConnectOutcome
+{
+    /// <summary>SHIP was sent no code: sign-in wasn't asked for or allowed, or the code ran out before it could be used.</summary>
+    NoExchange,
+
+    /// <summary>SHIP's registration passed every check, its discovery document names the same SHIP, and the save said how it went.</summary>
+    Granted,
+
+    /// <summary>A refusal of §7 that isn't <c>already_used</c>, or a status the contract doesn't have.</summary>
+    Refused,
+
+    /// <summary>A <c>500</c>, or no complete answer at all.</summary>
+    Lost,
+}
+
 /// <summary>What came back from SHIP's page. Values sent twice are null, except for the issuer, which is counted.</summary>
 internal sealed record ConnectReturn(
     string? Result, string? Capabilities, string? Surfaces, string? Gated, IReadOnlyList<string> ConnectResult, IReadOnlyList<string> Code, IReadOnlyList<string> Issuer)
@@ -135,6 +154,12 @@ internal sealed class ShipConnectAttempt
 
     /// <summary>SHIP's discovery document named the same SHIP after the exchange, so nothing in it can end the attempt any more.</summary>
     public bool IssuerMatched { get; set; }
+
+    /// <summary>
+    /// Written down before anything else that can fail, and read by every later try. In memory as the attempt itself: after a
+    /// restart there's neither, so nothing is docked either.
+    /// </summary>
+    public ConnectOutcome? Outcome { get; set; }
 
     /// <summary>SHIP shared its people with this registration.</summary>
     public bool PeopleShared { get; set; }

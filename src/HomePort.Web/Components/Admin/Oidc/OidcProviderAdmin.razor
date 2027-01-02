@@ -420,7 +420,7 @@ else if (_provider is not null)
             _provider.TenantId = _provider.TenantId.Trim();
             _provider.DiscoveryUrl = _provider.DiscoveryUrl.Trim();
 
-            var question = _isAdmin ? await OidcAdminRights.QuestionAsync(Scopes, now => now.With(_preset!.Id, OidcAdminRights.AsSaved(_preset, now.GetProvider(_preset.Id), _provider, _loaded)), CancellationToken.None) : null;
+            var question = _isAdmin ? await OidcAdminRights.QuestionAsync(Scopes, now => now.With(_preset!.Id, OidcAdminRights.AsSaved(_preset, now.GetProvider(_preset.Id), _provider, now.Global, _loaded)), CancellationToken.None) : null;
             if (question is not null && !await UserConfirmDialog.AskAsync(Dialogs, new("Give admin rights?", question.Text, "Confirm")))
             {
                 return;

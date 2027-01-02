@@ -341,13 +341,15 @@ else
         _busy = true;
         try
         {
-            if (_isAdmin && await OidcAdminRights.QuestionAsync(Scopes, now => now with { Global = _settings! }, CancellationToken.None) is { } question &&
-                !await UserConfirmDialog.AskAsync(Dialogs, new("Give admin rights?", question.Text, "Confirm")))
+            var question = _isAdmin
+                ? await OidcAdminRights.QuestionAsync(Scopes, now => OidcAdminRights.WithShared(now, OidcAdminActions.SharedAsSaved(now.Global, _settings!, _stored)), CancellationToken.None)
+                : null;
+            if (question is not null && !await UserConfirmDialog.AskAsync(Dialogs, new("Give admin rights?", question.Text, "Confirm")))
             {
                 return;
             }
 
-            if (await ConfirmBox.RunAsync(Dialogs, confirmation => OidcAdminActions.SaveGlobalAsync(Scopes, _caller, _settings!, _stored, confirmation, CancellationToken.None)) is { } refused)
+            if (await ConfirmBox.RunAsync(Dialogs, confirmation => OidcAdminActions.SaveGlobalAsync(Scopes, _caller, _settings!, _stored, confirmation, CancellationToken.None, question)) is { } refused)
             {
                 // Keep what was typed: a wrong code or a change made elsewhere shouldn't cost the edits. Compare with the
                 // settings as they're stored now, so the confirmation shows when the server will ask for it.

@@ -301,7 +301,8 @@ public sealed class GroupMappingEditorTests
 
         var global = await GlobalAsync(test);
         global.GroupMappings = mappings;
-        Assert.Null(await OidcAdminActions.SaveGlobalAsync(test.Scopes, caller, global, new Confirmation(null), Ct));
+        Assert.Equal(OidcAdminActions.HeldChanged, await OidcAdminActions.SaveGlobalAsync(test.Scopes, caller, global, new Confirmation(null), Ct));
+        Assert.Null(await Asked.SaveGlobalAsync(test.Scopes, caller, global, new Confirmation(null), Ct));
 
         using var client = await Confirmed.ClientAsync(test.App, admin);
         Assert.Equal("""{"Family":4,"HomePort Admins":0}""", (await GetAsync(client, "/api/v2/config/oidcGroupMappings")).Data.GetString());

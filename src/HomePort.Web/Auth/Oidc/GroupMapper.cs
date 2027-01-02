@@ -74,6 +74,16 @@ internal static class GroupMapper
         return bases.Concat(afterDomain).Concat(beforeAt).Select(v => v.Trim()).Where(v => v.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase);
     }
 
+    /// <summary>Whether some group a provider may send is found by both mappings, as <see cref="Find"/> looks it up.</summary>
+    internal static bool CanMatchTheSame(string a, string b)
+    {
+        // Either name itself, or one that both are a shorter form of: a DOMAIN\ or path before the one, an @ and more after the other.
+        return new[] { a, b, b + After(a), a + After(b) }.Select(Variants).Any(forms => Has(forms, a) && Has(forms, b));
+
+        static string After(string name) => name.IndexOf('@', StringComparison.Ordinal) is >= 0 and var at ? name[at..] : string.Empty;
+        static bool Has(IEnumerable<string> forms, string name) => forms.Contains(name.Trim(), StringComparer.OrdinalIgnoreCase);
+    }
+
     private static readonly JsonSerializerOptions MappingJson = new() { NumberHandling = JsonNumberHandling.AllowReadingFromString, WriteIndented = true };
 
     /// <summary>The mappings as the JSON object admins edit, for example <c>{"HomePort Admins": 0}</c>.</summary>

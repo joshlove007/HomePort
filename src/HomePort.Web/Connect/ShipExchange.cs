@@ -30,7 +30,10 @@ internal enum ExchangeResult
     /// <summary>The two versions don't fit.</summary>
     Unfit,
 
-    /// <summary>A <c>200</c> that isn't what the contract says (<see cref="ExchangeAnswer.Word"/> names the part).</summary>
+    /// <summary>
+    /// A <c>200</c> that isn't what the contract says (<see cref="ExchangeAnswer.Word"/> names the part), or a complete <c>200</c>
+    /// or <c>400</c> in JSON that can't be read in full (<see cref="ShipExchange.Unreadable"/>): anything could be hidden in it.
+    /// </summary>
     Mismatch,
 }
 
@@ -67,6 +70,9 @@ internal sealed class ShipExchange(DockFetchSettings settings, TimeProvider time
 {
     public const string Path = "/api/connect/v1/exchange";
 
+    /// <summary>The word of an answer that came complete but can't be read in full.</summary>
+    public const string Unreadable = "unreadable";
+
     public static readonly TimeSpan Limit = TimeSpan.FromSeconds(15);
 
     private const int MaxAnswer = 64 * 1024;
@@ -81,11 +87,18 @@ internal sealed class ShipExchange(DockFetchSettings settings, TimeProvider time
     /// <summary>Sends the code and the verifier, once.</summary>
     public async Task<ExchangeAnswer> SendAsync(ExchangeRequest request, CancellationToken cancellationToken)
     {
-        var (status, body, retryAfter, sent) = await CallAsync(request.Ship + Path,
+        var (status, answer, retryAfter, sent) = await CallAsync(request.Ship + Path,
             JsonSerializer.SerializeToUtf8Bytes(new { version = 1, code = request.Code, verifier = request.Verifier, portal = request.Portal }), cancellationToken);
         if (status is null)
         {
             return new(sent ? ExchangeResult.Lost : ExchangeResult.NotReached);
+        }
+
+        var (json, body) = (answer.IsJson, answer.IsJson ? Parse(answer.Bytes) : null);
+        // Only these two can carry a success or already_used (C29 §6).
+        if (json && body is null && status is (HttpStatusCode.OK or HttpStatusCode.BadRequest))
+        {
+            return status == HttpStatusCode.BadRequest && SaysAlreadyUsed(answer.Bytes) ? new(ExchangeResult.AlreadyUsed, "already_used") : new(ExchangeResult.Mismatch, Unreadable);
         }
 
         if (status == HttpStatusCode.OK)
@@ -187,29 +200,49 @@ internal sealed class ShipExchange(DockFetchSettings settings, TimeProvider time
     private static string? ErrorIn(JsonElement? body) =>
         body is { ValueKind: JsonValueKind.Object } answer ? Text(answer, "error") : null;
 
-    private static string? Text(JsonElement element, string name)
-    {
-        if (!element.TryGetProperty(name, out var value) || value.ValueKind != JsonValueKind.String)
-        {
-            return null;
-        }
+    private static string? Text(JsonElement element, string name) =>
+        element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 
+    /// <summary>Whether a refusal that can't be read in full still says <c>already_used</c> in an <c>error</c> of its own, as far as it can be read.</summary>
+    private static bool SaysAlreadyUsed(byte[] bytes)
+    {
+        var reader = new Utf8JsonReader(bytes, new JsonReaderOptions { MaxDepth = MaxAnswer });
         try
         {
-            return value.GetString();
+            while (reader.Read())
+            {
+                if (reader.TokenType == JsonTokenType.PropertyName && reader.CurrentDepth == 1 && Is(reader, "error") && reader.Read() &&
+                    reader.TokenType == JsonTokenType.String && Is(reader, "already_used"))
+                {
+                    return true;
+                }
+            }
         }
-        catch (InvalidOperationException)
+        catch (JsonException)
         {
-            // Half a character (a lone surrogate).
-            return null;
+            // Broken from here on.
+        }
+
+        return false;
+
+        static bool Is(Utf8JsonReader at, string text)
+        {
+            try
+            {
+                return at.ValueTextEquals(text);
+            }
+            catch (InvalidOperationException)
+            {
+                return false;
+            }
         }
     }
 
     /// <summary>
-    /// One request. No status when there was no complete answer; <c>Sent</c> then says whether any of the body may have gone out.
-    /// The body is null when it isn't JSON.
+    /// One request. No status when there was no complete answer, or one bigger than <see cref="MaxAnswer"/>; <c>Sent</c> then says
+    /// whether any of the body may have gone out. Nothing in here looks at what the answer says: that must never pass for a lost one.
     /// </summary>
-    private async Task<(HttpStatusCode? Status, JsonElement? Body, TimeSpan RetryAfter, bool Sent)> CallAsync(string url, byte[] json, CancellationToken cancellationToken)
+    private async Task<(HttpStatusCode? Status, (bool IsJson, byte[] Bytes) Answer, TimeSpan RetryAfter, bool Sent)> CallAsync(string url, byte[] json, CancellationToken cancellationToken)
     {
         using var limit = new CancellationTokenSource(Limit, time);
         using var both = CancellationTokenSource.CreateLinkedTokenSource(limit.Token, cancellationToken);
@@ -227,26 +260,54 @@ internal sealed class ShipExchange(DockFetchSettings settings, TimeProvider time
         try
         {
             using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, both.Token);
-            var bytes = await DockFetch.ReadAsync(response, MaxAnswer, both.Token);
-            return (response.StatusCode, bytes is null || !string.Equals(response.Content.Headers.ContentType?.MediaType, "application/json", StringComparison.OrdinalIgnoreCase) ? null : Parse(bytes), Wait(response.Headers.RetryAfter), true);
+            return await DockFetch.ReadAsync(response, MaxAnswer, both.Token) is { } bytes
+                ? (response.StatusCode, (string.Equals(response.Content.Headers.ContentType?.MediaType, "application/json", StringComparison.OrdinalIgnoreCase), bytes), Wait(response.Headers.RetryAfter), true)
+                : (null, default, default, true);
         }
         catch (Exception exception) when (exception is HttpRequestException or IOException or InvalidOperationException ||
                                           (exception is OperationCanceledException && !cancellationToken.IsCancellationRequested))
         {
-            return (null, null, default, body.Started);
+            return (null, default, default, body.Started);
         }
     }
 
+    /// <summary>The answer, or null when any part of it can't be read, one that wouldn't matter included.</summary>
     private static JsonElement? Parse(byte[] bytes)
     {
         try
         {
             using var document = JsonDocument.Parse(bytes, Strict);
+            ReadAll(document.RootElement);
             return document.RootElement.Clone();
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
         {
+            // Not JSON, a member twice, nested too deep, or half a character.
             return null;
+        }
+
+        // Parsing alone lets half a character in a text through.
+        static void ReadAll(JsonElement element)
+        {
+            if (element.ValueKind == JsonValueKind.String)
+            {
+                _ = element.GetString();
+            }
+            else if (element.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in element.EnumerateArray())
+                {
+                    ReadAll(item);
+                }
+            }
+            else if (element.ValueKind == JsonValueKind.Object)
+            {
+                foreach (var member in element.EnumerateObject())
+                {
+                    _ = member.Name;
+                    ReadAll(member.Value);
+                }
+            }
         }
     }
 
