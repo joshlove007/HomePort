@@ -597,6 +597,44 @@
   scroll-margin: 88px 0 104px;
 }
 
+/* The card and the field Ctrl+K led to (js/setting-jump.js), for two seconds. */
+[data-hp-found] {
+  scroll-margin-top: calc(var(--hp-header-height, 64px) + 16px);
+}
+
+#hp-admin-main :is(h2, h3)[tabindex="-1"]:focus {
+  outline: 2px solid var(--hp-focus);
+  outline-offset: 4px;
+  border-radius: 4px;
+}
+
+[data-hp-found="card"] {
+  outline: 3px solid var(--hp-focus);
+  outline-offset: 2px;
+}
+
+[data-hp-found="field"] {
+  border-radius: 8px;
+  background: var(--hp-selected-bg);
+  box-shadow: 0 0 0 6px var(--hp-selected-bg);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-hp-found="card"] {
+    animation: hp-found 2s ease-in forwards;
+  }
+
+  @keyframes hp-found {
+    80% {
+      outline-color: var(--hp-focus);
+    }
+
+    to {
+      outline-color: transparent;
+    }
+  }
+}
+
 @keyframes hp-unsaved-in {
   from {
     opacity: 0;

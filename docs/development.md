@@ -518,6 +518,13 @@ refused; old tickets are never renewed as they are and expire within the 7-day i
     `[AdminNavSection("Categories", "/admin/categories")]` (a second route of the page, or `"/admin/profiles#pictures"`);
     `AdminsOnly = true` hides it from Co-Admins. Categories is a view of the Tabs page (`/admin/tabs` and
     `/admin/categories`, a tab strip between them); *Profiles* holds Profile pictures and User attributes.
+  - **Settings**: Ctrl K also finds every card heading and field label on these pages, from
+    `Components/Admin/admin-settings.txt`. That list is made from the pages' source: after changing a heading or a label, run
+    `node tests/HomePort.Tests/Settings/admin-settings.mjs` and commit it (`AdminSettingsTests` fails until then, and says
+    what differs). It's one sorted line per setting. After a merge, just run it again. Anything behind a condition the
+    script can't read is for Admins only; parts of a form that several pages share are named in its `onlyOn`. Labels put
+    together in code aren't found. Add other words people look for with
+    `[AdminSettingWords("Mail server (SMTP)", "relay")]` on the page.
   - **Old addresses keep working**: a page that moves adds its old route to `Components/Admin/AdminMoved.razor` (a
     redirect while prerendering, a client-side move once live), or keeps it as a second route.
   - **Folding**: every group but the open page's folds from its heading; the browser remembers which in the
@@ -969,8 +976,12 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   Co-Admin and up, the admin pages from `AdminNav` (`QuickSwitcherEntries.For`). Once two letters are typed, Co-Admins
   and up also find people (`Components/Portal/PeopleSearch.cs`, asked by palette.js after a 200 ms pause, only from
   HomePort's own database); a hit is `/admin/users?person=<id>`, which opens them over the Users
-  list. Order: pages that start with it, people whose name does, pages that only contain it, other people, loose
-  matches; nothing is added above a row that was chosen or has the mouse on it. No single-key shortcut such as `/`
+  list. They find settings too (`Components/Portal/SettingsSearch.cs`): palette.js gets the names once, when somebody
+  first types, by their level and the portal's mode, and looks through them itself; never a value, or whether one is set. A
+  result is `/admin/email#find=<label>&in=<card>`: `js/setting-jump.js` waits up to five seconds for it, scrolls its card
+  below the header, outlines it for two seconds and puts the focus on the card's heading. A setting that isn't there now
+  (an editor that's closed) leads to its card, or the top of the page. Order: pages that start with it, people whose name
+  does, pages that only contain it, other people, at most eight settings, loose matches; nothing is added above a row that was chosen or has the mouse on it. No single-key shortcut such as `/`
   (WCAG 2.1.4). Rows are links; tab rows carry `data-hp-tab`, so Enter opens them the way the sidebar does. Tab moves
   between the search box and whichever close button shows (`data-hp-palette-close`); keys are ignored while an IME is composing.
   Closing puts focus back on what opened it, or on the Apps button or account menu when it was opened from inside

@@ -2,6 +2,7 @@
 @rendermode InteractiveServer
 @attribute [RequireGroup(GroupLevels.Admin)]
 @attribute [AdminNav("Security alerts", Icon = Icons.Material.Filled.NotificationsActive, Group = "System", Order = 62)]
+@attribute [AdminSettingWords("Publish to ntfy", "push notification")]
 @inherits AdminPage
 @using System.Security.Cryptography
 @using HomePort.Web.Mail

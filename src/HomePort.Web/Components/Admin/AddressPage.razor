@@ -2,6 +2,9 @@
 @rendermode InteractiveServer
 @attribute [RequireGroup(GroupLevels.Admin)]
 @attribute [AdminNav("Address and network", Icon = Icons.Material.Filled.Lan, Group = "Portal", Parent = "/admin/portal", Order = 30)]
+@attribute [AdminSettingWords("Public address", "URL domain host name")]
+@attribute [AdminSettingWords("Trusted proxies", "reverse proxy X-Forwarded-For")]
+@attribute [AdminSettingWords("Sites that may show HomePort", "iframe frame embed")]
 @inherits AdminPage
 @implements IDisposable
 @using HomePort.Web.Address

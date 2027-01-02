@@ -2,6 +2,7 @@
 @rendermode InteractiveServer
 @attribute [RequireGroup(GroupLevels.CoAdmin)]
 @attribute [AdminNav("Single sign-on", Icon = Icons.Material.Filled.Key, Group = "Sign-in", Order = 31)]
+@attribute [AdminSettingWords("Providers", "SSO OIDC OpenID Connect Keycloak Entra Google Authentik Authelia")]
 @using System.Text.Json
 @inject IServiceScopeFactory Scopes
 @inject ISnackbar Snackbar
