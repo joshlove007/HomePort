@@ -222,7 +222,7 @@ internal sealed class ShipConnectAttempt
 
     /// <summary>What to add wherever sign-in wasn't saved: whether the one that was there may have stopped (C29 §8).</summary>
     public string OldSecret => HadSignIn && Sent && this[ConnectPart.SignIn].State != ConnectState.Done
-        ? " SHIP may have made a new secret already, so signing in with SHIP may have stopped working until this is done. The Local account and other ways to sign in still work."
+        ? " SHIP may have made a new secret already, so signing in with SHIP may have stopped working until this is done. Other ways to sign in aren't affected."
         : string.Empty;
 
     /// <summary>Whether anything of it could still be used or repeated.</summary>

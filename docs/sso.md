@@ -207,11 +207,12 @@ The approval holds for 2 minutes and works once. HomePort's server must be able 
 answer names another SHIP, or SHIP says the approval was used before, HomePort saves nothing and raises a security alert.
 If HomePort's public address changes in between, SHIP's admin has to allow it again. When signing in with SHIP works
 already, HomePort keeps it as it is, unless you ask for a new one. A new one means a new secret in SHIP, so the old one stops. If that goes wrong halfway, signing in with SHIP may
-stop until you connect again; the Local account keeps working.
+stop until you connect again. Other ways to sign in aren't affected.
 
 When SHIP later refuses the secret it gave, because somebody changed or removed HomePort there, you get one security alert
 and an entry in the audit log (`oidc.connect-secret-refused`). Connect SHIP again to fix it. Nobody's account or level changes, and
-a SHIP that's only away or busy doesn't alert. A client secret you entered yourself has no such alert.
+a SHIP that's only away or busy doesn't alert. A client secret you entered yourself has no such alert. When HomePort can't read the
+secret it stored, for example after a restore, it asks SHIP nothing and says so itself. Connecting again fixes that too.
 
 ### Set it up by hand
 

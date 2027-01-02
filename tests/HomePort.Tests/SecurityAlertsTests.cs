@@ -306,6 +306,8 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         var alert = Assert.Single(await ScanAsync(), a => a.Title == "SHIP no longer accepts HomePort");
         Assert.Equal((SecurityEvent.ShipAlert, true, true), (alert.Event, alert.Always, alert.Privileged));
         Assert.Contains("connect SHIP again", alert.Text, StringComparison.Ordinal);
+        // Not every install has one.
+        Assert.DoesNotContain("Local account", alert.Text, StringComparison.Ordinal);
         Assert.DoesNotContain("example.test", alert.Text, StringComparison.Ordinal);
     }
 

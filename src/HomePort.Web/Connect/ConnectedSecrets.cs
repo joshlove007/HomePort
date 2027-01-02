@@ -1,4 +1,5 @@
 using System.Data.Common;
+using System.Text.Json;
 using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.Auth.Oidc;
@@ -50,11 +51,10 @@ internal sealed partial class ConnectedSecrets(IServiceScopeFactory scopes, Time
             return;
         }
 
-        await NoteAsync(providerId, async (db, store) =>
+        await NoteAsync(providerId, told => told != secret, async (db, store) =>
         {
             var provider = (await OidcConfig.LoadAsync(store, CancellationToken.None)).GetProvider(providerId);
-            if (await FindAsync(db, providerId, provider, CancellationToken.None) != secret ||
-                (await store.GetAsync<Told>(Section(providerId), CancellationToken.None)).Secret == secret)
+            if (await FindAsync(db, providerId, provider, CancellationToken.None) != secret)
             {
                 return;
             }
@@ -77,11 +77,12 @@ internal sealed partial class ConnectedSecrets(IServiceScopeFactory scopes, Time
             return;
         }
 
-        await NoteAsync(providerId, async (_, store) => await store.SaveAsync(Section(providerId), new Told(), CancellationToken.None), onlyIfTold: secret);
+        await NoteAsync(providerId, told => told == secret, async (_, store) => await store.SaveAsync(Section(providerId), new Told(), CancellationToken.None));
     }
 
-    // Its own context and transaction, and never in the way of the sign-in or the read that noticed it.
-    private async Task NoteAsync(string providerId, Func<HomePortDb, SettingsStore, Task> note, DateTime? onlyIfTold = null)
+    // Its own context and transaction, and never in the way of the sign-in or the read that noticed it. needed hears which secret was
+    // told about.
+    private async Task NoteAsync(string providerId, Func<DateTime?, bool> needed, Func<HomePortDb, SettingsStore, Task> note)
     {
         try
         {
@@ -89,14 +90,14 @@ internal sealed partial class ConnectedSecrets(IServiceScopeFactory scopes, Time
             var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
             var store = scope.ServiceProvider.GetRequiredService<SettingsStore>();
             // Nearly always there's nothing to write, and then no lock is needed.
-            if (onlyIfTold is not null && !await IsToldAsync())
+            if (!needed(await ToldAsync()))
             {
                 return;
             }
 
             await AdminWrite.RunUpkeepAsync(db, async () =>
             {
-                if (onlyIfTold is null || await IsToldAsync())
+                if (needed(await ToldAsync()))
                 {
                     await note(db, store);
                     await db.SaveChangesAsync(CancellationToken.None);
@@ -105,11 +106,22 @@ internal sealed partial class ConnectedSecrets(IServiceScopeFactory scopes, Time
                 return null;
             }, CancellationToken.None);
 
-            async Task<bool> IsToldAsync() => (await store.GetAsync<Told>(Section(providerId), CancellationToken.None)).Secret == onlyIfTold;
+            async Task<DateTime?> ToldAsync()
+            {
+                try
+                {
+                    return (await store.GetAsync<Told>(Section(providerId), CancellationToken.None)).Secret;
+                }
+                catch (JsonException)
+                {
+                    // A damaged row counts as none: the next one written replaces it.
+                    return null;
+                }
+            }
         }
-        catch (Exception exception) when (exception is DbUpdateException or DbException)
+        catch (Exception exception) when (exception is DbUpdateException or DbException or JsonException)
         {
-            // The database is busy: the next answer tells it again.
+            // The database is busy, or the settings were damaged just now: the next answer tells it again.
             LogNotNoted(logger, exception);
         }
     }

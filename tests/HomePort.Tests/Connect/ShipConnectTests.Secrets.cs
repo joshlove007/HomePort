@@ -198,4 +198,76 @@ public sealed partial class ShipConnectTests
         Assert.NotEqual(old, (await ConfigAsync()).GetProvider(OidcPresets.Ship).SecretConnected);
         Assert.Empty(await RefusalsAsync());
     }
+
+    [Fact]
+    public async Task A_secret_homeport_cannot_read_is_never_sent_and_never_blamed_on_ship()
+    {
+        var admin = await ConnectedAsync();
+        // As after a restore without the key ring it was protected with.
+        await _app.WithDbAsync(db => db.Secrets.Where(s => s.Name == OidcProviderSettings.SecretName(OidcPresets.Ship))
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.ProtectedValue, "not-readable"), Ct));
+        _app.Idp.TokenError = (HttpStatusCode.Unauthorized, """{"error":"invalid_client"}""");
+        var asked = 0;
+        _app.Ship.Instead = request =>
+        {
+            asked += IsToken(request) ? 1 : 0;
+            return null;
+        };
+        var sent = _app.Idp.LastTokenForm;
+
+        using var stranger = await BrowserAsync(null);
+        var state = QueryHelpers.ParseQuery((await OidcTestApp.StartAsync(stranger, OidcPresets.Ship)).Query)["state"].ToString();
+        using var response = await stranger.GetAsync(new Uri($"/api/v2/oidc/ship/callback?code=made-up&state={state}", UriKind.Relative), Ct);
+        var page = WebUtility.HtmlDecode(await response.Content.ReadAsStringAsync(Ct));
+        await ReadPeopleAsync(admin);
+
+        Assert.Contains("HomePort can't read its stored secret", page, StringComparison.Ordinal);
+        Assert.Contains("Connect SHIP again", page, StringComparison.Ordinal);
+        Assert.Same(sent, _app.Idp.LastTokenForm);
+        Assert.Equal(0, asked);
+        Assert.Empty(await RefusalsAsync());
+        await using var scope = _app.App.Services.CreateAsyncScope();
+        var (target, missing) = await ShipFeedTarget.FindAsync(scope.ServiceProvider, Ct);
+        Assert.Null(target);
+        Assert.Contains("can't read its stored secret", missing, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_damaged_note_counts_as_none()
+    {
+        var admin = await ConnectedAsync();
+        async Task DamageAsync() => await _app.WithDbAsync(async db =>
+        {
+            await db.Settings.Where(s => s.Name == "connect-refused.ship").ExecuteDeleteAsync(Ct);
+            db.Settings.Add(new() { Name = "connect-refused.ship", Json = "{ damaged", Updated = DateTime.UtcNow });
+            return await db.SaveChangesAsync(Ct);
+        });
+        await DamageAsync();
+
+        // SHIP gives the token, so people are read.
+        await ReadPeopleAsync(admin);
+        Assert.Empty(await RefusalsAsync());
+
+        _app.Ship.Instead = request => IsToken(request) ? Refusal() : null;
+        await ReadPeopleAsync(admin);
+        await ReadPeopleAsync(admin);
+        Assert.Single(await RefusalsAsync());
+    }
+
+    [Fact]
+    public async Task A_refusal_that_was_told_waits_for_no_lock()
+    {
+        var admin = await ConnectedAsync();
+        _app.Ship.Instead = request => IsToken(request) ? Refusal() : null;
+        await ReadPeopleAsync(admin);
+        var secret = (await ConfigAsync()).GetProvider(OidcPresets.Ship).SecretConnected;
+        await using var scope = _app.App.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+        await using var writing = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, Ct);
+
+        // Somebody else holds the write lock all along.
+        await _app.App.Services.GetRequiredService<ConnectedSecrets>().RefusedAsync(OidcPresets.Ship, secret).WaitAsync(TimeSpan.FromSeconds(3), Ct);
+
+        Assert.Single(await RefusalsAsync());
+    }
 }

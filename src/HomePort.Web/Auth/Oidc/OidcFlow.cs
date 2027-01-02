@@ -584,6 +584,12 @@ internal static partial class OidcFlow
         var config = snapshot.Config;
         var cancellationToken = http.RequestAborted;
         Task<OidcSender> WhoAsync() => OidcRefusals.WhoAsync(http, config, preset, provider);
+        if (snapshot.ConnectedUnreadable)
+        {
+            // SHIP would only see a request without a secret, and its answer would blame the wrong side.
+            throw OidcErrors.UnreadableSecret((await WhoAsync()).Name);
+        }
+
         var client = Client(http);
         OidcDiscovery discovery;
         try

@@ -159,6 +159,15 @@ internal static partial class OidcErrors
                     OidcErrorKind.SetUp),
             detail: cause.Message, signInAgain: signInAgain);
 
+    /// <summary>HomePort can't read the secret Connect SHIP stored, so it asks <paramref name="provider"/> nothing.</summary>
+    public static OidcSignInException UnreadableSecret(string provider) => OidcSignInException.For(new(
+        $"HomePort can't read its stored secret for {provider}, so signing in with it doesn't work right now. Ask an Admin to fix it.",
+        ConnectAgain,
+        OidcErrorKind.SetUp));
+
+    /// <summary>What mends a secret from Connect SHIP that can't be read.</summary>
+    public const string ConnectAgain = "This can happen after a restore. Connect SHIP again from its page under Admin > Single sign-on, and HomePort gets a new secret.";
+
     // Microsoft Entra's own codes (AADSTS...), where they say more than the standard one next to them.
     private static OidcProblem? ForMicrosoft(string provider, Func<long, bool> has) =>
         has(65001) ? new("The app registration needs consent before you can sign in. An admin has to grant consent for its permissions in Microsoft Entra ID.")

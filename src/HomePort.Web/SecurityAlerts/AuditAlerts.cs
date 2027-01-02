@@ -323,7 +323,7 @@ internal static partial class AuditAlerts
             case Connect.ConnectedSecrets.RefusedAction:
                 scan.Raise(new SecurityAlert(SecurityEvent.ShipAlert, "SHIP no longer accepts HomePort",
                     "SHIP refuses the secret HomePort got when you connected the two. Until that's fixed nobody can sign in with SHIP, and HomePort can't read SHIP's people. " +
-                    "Nobody's account or level changed, and the Local account and other ways to sign in still work. " +
+                    "Nobody's account or level changed, and other ways to sign in aren't affected. " +
                     "Somebody may have changed or removed HomePort in SHIP: check SHIP's audit log, then connect SHIP again from its page under Admin > Single sign-on.",
                     entry.Time, "ship-alert:connect-secret-refused:" + entry.Id.ToString(CultureInfo.InvariantCulture))
                 { Always = true, Privileged = true });

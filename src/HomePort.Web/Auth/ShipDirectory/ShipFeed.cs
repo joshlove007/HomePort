@@ -102,7 +102,9 @@ internal sealed record ShipFeedTarget(string Issuer, string ClientId, string Sec
         var secret = provider.IsPublicClient ? null : await services.GetRequiredService<SecretStore>().ResolveAsync(OidcProviderSettings.SecretName(preset.Id), file, cancellationToken);
         var connected = await Connect.ConnectedSecrets.FindAsync(services.GetRequiredService<HomePortDb>(), preset.Id, provider, cancellationToken);
         return string.IsNullOrEmpty(secret)
-            ? (null, "SHIP sign-in has no client secret. Make one for HomePort in SHIP and save it with the SHIP sign-in settings.")
+            ? (null, connected is null
+                ? "SHIP sign-in has no client secret. Make one for HomePort in SHIP and save it with the SHIP sign-in settings."
+                : "HomePort can't read its stored secret for SHIP. " + OidcErrors.ConnectAgain)
             : (new ShipFeedTarget(issuer, provider.ClientId.Trim(), secret) { ProviderId = preset.Id, Connection = OidcConnection.IdOf(provider), Connected = connected }, null);
     }
 }
