@@ -79,27 +79,27 @@ internal static partial class AuditAlerts
                     $"That looks like a mistake in SHIP. {entry.Detail}. Whoever SHIP disabled or deleted is already shut out. The others keep what they have until an Admin says yes. " +
                     "Check SHIP, then approve or leave them on Admin > Single sign-on > Users and groups from SHIP.",
                     entry.Time, "ship-directory:held", entry.Username)
-                { Always = true });
+                { Always = true, Subjects = [entry.Detail ?? string.Empty], NameAgain = true });
                 break;
             case Auth.ShipDirectory.ShipFollower.MatchAction:
                 scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "Is this the same person in SHIP?",
                     $"{entry.Detail}. A user name can belong to somebody new, so nobody gets that account until an Admin says it's the same person, " +
                     "on Admin > Single sign-on > Users and groups from SHIP.",
                     entry.Time, "ship-directory:match", entry.Username)
-                { Always = true });
+                { Always = true, Subjects = [entry.Detail ?? string.Empty], NameAgain = true });
                 break;
             case Auth.ShipDirectory.ShipSwitch.OnAction or Auth.ShipDirectory.ShipSwitch.OffAction:
                 scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, $"Users and groups from SHIP turned {(entry.Action == Auth.ShipDirectory.ShipSwitch.OnAction ? "on" : "off")}",
                     $"{By(entry)} changed where HomePort gets its people and levels from. {entry.Detail} If that wasn't planned, check Admin > Single sign-on > Users and groups from SHIP.",
                     entry.Time, "ship-directory:switch", entry.Username)
-                { Always = true });
+                { Always = true, Subjects = [$"turning it {(entry.Action == Auth.ShipDirectory.ShipSwitch.OnAction ? "on" : "off")}"], NameAgain = true });
                 break;
             case Auth.ShipDirectory.ShipSync.FailedAction:
                 scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "HomePort can't read SHIP",
                     $"HomePort hasn't been able to read people and groups from SHIP for a while, so someone disabled there can still use HomePort. {entry.Detail} " +
                     "See Admin > Single sign-on > Users and groups from SHIP.",
                     entry.Time, "ship-directory:failed", entry.Username)
-                { Always = true });
+                { Always = true, Subjects = [entry.Detail ?? string.Empty], NameAgain = true });
                 break;
             case Auth.ShipDirectory.ShipSync.FrozenAction:
                 scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "A HomePort level doesn't follow SHIP completely",
@@ -227,7 +227,8 @@ internal static partial class AuditAlerts
                 scan.Raise(new SecurityAlert(SecurityEvent.TrustedChange, "Rigging made a change without approval",
                     $"API token {entry.Via?.Split(':')[^1]} changed Rigging's apps or tabs without approval; the audit log lists each " +
                     "change. If this wasn't planned, turn off \"Apply without approval\" or revoke the token on the API tokens page.",
-                    entry.Time, "trusted-change:" + entry.Via, entry.Username));
+                    entry.Time, "trusted-change:" + entry.Via, entry.Username)
+                { By = ByToken(entry) });
                 break;
             case "certificate.install":
                 scan.Raise(new SecurityAlert(SecurityEvent.Certificate, "HomePort got a certificate for new names",
@@ -259,7 +260,7 @@ internal static partial class AuditAlerts
                     $"{By(entry)} stopped HomePort sending the alerts an app reports to the Logbook ({(entry.Detail ?? string.Empty).Replace("Switched off ", string.Empty, StringComparison.Ordinal)}). " +
                     "Its critical events are still sent. Turn it back on under Security alerts if this wasn't planned.",
                     entry.Time, "protection-off:source-off:" + (IsByToken(entry) ? entry.Via : entry.Id.ToString(CultureInfo.InvariantCulture)), entry.Username)
-                { Always = true, Kinds = IsByToken(entry) ? [entry.Detail ?? string.Empty] : [] });
+                { Always = true, Kinds = IsByToken(entry) ? [entry.Detail ?? string.Empty] : [], Subjects = [(entry.Detail ?? string.Empty).Replace("Switched off ", string.Empty, StringComparison.Ordinal)], NameAgain = true, By = ByToken(entry) });
                 break;
             case ApiTokens.ApiTokensAdmin.HighExtendAction:
                 scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "High-risk API token extended",
@@ -344,7 +345,8 @@ internal static partial class AuditAlerts
                 scan.Raise(new SecurityAlert(SecurityEvent.ImportRun, "Organizr import run",
                     $"{(entry.Username is null ? "The import command" : Name(entry.Username))} imported data from Organizr. Accounts, groups and " +
                     "settings may have changed: check the Users page and the audit log.",
-                    entry.Time, "import", entry.Username));
+                    entry.Time, "import", entry.Username)
+                { By = entry.Username is null ? "the import command" : null });
                 break;
             case RestoreStagedAction:
                 scan.Raise(new SecurityAlert(SecurityEvent.BackupRestore, "Backup restore staged",
@@ -535,7 +537,8 @@ internal static partial class AuditAlerts
         scan.Raise(new SecurityAlert(SecurityEvent.NewDevice, $"New sign-in for admin {Name(user.Username)}",
             $"{Name(user.Username)} signed in with a browser and network HomePort hasn't seen for them before: {device.Key}" +
             $"{(device.Address is null ? string.Empty : $" ({device.Address})")}. If that wasn't them, end the session on the Users page and change their password.",
-            entry.Time, $"new-device:{userId.ToString(CultureInfo.InvariantCulture)}", user.Username, device.Address));
+            entry.Time, $"new-device:{userId.ToString(CultureInfo.InvariantCulture)}", user.Username, device.Address)
+        { Subjects = [device.Key], NameAgain = true });
     }
 
     /// <summary>
@@ -556,7 +559,8 @@ internal static partial class AuditAlerts
         var by = entry.UserId == id ? "They turned it off themselves" : $"{(entry.Username is null ? "Someone" : Name(entry.Username))} turned it off";
         scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, $"Two-factor sign-in turned off for admin {Name(name)}",
             $"{by}. {Name(name)} now signs in with a password alone until they set it up again.",
-            entry.Time, $"protection-off:2fa:{id.ToString(CultureInfo.InvariantCulture)}", name));
+            entry.Time, $"protection-off:2fa:{id.ToString(CultureInfo.InvariantCulture)}", name)
+        { Subjects = [Name(name)], By = entry.Username is null ? null : Name(entry.Username) });
     }
 
     private static bool IsByToken(AuditEntry entry) => entry.Via?.StartsWith("api:", StringComparison.Ordinal) == true;
@@ -600,6 +604,7 @@ internal static partial class AuditAlerts
             Numbers = [.. fields.Where(field => field.Level is not null)],
             WhoSignsIn = [.. fields.Where(field => field.Now is not null && Settings.TokenFields.PartOf(field.Name) is not null)],
             InUse = inUse,
+            By = ByToken(entry),
         });
     }
 
@@ -763,7 +768,7 @@ internal static partial class AuditAlerts
         return new SecurityAlert(SecurityEvent.NewAdmin, $"{name} is now {role}",
             $"The account {name} is now {role}.{who}{before.Text} If you didn't expect this, check the Users page and the audit log.",
             time, before.Text.Length == 0 ? key : string.Create(CultureInfo.InvariantCulture, $"{key}:{group}:{before.Key}"), username)
-        { Always = before.Text.Length > 0 };
+        { Always = before.Text.Length > 0, Subjects = [$"{name} as {role}"], NameAgain = true, By = by };
     }
 
     private static int? Level(string digits) =>
@@ -804,6 +809,9 @@ internal static partial class AuditAlerts
     /// <summary>An account name for an alert, with anything that looks like a secret masked.</summary>
     public static string Name(string? username) =>
         AuditRedaction.Redact(username) is { Length: > 0 } name ? (name.Length > 100 ? name[..100] : name) : "an unknown account";
+
+    // As the alerts about it say: the number, never the name somebody gave it.
+    private static string? ByToken(AuditEntry entry) => IsByToken(entry) ? $"API token {entry.Via!.Split(':')[^1]} of {Name(entry.Username)}" : null;
 
     private static string By(AuditEntry entry) => entry.Username is null ? "Someone" : Name(entry.Username);
 

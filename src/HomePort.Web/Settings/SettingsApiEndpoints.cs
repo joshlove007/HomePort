@@ -312,7 +312,7 @@ internal static partial class SettingsApiEndpoints
 
                 if (rules.SignIn)
                 {
-                    SignInChanges.AuditToken(caller, Changed(before, view).Concat(rules.Secrets.Where(sent.Contains)).Union(ChoicesOf(view).Except(ChoicesOf(before)))
+                    SignInChanges.AuditToken(caller, Changed(before, view).Concat(SecretsReplaced(before, view) ? rules.Secrets.Where(sent.Contains) : []).Union(ChoicesOf(view).Except(ChoicesOf(before)))
                         .Select(field => TokenFields.After(area, field, before, view, asked.Value)),
                         caller.IsToken ? await InUseAsync(caller, cancellationToken) : []);
                     await caller.Db.SaveChangesAsync(cancellationToken);
@@ -416,6 +416,10 @@ internal static partial class SettingsApiEndpoints
         view is IWithSecrets { SecretsSet: var set } ? ETags.For(new { view, set = set.OrderBy(secret => secret.Key, StringComparer.Ordinal), choices = ChoicesOf(view) }) : ETags.For(view);
 
     private static IReadOnlyList<string> ChoicesOf<T>(T view) => view is IWithChoices { Choices: var choices } ? choices : [];
+
+    /// <summary>A secret was saved or removed. One sent back masked wasn't.</summary>
+    private static bool SecretsReplaced<T>(T before, T after) =>
+        before is IWithSecrets { SecretsSet: var was } && after is IWithSecrets { SecretsSet: var now } && (was.Count != now.Count || was.Except(now).Any());
 
     /// <summary>The names of the fields that differ, never what's in them.</summary>
     private static IEnumerable<string> Changed<T>(T before, T after) =>

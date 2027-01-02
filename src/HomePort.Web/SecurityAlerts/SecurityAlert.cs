@@ -56,6 +56,10 @@ internal sealed record SecurityAlert(
     /// <summary>The accounts (names, redacted) or addresses it's about, for summaries that merge several.</summary>
     public IReadOnlyList<string> Subjects { get; init; } = [];
 
+    /// <summary>Who did it, for the summary of those held back. Null: <see cref="Account"/>, if anybody.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? By { get; init; }
+
     /// <summary>The summary of those held back names their <see cref="Subjects"/> even if the first alert had the same.</summary>
     public bool NameAgain { get; init; }
 

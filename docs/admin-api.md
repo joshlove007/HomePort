@@ -528,7 +528,7 @@ token needs **`signin:write`** instead of `config:apply`.
   every change after which the directory or single sign-on, while it's in use, decides who signs in by anything else than at the last alert about it, whichever token
   changed it and also when that was while it was off: the alert names all of it.
 - One token's other repeated changes share one alert: more of the same within ten minutes, a setting put back and forth too, come as one
-  summary that names the fields, those that may be weaker first. After seven alerts in that time only one more comes at once for each kind of setting (the directory, its groups,
+  summary that names the fields, those that may be weaker first, and whose token it was. Each new value of a secret counts as another change; one sent back masked is none. After seven alerts in that time only one more comes at once for each kind of setting (the directory, its groups,
   single sign-on providers, guessing passwords, secrets and so on) that may be weaker or changes who signs in, whatever the token changed before. The alert says so, and the rest waits for the summary.
   A restart or a crash keeps the count: what alerted already may alert once more after it, still within those places. Only a crash while HomePort is sending alerts can repeat those it was sending. Changes of words and the like (the sign-in page's texts, a
   provider's name, when its client secret expires) are counted apart and always share one alert.

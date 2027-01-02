@@ -192,13 +192,14 @@ internal static class TokenFields
             return new(named);
         }
 
-        // A secret, or a field nobody decided about: whether another one is weaker can't be told, so it may be. It has no value to compare.
-        if (rule is null)
+        if (property is null)
         {
-            return new(named, true, Now: WeakerField.Mark(named), Was: WeakerField.Mark(named));
+            return WeakerField.Replaced(named);
         }
 
-        string Saved(T value) => JsonSerializer.Serialize(rule.Compared is { } compared ? compared(value) : property!.GetValue(value));
+        // One nobody decided about yet may be weaker with every change.
+        rule ??= Group(property.Name);
+        string Saved(T value) => JsonSerializer.Serialize(rule.Compared is { } compared ? compared(value) : property.GetValue(value));
         var (was, now) = (Saved(before), Saved(next));
         if (was == now)
         {

@@ -474,11 +474,6 @@ internal static partial class SettingsApiEndpoints
             var question = DirectoryGroupsAdmin.NeedsConfirmation(stored, submitted)
                 ? $"With this mapping, {DirectoryGroupsAdmin.PrivilegedPopulations(submitted)} at their next sign-in."
                 : null;
-            if (DirectoryGroupsAdmin.LetsMoreIn(stored, submitted))
-            {
-                Loosening(call);
-            }
-
             if (AdminRights(call, question, body) is { } rights)
             {
                 return rights;

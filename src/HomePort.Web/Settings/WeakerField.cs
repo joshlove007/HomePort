@@ -31,6 +31,12 @@ internal sealed partial record WeakerField(string Name, bool Weaker = false, lon
 
     public static string Mark(string value) => Convert.ToHexStringLower(HMACSHA256.HashData(Key, Encoding.UTF8.GetBytes(value)))[..12];
 
+    /// <summary>
+    /// A secret with another value, or removed. Whether that's weaker can't be told, so it may be, and every one is another: the marks are made
+    /// up each time and say nothing about the secret, not even whether it's one from before.
+    /// </summary>
+    public static WeakerField Replaced(string name) => new(name, true, Now: RandomNumberGenerator.GetHexString(12, lowercase: true), Was: RandomNumberGenerator.GetHexString(12, lowercase: true));
+
     public static WeakerField Read(string saved)
     {
         if (Marked().Match(saved) is { Success: true } marked)

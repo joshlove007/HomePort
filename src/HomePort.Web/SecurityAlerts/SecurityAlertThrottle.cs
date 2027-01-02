@@ -81,7 +81,7 @@ internal sealed class SecurityAlertThrottle
             {
                 if (!slot!.PassNews(alert, othersSignIn, out var spent))
                 {
-                    slot.Hold(alert);
+                    slot.Hold(alert, othersSignIn);
                     return false;
                 }
 
@@ -200,7 +200,7 @@ internal sealed class SecurityAlertThrottle
     {
         if (_slots.TryGetValue(ManyFailuresKey, out var many) && IsOpen(many.Start, at, now))
         {
-            many.Hold(alert);
+            many.Hold(alert, []);
             return [];
         }
 
@@ -258,11 +258,13 @@ internal sealed class SecurityAlertThrottle
         var named = weaker + (slot.Names.Count == 0 ? string.Empty
             : weaker.Length > 0 ? $" Others were about {string.Join(", ", slot.Names)}{(slot.OtherNames > 0 ? $" and {slot.OtherNames.ToString(CultureInfo.InvariantCulture)} more" : string.Empty)}."
             : $" They were about {string.Join(", ", slot.Names)}{(slot.OtherNames > 0 ? $" and {slot.OtherNames.ToString(CultureInfo.InvariantCulture)} more" : string.Empty)}.");
+        var who = slot.Who.Count == 0 ? string.Empty
+            : $" Who and where from: {string.Join(", ", slot.Who)}{(slot.OtherWho > 0 ? $" and {slot.OtherWho.ToString(CultureInfo.InvariantCulture)} more" : string.Empty)}.";
         return first with
         {
             Id = Guid.NewGuid(),
             Title = $"{count} more: {first.Title}",
-            Text = $"{count} more alert(s) like \"{first.Title}\" were held back in the {minutes} minutes after it.{named} The audit log has each one.",
+            Text = $"{count} more alert(s) like \"{first.Title}\" were held back in the {minutes} minutes after it.{named}{who} The audit log has each one.",
             Time = now,
             Count = slot.HeldBack,
             Subjects = [.. slot.Weaker.Keys, .. slot.Names],
@@ -275,10 +277,11 @@ internal sealed class SecurityAlertThrottle
         public Slot(AlertWindow saved)
             : this(saved.First, saved.Start)
         {
-            (Passed, HeldBack, OtherNames) = (saved.Passed, saved.HeldBack, saved.OtherNames);
+            (Passed, HeldBack, OtherNames, OtherWho) = (saved.Passed, saved.HeldBack, saved.OtherNames, saved.OtherWho);
             _kinds.UnionWith(saved.Kinds);
             _spent.UnionWith(saved.Spent);
             Names.AddRange(saved.Names);
+            Who.AddRange(saved.Who);
             foreach (var (name, level) in saved.Levels)
             {
                 _levels[name] = level;
@@ -290,7 +293,7 @@ internal sealed class SecurityAlertThrottle
             }
         }
 
-        public AlertWindow Save() => new(First, Start, Passed, HeldBack, [.. _kinds], [.. _spent], new(_levels), new(Weaker), [.. Names], OtherNames);
+        public AlertWindow Save() => new(First, Start, Passed, HeldBack, [.. _kinds], [.. _spent], new(_levels), new(Weaker), [.. Names], OtherNames, [.. Who], OtherWho);
 
         public SecurityAlert First { get; } = first;
 
@@ -362,9 +365,22 @@ internal sealed class SecurityAlertThrottle
 
         public int OtherNames { get; private set; }
 
-        public void Hold(SecurityAlert alert)
+        /// <summary>Who did those, and the addresses they came from, at most <see cref="NamesKept"/>; <see cref="OtherWho"/> counts the rest.</summary>
+        public List<string> Who { get; } = [];
+
+        public int OtherWho { get; private set; }
+
+        /// <summary>Counts it, and keeps what it would have named for the summary.</summary>
+        /// <param name="othersSignIn">What somebody else may have changed and decides who signs in since this one: news too, until it alerts.</param>
+        public void Hold(SecurityAlert alert, IEnumerable<string> othersSignIn)
         {
             HeldBack++;
+            foreach (var name in othersSignIn)
+            {
+                Weaker.TryAdd(name, null);
+                Names.Remove(name);
+            }
+
             foreach (var field in alert.Weakened)
             {
                 Weaker[field.Name] = Weaker.GetValueOrDefault(field.Name) is { } worst && field.Level is { } level ? Math.Max(worst, level) : field.Level;
@@ -382,6 +398,24 @@ internal sealed class SecurityAlertThrottle
                     OtherNames++;
                 }
             }
+
+            // Failed sign-ins over the cap are about accounts and addresses already.
+            if (First.ThrottleKey == ManyFailuresKey)
+            {
+                return;
+            }
+
+            foreach (var who in new[] { alert.By ?? (alert.Account is null ? null : AuditAlerts.Name(alert.Account)), alert.Address }.OfType<string>().Where(who => !Names.Contains(who, StringComparer.Ordinal) && !Who.Contains(who, StringComparer.Ordinal)))
+            {
+                if (Who.Count < NamesKept)
+                {
+                    Who.Add(who);
+                }
+                else
+                {
+                    OtherWho++;
+                }
+            }
         }
     }
 }
@@ -391,4 +425,4 @@ internal sealed record ThrottleState(List<AlertWindow> Windows, Dictionary<strin
 
 /// <summary>A window still running (<see cref="SecurityAlertThrottle.Window"/>): what went out in it and what waits for its summary.</summary>
 internal sealed record AlertWindow(
-    SecurityAlert First, DateTime Start, int Passed, int HeldBack, List<string> Kinds, List<string> Spent, Dictionary<string, long> Levels, Dictionary<string, long?> Weaker, List<string> Names, int OtherNames);
+    SecurityAlert First, DateTime Start, int Passed, int HeldBack, List<string> Kinds, List<string> Spent, Dictionary<string, long> Levels, Dictionary<string, long?> Weaker, List<string> Names, int OtherNames, List<string> Who, int OtherWho);

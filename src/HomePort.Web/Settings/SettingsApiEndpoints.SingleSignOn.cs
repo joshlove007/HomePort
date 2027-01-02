@@ -284,24 +284,10 @@ internal static partial class SettingsApiEndpoints
             }, cancellationToken);
     }
 
-    // Only to say how much a change gives, so one provider stays readable when these aren't.
-    private static async Task<OidcSettings> SharedAsync(AdminCall call, CancellationToken cancellationToken)
-    {
-        try
-        {
-            return await Store(call).GetCheckedAsync<OidcSettings>(OidcSettings.Section, cancellationToken);
-        }
-        catch (System.Text.Json.JsonException)
-        {
-            return new OidcSettings { DefaultGroupId = GroupLevels.Guest };
-        }
-    }
-
     private static async Task<SingleSignOnProviderArea> ReadProviderAsync(AdminCall call, OidcPreset preset, CancellationToken cancellationToken)
     {
         var saved = await Store(call).GetCheckedAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(preset.Id), cancellationToken);
         var secrets = await SecretsSetAsync(call, [OidcProviderSettings.SecretName(preset.Id)], cancellationToken);
-        var shared = await SharedAsync(call, cancellationToken);
         var isShip = await ShipSignIn.IsShipAsync(call.Services, preset, cancellationToken);
         return new SingleSignOnProviderArea
         {

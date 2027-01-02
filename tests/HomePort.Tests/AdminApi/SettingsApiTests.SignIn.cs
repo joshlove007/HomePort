@@ -1104,23 +1104,26 @@ public sealed partial class SettingsApiTests
             var (directory, groups) = (new DirectoryView(true, "both", "one", "", ""), new GroupsView(4, null));
             var (directoryThen, groupsThen) = (directory, groups);
             var alertsOf = new Dictionary<int, List<SecurityAlert>> { [1] = [], [2] = [] };
+            var waiting = new Dictionary<int, HashSet<string>> { [1] = [], [2] = [] };
             for (var step = 0; step < 25; step++)
             {
                 var (was, wasGroups) = (directory, groups);
                 string Pick(params string[] of) => of[random.Next(of.Length)];
-                switch (random.Next(7))
+                var secret = false;
+                switch (random.Next(8))
                 {
                     case 0: directory = directory with { Enabled = !directory.Enabled }; break;
                     case 1: directory = directory with { Mode = Pick("internal", "both", "external") }; break;
                     case 2: directory = directory with { Host = Pick("one", "two", "three") }; break;
                     case 3: directory = directory with { BaseDn = Pick("", "dc=a", "dc=b") }; break;
                     case 4: directory = directory with { Suffix = Pick("", "@a.example.com") }; break;
+                    case 6: secret = true; break;
                     case 5: groups = groups with { Staff = random.Next(2, 5) }; break;
                     default: groups = groups with { Everyone = Pick("", "4") is { Length: > 0 } text ? int.Parse(text, System.Globalization.CultureInfo.InvariantCulture) : null }; break;
                 }
 
                 var token = random.Next(1, 3);
-                List<WeakerField> fields = [.. Changed("directory", was.Area, directory.Area), .. Changed("directory-groups", wasGroups.Area, groups.Area)];
+                List<WeakerField> fields = [.. Changed("directory", was.Area, directory.Area), .. Changed("directory-groups", wasGroups.Area, groups.Area), .. secret ? [WeakerField.Replaced("directory bindPassword")] : Array.Empty<WeakerField>()];
                 if (fields.Count == 0)
                 {
                     continue;
@@ -1155,6 +1158,11 @@ public sealed partial class SettingsApiTests
                     (directoryThen, groupsThen) = (directory, groups);
                     alertsOf[token].AddRange(sent);
                 }
+                else
+                {
+                    // Held back: the summary has to name all of it, the other token's too.
+                    waiting[token].UnionWith(fields.Select(field => field.Name).Concat(used ? others : []));
+                }
 
                 now += TimeSpan.FromSeconds(random.Next(20));
                 if (random.Next(10) == 0)
@@ -1162,6 +1170,14 @@ public sealed partial class SettingsApiTests
                     // A real one makes the marks with another key from here on.
                     (throttle, key) = (Restarted(throttle), RandomNumberGenerator.GetBytes(32));
                 }
+            }
+
+            var end = now + SecurityAlertThrottle.Window;
+            var summaries = throttle.Due(end, end);
+            foreach (var (token, names) in waiting.Where(pair => pair.Value.Count > 0))
+            {
+                var summary = Assert.Single(summaries, alert => alert.ThrottleKey.EndsWith($"api:{9300 + token}", StringComparison.Ordinal));
+                Assert.All(names.Append($"API token {9300 + token} of alex"), name => Assert.Contains(name, summary.Text, StringComparison.Ordinal));
             }
         }
 
@@ -1205,6 +1221,11 @@ public sealed partial class SettingsApiTests
                 var changed = Enumerable.Range(0, random.Next(1, 3)).Select(_ => fields[random.Next(fields.Length)]).DistinctBy(field => field.Name).Select(field =>
                 {
                     var weaker = random.Next(4) == 0;
+                    if (field.Name.EndsWith("bindPassword", StringComparison.Ordinal) || field.Name.EndsWith("clientSecret", StringComparison.Ordinal))
+                    {
+                        return WeakerField.Replaced(field.Name);
+                    }
+
                     return field.Number ? new WeakerField(field.Name, weaker, random.Next(1, 100)) : new WeakerField(field.Name, weaker, Now: $"{mark++}", Was: $"{mark++}");
                 }).ToArray();
                 var alert = ByToken(now, changed) with { ThrottleKey = $"token{token}" };
@@ -1232,6 +1253,115 @@ public sealed partial class SettingsApiTests
         }
 
         Assert.True(late > 1000, $"{late}");
+    }
+
+    /// <summary>Each new value of a secret is news, in as many places as anything else gets, and one sent back masked is no change.</summary>
+    [Fact]
+    public async Task Every_replaced_secret_counts_and_a_masked_one_does_not()
+    {
+        var (token, id, _) = await SignInTokenAsync(high: true);
+        var alerts = new TokenAlerts(this, [id]);
+        Assert.Contains("directory bindPassword (may be weaker)", Assert.Single(await alerts.ChangeAsync("directory", token, DirectorySetUp)).Text, StringComparison.Ordinal);
+
+        const string Secret = $$"""{"bindPassword":"made-up-{0}","giveAdminRights":true,"changesWhoSignsIn":true}""";
+        var sent = new List<SecurityAlert>();
+        for (var i = 0; i < 12; i++)
+        {
+            sent.AddRange(await alerts.ChangeAsync("directory", token, Secret.Replace("{0}", $"{i}", StringComparison.Ordinal)));
+        }
+
+        // The rest of the ordinary places, and one more for the kind.
+        Assert.Equal(SecurityAlertThrottle.OrdinaryPlaces, sent.Count);
+        Assert.Contains("the last about a password or client secret", sent[^1].Text, StringComparison.Ordinal);
+
+        alerts = new TokenAlerts(this, [id]);
+        await alerts.ChangeAsync("directory", token, Secret.Replace("{0}", "a", StringComparison.Ordinal));
+        var masked = await alerts.ChangeAsync("directory", token, $$"""{"baseDn":"dc=other,dc=example,dc=com","bindPassword":"{{SecretStore.Masked}}","giveAdminRights":true,"changesWhoSignsIn":true}""");
+        Assert.DoesNotContain("bindPassword", Assert.Single(masked).Text, StringComparison.Ordinal);
+
+        var details = (await _factory.AuditAsync(SignInChanges.ByTokenAction)).Select(entry => entry.Detail!).ToList();
+        Assert.DoesNotContain(details, detail => detail.Contains("made-up", StringComparison.Ordinal));
+        var marks = details.SelectMany(detail => System.Text.RegularExpressions.Regex.Matches(detail, "bindPassword \\(weaker #([0-9a-f]{12}) was #([0-9a-f]{12})\\)").SelectMany(match => new[] { match.Groups[1].Value, match.Groups[2].Value })).ToList();
+        Assert.Equal(28, marks.Count);
+        Assert.Distinct(marks);
+    }
+
+    /// <summary>
+    /// Every kind of alert that shares a key with others, so a second one can be held back: the summary names what that one would have,
+    /// who did it included. All the others have a key of their own for each entry.
+    /// </summary>
+    [Fact]
+    public async Task A_summary_names_what_the_alerts_it_stands_for_would_have()
+    {
+        var admin = await _factory.AddUserAsync("summary-admin", GroupLevels.Admin);
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+        var now = DateTime.UtcNow;
+        await _factory.UpdateAsync(async setup =>
+        {
+            string[] addresses = ["192.0.2.1", "198.51.100.1", "203.0.113.3"];
+            setup.Sessions.AddRange(addresses.Select((address, i) => new Session
+            {
+                Id = $"summary-{i + 1}", UserId = admin.Id, Created = now.AddHours(i - 5), LastSeen = now, Expires = now.AddDays(1), UserAgent = "Test", IpAddress = address,
+            }));
+            await setup.SaveChangesAsync(Cancel);
+        });
+        var id = 9_400_000_000;
+        AuditEntry Entry(string action, string detail, string by, string? via = null, int? user = null, string? session = null) => new() { SessionId = session, Id = id++, Action = action, Detail = detail, Username = by, Via = via, UserId = user, Time = now };
+        async Task<SecurityAlert> OfAsync(AuditEntry entry)
+        {
+            var raised = new List<SecurityAlert>();
+            var state = new SecurityAlertState { GateOn = true, Admins = { [admin.Id] = GroupLevels.Admin } };
+            var scan = new ScanContext(db, new SecurityAlertSettings { FailedSignInCount = 2 }, new FailedSignInCounter(), raised.Add, state);
+            await AuditAlerts.ClassifyAsync(scan, entry, Cancel);
+            if (entry.Action == "signin.failed")
+            {
+                await AuditAlerts.ClassifyAsync(scan, entry, Cancel);
+            }
+
+            AuditAlerts.RaiseFailures(scan.FailureAlerts, now, raised.Add);
+            return Assert.Single(raised);
+        }
+
+        (string What, SecurityAlert First, SecurityAlert Held, string[] Names)[] pairs =
+        [
+            ("SHIP held", await OfAsync(Entry(Web.Auth.ShipDirectory.ShipFollower.HeldAction, "Would lose access: one", "first")),
+                await OfAsync(Entry(Web.Auth.ShipDirectory.ShipFollower.HeldAction, "Would lose access: two", "second")), ["Would lose access: two", "second"]),
+            ("SHIP match", await OfAsync(Entry(Web.Auth.ShipDirectory.ShipFollower.MatchAction, "The same user name: one", "first")),
+                await OfAsync(Entry(Web.Auth.ShipDirectory.ShipFollower.MatchAction, "The same user name: two", "second")), ["The same user name: two", "second"]),
+            ("SHIP switch", await OfAsync(Entry(Web.Auth.ShipDirectory.ShipSwitch.OnAction, "x", "first")), await OfAsync(Entry(Web.Auth.ShipDirectory.ShipSwitch.OffAction, "x", "second")), ["turning it off", "second"]),
+            ("SHIP failed", await OfAsync(Entry(Web.Auth.ShipDirectory.ShipSync.FailedAction, "No answer.", "first")), await OfAsync(Entry(Web.Auth.ShipDirectory.ShipSync.FailedAction, "Wrong key.", "second")), ["Wrong key.", "second"]),
+            ("alerts off", await OfAsync(Entry(SecurityAlertsAdmin.SourceOffAction, "Switched off ship alerts", "first", "api:9401")) with { Kinds = [] },
+                await OfAsync(Entry(SecurityAlertsAdmin.SourceOffAction, "Switched off rigging alerts", "second", "api:9401")) with { Kinds = [] }, ["rigging alerts", "API token 9401 of second"]),
+            ("trusted", await OfAsync(Entry(Web.ApiTokens.ApiTokenTrust.AppliedAction, "x", "first", "api:9402")), await OfAsync(Entry(Web.ApiTokens.ApiTokenTrust.AppliedAction, "x", "second", "api:9402")), ["API token 9402 of second"]),
+            ("import", await OfAsync(Entry("import.organizr", "x", "first")), await OfAsync(Entry("import.organizr", "x", "second")), ["second"]),
+            ("sign-in settings", await OfAsync(Entry(SignInChanges.ByTokenAction, "API token 9403 'x': sign-in layout", "first", "api:9403")),
+                await OfAsync(Entry(SignInChanges.ByTokenAction, "API token 9403 'x': sign-in layout", "second", "api:9403")), ["sign-in layout", "API token 9403 of second"]),
+            ("words", await OfAsync(Entry(SignInChanges.ByTokenAction, "API token 9404 'x': sign-in title", "first", "api:9404")),
+                await OfAsync(Entry(SignInChanges.ByTokenAction, "API token 9404 'x': sign-in text", "second", "api:9404")), ["sign-in text", "API token 9404 of second"]),
+            ("failures", await OfAsync(Entry("signin.failed", "ip=198.51.100.1", "summary-admin", user: admin.Id)), await OfAsync(Entry("signin.failed", "ip=198.51.100.2", "summary-admin", user: admin.Id)), ["summary-admin", "198.51.100.2"]),
+            ("lockout", await OfAsync(Entry(AuditAlerts.LockoutAction, "ip=198.51.100.1", "summary-admin", user: admin.Id)), await OfAsync(Entry(AuditAlerts.LockoutAction, "ip=198.51.100.2", "summary-admin", user: admin.Id)), ["summary-admin", "198.51.100.2"]),
+            ("local account", await OfAsync(Entry(LocalAccount.WrongCodeAction, "ip=198.51.100.1", "local")), await OfAsync(Entry(LocalAccount.WrongCodeAction, "ip=198.51.100.2", "local")), ["local", "198.51.100.2"]),
+            ("new device", await OfAsync(Entry("signin.ok", "ip=198.51.100.1", "summary-admin", user: admin.Id, session: "summary-2")),
+                await OfAsync(Entry("signin.ok", "ip=203.0.113.3", "summary-admin", user: admin.Id, session: "summary-3")), ["summary-admin", "203.0.113.0/24", "203.0.113.3"]),
+            ("second step off", await OfAsync(Entry("user.2fa.off", "x", "summary-admin", user: admin.Id)), await OfAsync(Entry("user.2fa.off", $"User {admin.Id} 'summary-admin'", "second", user: admin.Id + 1000)), ["summary-admin", "second"]),
+            ("API key", await OfAsync(Entry(AuditAlerts.ApiKeyAction, "x", "first")), await OfAsync(Entry(AuditAlerts.ApiKeyAction, "x", "second")), ["second"]),
+            ("gate", AuditAlerts.GateOff(Entry("gate.proxy", "x", "first"), now), AuditAlerts.GateOff(Entry("gate.proxy", "x", "second"), now), ["second"]),
+            ("tls", AuditAlerts.TlsWeakened("Directory", now, "ldap", Entry("x", "x", "first")), AuditAlerts.TlsWeakened("Directory", now, "ldap", Entry("x", "x", "second")), ["Directory", "second"]),
+            ("new admin", await AuditAlerts.NewAdminAsync(db, admin.Id, admin.Username, GroupLevels.CoAdmin, "first", now, null, Cancel),
+                await AuditAlerts.NewAdminAsync(db, admin.Id, admin.Username, GroupLevels.Admin, "second", now, null, Cancel), ["summary-admin as an Admin", "second"]),
+        ];
+
+        foreach (var (what, first, held, names) in pairs)
+        {
+            var throttle = new SecurityAlertThrottle();
+            Assert.True(throttle.TryPass(first, now, out _), what);
+            Assert.False(throttle.TryPass(held, now, out var extra), what);
+            Assert.True(extra.Count == 0, what);
+            var summary = Assert.Single(Restarted(throttle).Due(now + SecurityAlertThrottle.Window, now + SecurityAlertThrottle.Window));
+            var said = $"{summary.Title} {summary.Text}";
+            Assert.All([.. names, .. held.Subjects, .. new[] { held.By ?? held.Account, held.Address }.OfType<string>()], name => Assert.True(said.Contains(name, StringComparison.Ordinal), $"{what}: {name} isn't in {said}"));
+        }
     }
 
     private sealed record DirectoryView(bool Enabled, string Mode, string Host, string BaseDn, string Suffix)
