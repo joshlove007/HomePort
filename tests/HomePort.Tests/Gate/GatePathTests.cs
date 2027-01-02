@@ -293,7 +293,7 @@ public sealed class GatePathTests(GatePathFixture fixture) : IClassFixture<GateP
 
             foreach (var client in new[] { null, http2 })
             {
-                await Assert.ThrowsAsync<WebSocketException>(() => ConnectAsync(host, sent, client));
+                Assert.Equal(HttpStatusCode.Unauthorized, await RefusedAsync(host, sent, client));
                 Assert.Empty(fixture.Got);
                 Assert.Equal(got, await ConnectAsync(host, sent, client, cookie));
             }
@@ -314,8 +314,25 @@ public sealed class GatePathTests(GatePathFixture fixture) : IClassFixture<GateP
         foreach (var client in new[] { null, http2 })
         {
             Assert.Equal((HttpStatusCode.Unauthorized, null), await SendAsync("ruled.example.com", sent, http2: client is not null));
-            await Assert.ThrowsAsync<WebSocketException>(() => ConnectAsync("ruled.example.com", sent, client));
+            Assert.Equal(HttpStatusCode.Unauthorized, await RefusedAsync("ruled.example.com", sent, client));
             Assert.Empty(fixture.Got);
+        }
+    }
+
+    /// <summary>What the two tests above lean on: a guest gets the open part of the same apps, so a refusal there comes from the path.</summary>
+    [Theory]
+    [InlineData("closed.example.com", "/administrator")]
+    [InlineData("closed.example.com", "/x/admin")]
+    [InlineData("some.example.com", "/administrator")]
+    [InlineData("some.example.com", "/x/admin")]
+    [InlineData("ruled.example.com", "/public/a")]
+    public async Task A_guest_reaches_the_open_part_of_an_app_with_rules(string host, string path)
+    {
+        using var http2 = Client(http2: true);
+        foreach (var client in new[] { null, http2 })
+        {
+            Assert.Equal((HttpStatusCode.OK, path), await SendAsync(host, path, http2: client is not null));
+            Assert.Equal(path, await ConnectAsync(host, path, client));
         }
     }
 
@@ -351,10 +368,30 @@ public sealed class GatePathTests(GatePathFixture fixture) : IClassFixture<GateP
         return (response.StatusCode, fixture.Got.TryDequeue(out var got) ? got : null);
     }
 
+    /// <summary>The address the app got for a WebSocket.</summary>
     private async Task<string?> ConnectAsync(string host, string target, HttpClient? http2 = null, string? cookie = null)
     {
         fixture.Got.Clear();
-        using var socket = new ClientWebSocket();
+        using var socket = Socket(host, http2, cookie);
+        await socket.ConnectAsync(SocketUrl(target, http2), http2, Cancel);
+        await socket.ReceiveAsync(new byte[10], Cancel);
+        Assert.Equal("hello", socket.CloseStatusDescription);
+        return fixture.Got.TryDequeue(out var got) ? got : null;
+    }
+
+    /// <summary>The status a guest's WebSocket is refused with.</summary>
+    private async Task<HttpStatusCode> RefusedAsync(string host, string target, HttpClient? http2)
+    {
+        fixture.Got.Clear();
+        using var socket = Socket(host, http2, cookie: null);
+        socket.Options.CollectHttpResponseDetails = true;
+        await Assert.ThrowsAsync<WebSocketException>(() => socket.ConnectAsync(SocketUrl(target, http2), http2, Cancel));
+        return socket.HttpStatusCode;
+    }
+
+    private static ClientWebSocket Socket(string host, HttpClient? http2, string? cookie)
+    {
+        var socket = new ClientWebSocket();
         socket.Options.SetRequestHeader("Host", host);
         socket.Options.SetRequestHeader("X-Forwarded-Proto", "https");
         if (cookie is not null)
@@ -367,12 +404,12 @@ public sealed class GatePathTests(GatePathFixture fixture) : IClassFixture<GateP
             (socket.Options.HttpVersion, socket.Options.HttpVersionPolicy) = (HttpVersion.Version20, HttpVersionPolicy.RequestVersionExact);
         }
 
-        var server = http2 is null ? fixture.Http1 : fixture.Http2;
-        await socket.ConnectAsync(new Uri($"ws://{server.Authority}{target}", new UriCreationOptions { DangerousDisablePathAndQueryCanonicalization = true }), http2, Cancel);
-        await socket.ReceiveAsync(new byte[10], Cancel);
-        Assert.Equal("hello", socket.CloseStatusDescription);
-        return fixture.Got.TryDequeue(out var got) ? got : null;
+        return socket;
     }
+
+    // As written: .NET would tidy the path up first.
+    private Uri SocketUrl(string target, HttpClient? http2) =>
+        new($"ws://{(http2 is null ? fixture.Http1 : fixture.Http2).Authority}{target}", new UriCreationOptions { DangerousDisablePathAndQueryCanonicalization = true });
 
     private async Task<string> SignInAsync()
     {
