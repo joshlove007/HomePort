@@ -150,7 +150,7 @@ internal static class BarApps
 
     /// <summary>
     /// The gated app an <c>Origin</c> belongs to, when it's exactly the origin of a gated app with the bar on: HomePort's
-    /// scheme and port (the gate serves its apps from the same address HomePort has) and the app's host. Null otherwise.
+    /// scheme, the port its apps are on (<see cref="GateConfig.AppsAt(Uri)"/>) and the app's host. Null otherwise.
     /// </summary>
     internal static GateRoute? AllowedOrigin(string? origin, GateConfig gate, string? publicUrl)
     {
@@ -162,14 +162,14 @@ internal static class BarApps
 
         var host = GateSettings.NormalizeHostName(uri.HostName());
         return gate.Routes.FirstOrDefault(route => route.InjectBar && route.PathPrefix is null && route.Host == host) is { } route &&
-               string.Equals(origin, OriginFor(route.Host, portal), StringComparison.Ordinal)
+               string.Equals(origin, OriginFor(route.Host, gate.AppsAt(portal)), StringComparison.Ordinal)
             ? route
             : null;
     }
 
-    /// <summary>The origin of a gated app's pages: HomePort's scheme and port with the app's host.</summary>
-    internal static string OriginFor(string host, Uri portal) =>
-        portal.IsDefaultPort ? $"{portal.Scheme}://{host}" : $"{portal.Scheme}://{host}:{portal.Port.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
+    /// <summary>The origin of a gated app's pages: the scheme and port of <paramref name="apps"/> (<see cref="GateConfig.AppsAt(Uri)"/>) with the app's host.</summary>
+    internal static string OriginFor(string host, Uri apps) =>
+        apps.IsDefaultPort ? $"{apps.Scheme}://{host}" : $"{apps.Scheme}://{host}:{apps.Port.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
 
     /// <summary>The launcher's groups, as the portal header shows them.</summary>
     internal static List<BarGroup> Groups(PortalMenu menu, string portal, Dock.DockApps docks, Func<Uri, bool> isCurrent) =>

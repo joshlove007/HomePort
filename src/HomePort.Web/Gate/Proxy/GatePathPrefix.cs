@@ -1,3 +1,4 @@
+using HomePort.Web.Hosting;
 using Microsoft.Extensions.Primitives;
 
 namespace HomePort.Web.Gate.Proxy;
@@ -24,11 +25,10 @@ internal static class GatePathPrefix
         }
 
         var headers = http.Response.Headers;
-        var publicOrigin = $"{http.Request.Scheme}://{http.Request.Host.ToUriComponent()}";
         if (headers.Location.ToString() is { Length: > 0 } location)
         {
             var requestPath = http.Request.Path.ToUriComponent() + http.Request.QueryString.ToUriComponent();
-            headers.Location = Location(location, prefix, route.StripPathPrefix, publicOrigin, route.Backend, requestPath);
+            headers.Location = Location(location, prefix, route.StripPathPrefix, PublicOrigin(http), route.Backend, requestPath, RequestOrigin(http));
         }
 
         if (headers.SetCookie.Count > 0)
@@ -55,6 +55,18 @@ internal static class GatePathPrefix
     }
 
     /// <summary>
+    /// HomePort's origin as people have it: that of its saved address when the request is for that host, because a proxy may leave the
+    /// port out of <c>Host</c>. Another name or address of HomePort's (at home, or an extra host) stays as it was asked for.
+    /// </summary>
+    internal static string PublicOrigin(HttpContext http) =>
+        Uri.TryCreate(http.RequestServices.GetRequiredService<HomePortOptions>().Address.PublicUrlFor(http), UriKind.Absolute, out var portal) &&
+        portal.Scheme == http.Request.Scheme && GateSettings.NormalizeHostName(portal.HostName().Trim('[', ']')) == GateSettings.NormalizeHostName(http.Request.HostName().Trim('[', ']'))
+            ? SecurityHeaders.Origin(portal)
+            : RequestOrigin(http);
+
+    private static string RequestOrigin(HttpContext http) => $"{http.Request.Scheme}://{http.Request.Host.ToUriComponent()}";
+
+    /// <summary>
     /// A redirect as people must follow it: a path at the app's root (<c>/login</c>) or an absolute URL on the app's own
     /// backend address or on the public host becomes a path under the prefix on the public host. With the prefix kept
     /// (the app knows its base URL) a path already under it stays as it is. A backend with a base path
@@ -67,7 +79,8 @@ internal static class GatePathPrefix
     /// a slash only before the query; the query and fragment are kept as the app sent them.
     /// </summary>
     /// <param name="requestPath">The public path (and query) of the request the redirect answers, such as <c>/app/logout</c>.</param>
-    internal static string Location(string location, string prefix, bool strip, string publicOrigin, Uri backend, string requestPath)
+    /// <param name="askedFor">HomePort's origin as the app saw it, when that isn't <paramref name="publicOrigin"/>: a proxy left the port out.</param>
+    internal static string Location(string location, string prefix, bool strip, string publicOrigin, Uri backend, string requestPath, string? askedFor = null)
     {
         var basePath = backend.AbsolutePath.TrimEnd('/');
         // Read it as browsers do: tabs and newlines anywhere are dropped, spaces and control characters around it too.
@@ -84,7 +97,8 @@ internal static class GatePathPrefix
             // The same host and port, whatever the scheme: //upstream:80/ on an https page names http://upstream/ too.
             var onBackend = string.Equals(absolute.Authority, backend.Authority, StringComparison.OrdinalIgnoreCase)
                 || (string.Equals(absolute.Host, backend.Host, StringComparison.OrdinalIgnoreCase) && absolute.Port == backend.Port);
-            var onPublic = string.Equals(Hosting.SecurityHeaders.Origin(absolute), publicOrigin, StringComparison.OrdinalIgnoreCase);
+            var origin = SecurityHeaders.Origin(absolute);
+            var onPublic = string.Equals(origin, publicOrigin, StringComparison.OrdinalIgnoreCase) || string.Equals(origin, askedFor, StringComparison.OrdinalIgnoreCase);
             if (onBackend)
             {
                 return WithoutBase(PathAsSent(absolute, resolved), basePath) is { } appPath

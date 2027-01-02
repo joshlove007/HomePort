@@ -70,16 +70,17 @@ internal static class GateApiEndpoints
 
     internal sealed record GateHealthList(bool GateOn, IReadOnlyList<GateHealthEntry> Items);
 
-    /// <summary>The gate-wide settings; those from <c>HomePort__</c> environment variables are read-only here.</summary>
+    /// <summary>The gate-wide settings (<c>appPort</c> is null while nobody chose: then apps are on the standard port); those from <c>HomePort__</c> environment variables are read-only here.</summary>
     internal sealed record GateSettingsView(
         bool ProxyEnabled, bool Active, IReadOnlyList<string> LanNetworks, string? AppDomain, string? PortalHost, IReadOnlyList<string> AdditionalHosts,
-        string UnknownHosts, bool AccessLog);
+        string UnknownHosts, bool AccessLog, string? AppPort);
 
     /// <summary>The body of <c>PUT /gate/settings</c>; a field left out stays as it is.</summary>
     internal sealed class SettingsBody
     {
         public bool? ProxyEnabled { get; set; }
         public List<string>? LanNetworks { get; set; }
+        public string? AppPort { get; set; }
     }
 
     internal sealed record ImportChangeView(string Host, string Action, string Details, bool ChangesAccess);
@@ -485,7 +486,7 @@ internal static class GateApiEndpoints
 
         if (body is null || body.LanNetworks?.Any(network => network is null) == true)
         {
-            return Invalid("Send a JSON object with proxyEnabled (true or false) and/or lanNetworks (a list of networks); nothing else.");
+            return Invalid("Send a JSON object with proxyEnabled (true or false), lanNetworks (a list of networks) and/or appPort (\"homeport\" or \"standard\"); nothing else.");
         }
 
         if (body.LanNetworks?.Any(network => network.Trim().Any(c => c == ',' || char.IsWhiteSpace(c))) == true)
@@ -493,7 +494,13 @@ internal static class GateApiEndpoints
             return Invalid("lanNetworks takes one network per entry.");
         }
 
-        call = await SignInProof.ForCallAsync(call, request.HttpContext, ConfirmGroup.Addresses, code, password, "adding a LAN network");
+        var port = GateSettings.ParsePort(body.AppPort);
+        if (body.AppPort is not null && port is null)
+        {
+            return Invalid("appPort is \"homeport\" (HomePort's own port) or \"standard\" (443, or 80 over http).");
+        }
+
+        call = await SignInProof.ForCallAsync(call, request.HttpContext, ConfirmGroup.Addresses, code, password, "adding a LAN network or changing the port of the apps");
         var options = call.Services.GetRequiredService<HomePortOptions>();
         var error = await AdminWrite.RunAsync(call.Db, async () =>
         {
@@ -503,8 +510,17 @@ internal static class GateApiEndpoints
             }
 
             var gate = await new SettingsStore(call.Db, call.Time).GetAsync<GateSettings>(GateSettings.Section, cancellationToken);
-            return await GateAdmin.SaveSettingsAsync(call.Db, call.Caller, call.Time, options, body.ProxyEnabled ?? gate.ProxyEnabled,
-                string.Join(", ", body.LanNetworks ?? gate.LanNetworks), token => call.ConfirmAsync(ConfirmGroup.Addresses, token), call);
+            // Only the port: nothing else is saved, or said in the audit log.
+            if ((body.AppPort is null || body.ProxyEnabled is not null || body.LanNetworks is not null) &&
+                await GateAdmin.SaveSettingsAsync(call.Db, call.Caller, call.Time, options, body.ProxyEnabled ?? gate.ProxyEnabled,
+                    string.Join(", ", body.LanNetworks ?? gate.LanNetworks), token => call.ConfirmAsync(ConfirmGroup.Addresses, token), call) is { } refused)
+            {
+                return refused;
+            }
+
+            return port is { } chosen
+                ? await GateAdmin.SaveAppPortAsync(call.Db, call.Caller, call.Time, options, chosen, token => call.ConfirmAsync(ConfirmGroup.Addresses, token), call)
+                : null;
         }, cancellationToken);
         if (error is not null)
         {
@@ -641,7 +657,7 @@ internal static class GateApiEndpoints
                 UnknownHostAnswer.Allow => "allow",
                 _ => "not-found",
             },
-            options.GateAccessLog);
+            options.GateAccessLog, GateSettings.PortName(gate.AppPort));
     }
 
     private static string AccessName(GatePathAccess access) => access switch
@@ -697,7 +713,7 @@ internal static class GateApiEndpoints
 
         var store = new SettingsStore(call.Db, call.Time);
         var gate = await store.GetAsync<GateSettings>(GateSettings.Section, cancellationToken);
-        var (jellyfin, _, _) = await Sso.Jellyfin.JellyfinHandoff.HostAsync(store, cancellationToken);
+        var (jellyfin, _, _) = await Sso.Jellyfin.JellyfinHandoff.HostAsync(store, call.Services.GetRequiredService<GateConfig>().AppsAt(call.Services.GetRequiredService<HomePortOptions>().PublicUrl), cancellationToken);
         var docked = (await Dock.DockApps.LoadAsync(store, cancellationToken)).Apps.Values
             .Select(dock => Uri.TryCreate(dock.Origin, UriKind.Absolute, out var origin) ? GateSettings.NormalizeHostName(origin.HostName()) : null)
             .ToHashSet();

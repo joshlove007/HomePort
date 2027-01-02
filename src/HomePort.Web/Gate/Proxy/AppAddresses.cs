@@ -116,7 +116,7 @@ public sealed record AppAddressPlan
     /// <summary>Subdomain mode: another free name to offer, should this one be taken or go elsewhere on the network.</summary>
     public string? Alternative { get; init; }
 
-    /// <summary>Apps get subdomains: the wildcard for the app domain reaches HomePort (its last test) on the default port.</summary>
+    /// <summary>Apps get subdomains: the wildcard for the app domain reaches HomePort (its last test) on the port its apps are on.</summary>
     public bool Subdomains { get; init; }
 
     /// <summary>Without <see cref="Subdomains"/>: why, in words (what the wildcard test found, or HomePort's port).</summary>
@@ -175,17 +175,13 @@ internal static class AppAddresses
 
         var settings = await services.GetRequiredService<SettingsStore>().GetAsync<GateSettings>(GateSettings.Section, cancellationToken);
         var portalHost = GateSettings.NormalizeHostName(portal.HostName());
+        // The port the sign-in comes back to (GateHandshake.AppOrigin), so the wildcard has to work there.
+        var apps = settings.AppsAt(portal);
         var domain = WildcardProbe.AppDomain(settings, options.PublicUrl);
-        var wildcard = settings.Wildcard is { } check && check.Domain == domain ? check : null;
-        // A subdomain signs people in through the host cookie handshake, which always comes back on the scheme's default
-        // port (GateHandshake): behind a port only HomePort's own address has, apps get a path instead.
-        var subdomains = wildcard is { Works: true } && domain is not null && portal.IsDefaultPort;
+        var wildcard = settings.Wildcard is { } check && check.IsFor(domain, apps, portal) ? check : null;
+        var subdomains = wildcard is { Works: true } && domain is not null;
         var noSubdomains = subdomains ? null
-            : wildcard is { Works: true } && !portal.IsDefaultPort
-                ? $"HomePort's address uses port {portal.Port.ToString(System.Globalization.CultureInfo.InvariantCulture)}, but apps on subdomains sign people in on the " +
-                  $"default port ({(portal.Scheme == "https" ? 443 : 80).ToString(System.Globalization.CultureInfo.InvariantCulture)}). Send that port to HomePort too and set " +
-                  "HomePort__PublicUrl without a port."
-                : wildcard?.Detail ?? $"The wildcard for {domain} hasn't been tested yet.";
+            : wildcard?.Detail ?? $"The wildcard for {domain} hasn't been tested yet.";
         var plan = new AppAddressPlan
         {
             Wanted = true,
@@ -269,7 +265,7 @@ internal static class AppAddresses
             var label = existing.PathPrefix is null ? Label(existing.Host, domain) : null;
             if (wanted is null || wanted == label)
             {
-                var address = existing.PathPrefix is { } kept ? PathAddress(portal, kept) : HostAddress(portal, existing.Host);
+                var address = existing.PathPrefix is { } kept ? PathAddress(portal, kept) : HostAddress(apps, existing.Host);
                 return plan with
                 {
                     Address = address, Host = existing.Host, Prefix = existing.PathPrefix, Backend = backend.AbsoluteUri, Name = label,
@@ -328,7 +324,7 @@ internal static class AppAddresses
             var alternative = After(name, candidate => $"{candidate}.{domain}", Taken);
             return plan with
             {
-                Address = HostAddress(portal, host), Host = host, Backend = backend.AbsoluteUri, Notes = notes, Name = name,
+                Address = HostAddress(apps, host), Host = host, Backend = backend.AbsoluteUri, Notes = notes, Name = name,
                 Alternative = alternative is null ? null : Label(alternative, domain), Moves = existing is not null,
             };
         }
@@ -614,7 +610,7 @@ internal static class AppAddresses
             return null;
         }
 
-        var (reaches, detail) = await services.GetRequiredService<WildcardProbe>().TestHostAsync(host, portal, CancellationToken.None);
+        var (reaches, detail) = await services.GetRequiredService<WildcardProbe>().TestHostAsync(host, services.GetRequiredService<GateConfig>().AppsAt(portal), CancellationToken.None);
         if (!reaches)
         {
             return new AdminError(StatusCodes.Status422UnprocessableEntity,
@@ -722,8 +718,9 @@ internal static class AppAddresses
     /// <summary>The highest group the gate lets in for a tab: the tab's own, or anyone signed in for a guests' tab.</summary>
     public static int GroupFor(Tab tab) => Math.Clamp(tab.GroupId, GroupLevels.Admin, GroupLevels.AnySignedIn);
 
-    public static string HostAddress(Uri portal, string host) =>
-        portal.IsDefaultPort ? $"{portal.Scheme}://{host}/" : $"{portal.Scheme}://{host}:{portal.Port.ToString(System.Globalization.CultureInfo.InvariantCulture)}/";
+    /// <summary>An app's start page on a host of its own; <paramref name="apps"/> is <see cref="GateSettings.AppsAt(Uri)"/>.</summary>
+    public static string HostAddress(Uri apps, string host) =>
+        apps.IsDefaultPort ? $"{apps.Scheme}://{host}/" : $"{apps.Scheme}://{host}:{apps.Port.ToString(System.Globalization.CultureInfo.InvariantCulture)}/";
 
     public static string PathAddress(Uri portal, string prefix) => $"{portal.GetLeftPart(UriPartial.Authority)}{prefix}/";
 

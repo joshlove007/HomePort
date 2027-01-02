@@ -100,7 +100,7 @@ reads on Jellyfin's own host with `document.cookie` (Jellyfin keeps its session 
 plugin needs a script-readable value; the cookie can't be HttpOnly). Like every cookie HomePort shares, it needs
 `HomePort__CookieDomain`.
 
-- **Jellyfin behind the built-in gate** (its public address is a gated app on the default port, usually in open mode):
+- **Jellyfin behind the built-in gate** (its public address is a gated app on [the port your apps are on](gate.md#where-your-apps-are-reached), usually in open mode):
   HomePort's session never goes to Jellyfin's host. When a browser opens Jellyfin's web page without
   `jellyfin_credentials`, the gate makes a quick round trip to HomePort, which hands back the credentials of the
   person's sign-in (kept encrypted on HomePort's own host) as a host-only `jellyfin_credentials` on Jellyfin's host.
@@ -758,7 +758,7 @@ The page lists what's in each group. In more detail:
 - **SHIP's homepage card**: another SHIP URL, another metrics token or another file it's read from. **Test connection** asks
   too when the form's URL or token file isn't the saved one. The link and the refresh time don't ask.
 - **The email server** when it moves or its password changes, **User attributes**, a new host or sign-in address for
-  **Forward auth**, another **LAN network** for the gate (who's on it gets in without signing in), a **CA certificate** for the homepage apps, and **another site the portal may show in a frame**.
+  **Forward auth**, another **LAN network** for the gate (who's on it gets in without signing in), another **port for the gated apps** (sign-ins go there), a **CA certificate** for the homepage apps, and **another site the portal may show in a frame**.
 - **Recovery & sign-up** when it lets more people do something, and **Admin or Co-Admin as the group new accounts start in**.
 - **What's written down**: a shorter time to keep the audit log or the Logbook, a later warning about a silent Logbook
   source, turning off a security alert or where alerts go, sending them to another webhook or ntfy address, another

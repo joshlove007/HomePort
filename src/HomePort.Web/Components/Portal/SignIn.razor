@@ -249,10 +249,8 @@ else
 
     private string? LinkRel => _settings.NewTab ? "noopener" : null;
 
-    // The app's address on HomePort's scheme, as the handshake uses it.
-    private string LoopRetryUrl => Uri.TryCreate(HomePort.Web.Gate.SignInLinks.PortalBase(HttpContext), UriKind.Absolute, out var portal)
-        ? $"{portal.Scheme}://{_loop!.Host}/"
-        : "/";
+    // The app's address as the handshake uses it.
+    private string LoopRetryUrl => HomePort.Web.Gate.Proxy.GateHandshake.AppOrigin(HttpContext, _loop!.Host) + "/";
 
     // Back to the password form (or the plain sign-in page after single sign-on), keeping where to go afterwards.
     private string StartOverUrl

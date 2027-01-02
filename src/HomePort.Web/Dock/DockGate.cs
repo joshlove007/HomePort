@@ -107,6 +107,12 @@ internal static class DockGate
         {
             problem = "Gated docking needs HomePort and the app on the same site, both over https, at exactly the gate host on the default port.";
         }
+        else if (active && !host.IsDefaultPort)
+        {
+            // The Dock contract (protocol 13.7) has no port for either side.
+            problem = "Gated docking needs HomePort on the standard HTTPS port (443) for now. Its public address names port " +
+                $"{host.Port.ToString(System.Globalization.CultureInfo.InvariantCulture)}: change it on Admin > Address and network, or open the app in a new window.";
+        }
         else if (active && found is not null)
         {
             // Every setting that's in the way, so "Fix it" says and changes them in one go.

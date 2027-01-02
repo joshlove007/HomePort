@@ -191,6 +191,7 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
     private readonly SemaphoreSlim _reloading = new(1, 1);
     private long _revision;
     private Snapshot _current = Snapshot.Off;
+    private bool _standardPort = true;
     private string? _sharedCookieDomain;
     private EndpointDataSource? _endpoints;
     private EndpointIndex? _index;
@@ -259,6 +260,15 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
     /// <summary>Another object after every reload, for telling whether the rules may have changed.</summary>
     internal object CurrentRules => Volatile.Read(ref _current);
 
+    /// <summary>
+    /// HomePort's address <paramref name="publicUrl"/> with the port its apps are reached on (<see cref="GateSettings.AppsAt(Uri)"/>);
+    /// null when it's no address. As of the last reload.
+    /// </summary>
+    public Uri? AppsAt(string? publicUrl) => Uri.TryCreate(publicUrl, UriKind.Absolute, out var portal) ? AppsAt(portal) : null;
+
+    /// <inheritdoc cref="AppsAt(string?)"/>
+    public Uri AppsAt(Uri portal) => GateSettings.AppsAt(portal, Volatile.Read(ref _standardPort) ? GateAppPort.Standard : GateAppPort.HomePort);
+
     public GateRoute? Find(int id) => Routes.FirstOrDefault(route => route.Id == id);
 
     /// <summary>
@@ -318,11 +328,17 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
             // Forward auth reads the apps' rules whether or not HomePort proxies them (docs/forward-auth.md "One app's rules").
             var allApps = await db.GatedApps.AsNoTracking().OrderBy(a => a.Id).ToListAsync(cancellationToken);
             var enabledApps = allApps.Where(a => a.Enabled).ToList();
+            if (gate.AppPort is null && allApps.Count == 0 && await StartWithOwnPortAsync(scope.ServiceProvider, cancellationToken))
+            {
+                gate.AppPort = GateAppPort.HomePort;
+            }
+
+            Volatile.Write(ref _standardPort, gate.AppPort != GateAppPort.HomePort);
             var apps = enabled ? enabledApps : [];
 
             var secrets = await GateHeaderRules.ReadSecretsAsync(scope.ServiceProvider.GetRequiredService<SecretStore>(), apps, cancellationToken);
             var globalLan = GateRules.ParseNetworks(gate.LanNetworks).Networks;
-            var (jellyfinHost, jellyfinEnabled, jellyfinBasePath) = enabled ? await JellyfinHostAsync(scope.ServiceProvider, cancellationToken) : (null, false, string.Empty);
+            var (jellyfinHost, jellyfinEnabled, jellyfinBasePath) = enabled ? await JellyfinHostAsync(scope.ServiceProvider, AppsAt(options.PublicUrl), cancellationToken) : (null, false, string.Empty);
             var revision = ++_revision;
             var byHost = new Dictionary<string, GateRoute>(StringComparer.Ordinal);
             var byPrefix = new List<GateRoute>();
@@ -418,6 +434,37 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
         }
     }
 
+    /// <summary>
+    /// Without gated apps nothing depends on their port yet, so they start on HomePort's own. Saved now, because once there's an app
+    /// "nothing saved" means an install from before the setting.
+    /// </summary>
+    private static async Task<bool> StartWithOwnPortAsync(IServiceProvider services, CancellationToken cancellationToken)
+    {
+        var (db, settings) = (services.GetRequiredService<HomePortDb>(), services.GetRequiredService<SettingsStore>());
+        var saved = false;
+        try
+        {
+            await Admin.AdminWrite.RunUpkeepAsync(db, async () =>
+            {
+                var gate = await settings.GetAsync<GateSettings>(GateSettings.Section, cancellationToken);
+                if (gate.AppPort is null && !await db.GatedApps.AnyAsync(cancellationToken))
+                {
+                    gate.AppPort = GateAppPort.HomePort;
+                    await settings.SaveAsync(GateSettings.Section, gate, cancellationToken);
+                    saved = true;
+                }
+
+                return null;
+            }, cancellationToken);
+            return saved;
+        }
+        catch (Exception e) when (e is System.Text.Json.JsonException or System.Data.Common.DbException or DbUpdateException)
+        {
+            // Settings that can't be read, or a busy database: the next reload tries again.
+            return false;
+        }
+    }
+
     private static async Task<string?> RefusalAsync(IConfigValidator validator, RouteConfig route, ClusterConfig cluster)
     {
         try
@@ -448,11 +495,11 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
         }
     }
 
-    private async Task<(string? Host, bool Enabled, string BasePath)> JellyfinHostAsync(IServiceProvider services, CancellationToken cancellationToken)
+    private async Task<(string? Host, bool Enabled, string BasePath)> JellyfinHostAsync(IServiceProvider services, Uri? apps, CancellationToken cancellationToken)
     {
         try
         {
-            return await Sso.Jellyfin.JellyfinHandoff.HostAsync(services.GetRequiredService<SettingsStore>(), cancellationToken);
+            return await Sso.Jellyfin.JellyfinHandoff.HostAsync(services.GetRequiredService<SettingsStore>(), apps, cancellationToken);
         }
         catch (System.Text.Json.JsonException)
         {
@@ -564,7 +611,10 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
         // No limit unless the app has one: uploads of any size stream through (Kestrel's default stops at 30 MB).
         MaxRequestBodySize = route.MaxRequestBodyBytes ?? -1,
         // YARP wants international names in their readable form.
-        Match = new RouteMatch { Hosts = [HostNames.Readable(route.Host) ?? route.Host], Path = route.PathPrefix + "/{**catch-all}" },
+        Match = route.Host.Contains(':', StringComparison.Ordinal)
+            // A path app of a HomePort on an IPv6 address: routing can't read one as a host and would fail every request. The bracket ends it, so nothing else starts like this.
+            ? new RouteMatch { Headers = [new RouteHeader { Name = "Host", Values = [$"[{route.Host}]"], Mode = HeaderMatchMode.HeaderPrefix }], Path = route.PathPrefix + "/{**catch-all}" }
+            : new RouteMatch { Hosts = [HostNames.Readable(route.Host) ?? route.Host], Path = route.PathPrefix + "/{**catch-all}" },
         Metadata = new Dictionary<string, string> { [AppIdMetadata] = route.Id.ToString(CultureInfo.InvariantCulture) },
         Transforms = route.PathPrefix is { } prefix
             ?

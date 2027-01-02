@@ -92,8 +92,8 @@ internal static class JellyfinHandshake
 
     /// <summary>
     /// <c>GET /gate/jellyfin?app=&amp;state=&amp;rd=</c> on HomePort: back to Jellyfin's host, with a code when the caller
-    /// is signed in and their sign-in kept Jellyfin credentials. Always to Jellyfin's host on HomePort's scheme and default
-    /// port; <c>rd</c> only supplies the path.
+    /// is signed in and their sign-in kept Jellyfin credentials. Always to Jellyfin's host where the gate's apps are
+    /// (<see cref="GateHandshake.AppOrigin"/>); <c>rd</c> only supplies the path.
     /// </summary>
     public static async Task<IResult> IssueAsync(HttpContext http, CancellationToken cancellationToken)
     {
@@ -103,14 +103,13 @@ internal static class JellyfinHandshake
             http.RequestServices.GetRequiredService<GateConfig>().Find(appId) is not { JellyfinHost: true, JellyfinSsoEnabled: true, PathPrefix: null } route ||
             !GateHandshake.IsState(state) ||
             // Only a page navigation, never an image or script another site embeds.
-            http.Request.Headers["Sec-Fetch-Mode"] is [{ } mode] && mode != "navigate" ||
-            !Uri.TryCreate(SignInLinks.PortalBase(http), UriKind.Absolute, out var portal))
+            http.Request.Headers["Sec-Fetch-Mode"] is [{ } mode] && mode != "navigate")
         {
             return Results.NotFound();
         }
 
         http.Response.Headers.CacheControl = "no-store";
-        var back = $"{portal.Scheme}://{route.Host}{CallbackPath}?rd={Uri.EscapeDataString(GateHandshake.CallbackPath(route, query["rd"].ToString()))}";
+        var back = $"{GateHandshake.AppOrigin(http, route.Host)}{CallbackPath}?rd={Uri.EscapeDataString(GateHandshake.CallbackPath(route, query["rd"].ToString()))}";
         if (CurrentUser.From(http) is not { IsSignedIn: true, SessionId: { } sessionId } || JellyfinHandoff.Read(http, sessionId, route.Host) is not { } handoff)
         {
             // The state lets Jellyfin's host tell this answer from a link someone else made: then it drops a handed-over copy.

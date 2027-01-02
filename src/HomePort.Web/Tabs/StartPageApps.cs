@@ -19,8 +19,9 @@ internal static class StartPageApps
             return [];
         }
 
-        var apps = routes.Where(route => route.ShowOnStartPage && !tabs.Any(tab => Opens(tab, route, portal)))
-            .Select(route => (Route: route, Address: new Uri(Address(route, portal))))
+        var gateApps = http.RequestServices.GetRequiredService<GateConfig>().AppsAt(portal);
+        var apps = routes.Where(route => route.ShowOnStartPage && !tabs.Any(tab => Opens(tab, route, portal, gateApps)))
+            .Select(route => (Route: route, Address: new Uri(Address(route, portal, gateApps))))
             .Where(app => GateRules.LetsIn(http, app.Route, caller, PathString.FromUriComponent(app.Address)))
             .Select(app => (app.Route, app.Address, Name: Name(app.Route)))
             .ToList();
@@ -31,11 +32,11 @@ internal static class StartPageApps
     }
 
     /// <summary>Whether <paramref name="tab"/> already takes people to the app: made for it, or an address on it.</summary>
-    private static bool Opens(MenuTab tab, GateRoute route, Uri portal) =>
-        Uri.TryCreate(portal, tab.Url, out var url) && tab.Url is not null && PortalMenu.HealthRouteFor(url, [route], portal) is not null;
+    private static bool Opens(MenuTab tab, GateRoute route, Uri portal, Uri apps) =>
+        Uri.TryCreate(portal, tab.Url, out var url) && tab.Url is not null && PortalMenu.HealthRouteFor(url, [route], portal, apps) is not null;
 
-    private static string Address(GateRoute route, Uri portal) =>
-        route.PathPrefix is { } prefix ? $"{portal.GetLeftPart(UriPartial.Authority)}{prefix}/" : BarApps.OriginFor(route.Host, portal) + "/";
+    private static string Address(GateRoute route, Uri portal, Uri apps) =>
+        route.PathPrefix is { } prefix ? $"{portal.GetLeftPart(UriPartial.Authority)}{prefix}/" : BarApps.OriginFor(route.Host, apps) + "/";
 
     /// <summary><c>home-assistant.example.com</c> is "Home Assistant"; in path mode <c>/home-assistant</c> is.</summary>
     internal static string Name(GateRoute route) =>

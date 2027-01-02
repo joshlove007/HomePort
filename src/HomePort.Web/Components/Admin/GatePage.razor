@@ -43,6 +43,18 @@
             <MudAlert Severity="Severity.Warning" Class="hp-gate-note mb-4">Set <code>HomePort__PublicUrl</code> before turning the gate on: it sends people to HomePort's sign-in page there.</MudAlert>
         }
 
+        @if (Ports is { } ports && _gate is { AppPort: null } && _apps is { Count: > 0 })
+        {
+            <MudAlert Severity="Severity.Info" Class="hp-gate-note mb-4" id="hp-app-port">
+                <span>HomePort is on port @ports.Own, and it sends people to your apps on the standard port (@ports.Standard). If they don't open, use HomePort's own port.</span>
+                @if (_isAdmin)
+                {
+                    <MudButton Variant="Variant.Text" Color="Color.Primary" Size="Size.Small" OnClick="() => ChoosePortAsync(GateAppPort.HomePort)" Disabled="_busy">Use port @ports.Own</MudButton>
+                    <MudButton Variant="Variant.Text" Color="Color.Primary" Size="Size.Small" OnClick="() => ChoosePortAsync(GateAppPort.Standard)" Disabled="_busy">Keep @ports.Standard</MudButton>
+                }
+            </MudAlert>
+        }
+
         @if (_apps is not null)
         {
             <MudStack Spacing="4">
@@ -84,6 +96,7 @@
 
                 <GateAppAddresses AppDomain="@_gate?.AppDomain" BarStyle="@(_gate?.BarStyle ?? GateBarStyle.Pill)" Wildcard="_gate?.Wildcard" PortalHost="@Config.PortalHost"
                                   @bind-EditedDomain="_settings.AppDomain" @bind-EditedStyle="_settings.BarStyle"
+                                  Ports="Ports" @bind-EditedPort="_settings.AppPort" WildcardOnPort="WildcardOnPort"
                                   IsAdmin="_isAdmin" Busy="_busy" OnTest="TestWildcardAsync" />
 
                 @if (_importing && _isAdmin)
@@ -377,6 +390,18 @@
         _gate = gate;
     }
 
+    private const string PortWords = "People who sign in to an app, and its redirects, go to that port from then on.";
+
+    /// <summary>HomePort's port and the standard one, when its public address names another.</summary>
+    private (int Own, int Standard)? Ports =>
+        Uri.TryCreate(Options.PublicUrl, UriKind.Absolute, out var portal) && !portal.IsDefaultPort ? (portal.Port, portal.Scheme == Uri.UriSchemeHttps ? 443 : 80) : null;
+
+    private bool WildcardOnPort => _gate?.Wildcard is not { } check || !Uri.TryCreate(Options.PublicUrl, UriKind.Absolute, out var portal) || check.IsFor(check.Domain, _gate.AppsAt(portal), portal);
+
+    private Task ChoosePortAsync(GateAppPort port) => RunAsync(() => ChangeConfirmedAsync(PortWords, call =>
+        GateAdmin.SaveAppPortAsync(call.Db, call.Caller, Time, Options, port, token => call.ConfirmAsync(ConfirmGroup.Addresses, token)),
+        port == GateAppPort.Standard ? "Your apps stay on the standard port" : "Your apps are on HomePort's own port"));
+
     /// <summary>"Test again": asks for a fresh name under the app domain (outside any transaction), then keeps the answer.</summary>
     private async Task TestWildcardAsync()
     {
@@ -387,8 +412,8 @@
         }
 
         await using var scope = Scopes.CreateAsyncScope();
-        var (works, detail) = await scope.ServiceProvider.GetRequiredService<WildcardProbe>().TestAsync(domain, portal, CancellationToken.None);
-        var check = new WildcardCheck(domain, works, Time.GetUtcNow().UtcDateTime, detail);
+        var (works, detail) = await scope.ServiceProvider.GetRequiredService<WildcardProbe>().TestAsync(domain, _gate.AppsAt(portal), CancellationToken.None);
+        var check = new WildcardCheck(domain, works, Time.GetUtcNow().UtcDateTime, detail, _gate.AppsAt(portal).Port);
         await RunAsync(() => ChangeInScopeAsync((services, caller) =>
             GateAdmin.SaveWildcardCheckAsync(services.GetRequiredService<HomePortDb>(), caller, Time, check), works ? "Subdomains work" : "Subdomains aren't set up"));
     }
@@ -406,7 +431,7 @@
     private string LoopTitle(GatedApp app, DateTimeOffset loopedAt) =>
         $"A signed-in browser kept being sent back to sign in ({HomePort.Web.Admin.Overview.HumanText.Ago(loopedAt.UtcDateTime, Time.GetUtcNow().UtcDateTime)}). " +
         (Config.UsesHandshake(app)
-            ? "Its handshake cookie didn't stick: open it in its own window, not in a HomePort tab on another site, at an address without a port."
+            ? "Its handshake cookie didn't stick: open it in its own window, not in a HomePort tab on another site, on the port your apps are reached on."
             : "HomePort's shared cookie didn't arrive: turn on \"Use a cookie of this host only\" under Advanced.");
 
     private (AdminStatus Status, string? Detail)? GateStatus(GatedApp app)
@@ -498,10 +523,11 @@
         _replaceSettings = true;
         try
         {
-            await RunAsync(() => ChangeConfirmedAsync("Everyone on a LAN network gets into LAN apps without signing in.", async call =>
+            await RunAsync(() => ChangeConfirmedAsync(_settings.AppPortDirty ? PortWords : "Everyone on a LAN network gets into LAN apps without signing in.", async call =>
             {
                 var error = await GateAdmin.SaveSettingsAsync(call.Db, call.Caller, Time, Options, _settings.ProxyEnabled, _settings.Lan, token => call.ConfirmAsync(ConfirmGroup.Addresses, token));
                 // The app addresses are written (and audited) only when they changed.
+                error ??= _settings.AppPortDirty ? await GateAdmin.SaveAppPortAsync(call.Db, call.Caller, Time, Options, _settings.AppPort, token => call.ConfirmAsync(ConfirmGroup.Addresses, token)) : null;
                 return error ?? (_settings.AddressesDirty ? await GateAdmin.SaveAppAddressSettingsAsync(call.Db, call.Caller, Time, _settings.AppDomain, _settings.BarStyle) : null);
             }, "Saved"));
         }

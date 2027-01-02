@@ -23,6 +23,13 @@ internal sealed class GateSettingsEdit
 
     public Data.GateBarStyle BarStyle { get; set; }
 
+    /// <summary>Where the apps are reached (<see cref="GateSettings.AppPort"/>): the one in use while nobody chose.</summary>
+    public GateAppPort AppPort { get; set; }
+
+    public GateAppPort SavedAppPort { get; private set; }
+
+    public bool AppPortDirty => AppPort != SavedAppPort;
+
     public string SavedAppDomain { get; private set; } = string.Empty;
 
     public Data.GateBarStyle SavedBarStyle { get; private set; }
@@ -39,7 +46,7 @@ internal sealed class GateSettingsEdit
     public IReadOnlyList<IPNetwork> SavedNetworks { get; private set; } = [];
 
     /// <summary>The card differs from what is saved (the unsaved-changes bar shows).</summary>
-    public bool IsDirty => ProxyEnabled != SavedProxyEnabled || (Lan ?? string.Empty) != SavedLan || AddressesDirty;
+    public bool IsDirty => ProxyEnabled != SavedProxyEnabled || (Lan ?? string.Empty) != SavedLan || AddressesDirty || AppPortDirty;
 
     /// <summary>
     /// Takes <paramref name="saved"/>, just read. With <paramref name="keepEdits"/> (a reload for another change), a field
@@ -50,6 +57,7 @@ internal sealed class GateSettingsEdit
     {
         var (editedProxy, editedLan, savedProxy, savedLan) = (ProxyEnabled, Lan, SavedProxyEnabled, SavedLan);
         var (editedDomain, editedStyle, savedDomain, savedStyle) = (AppDomain, BarStyle, SavedAppDomain, SavedBarStyle);
+        var (editedPort, savedPort) = (AppPort, SavedAppPort);
         var keep = keepEdits && _loaded;
         SavedProxyEnabled = saved.ProxyEnabled;
         SavedLan = string.Join(Environment.NewLine, saved.LanNetworks);
@@ -60,6 +68,8 @@ internal sealed class GateSettingsEdit
         SavedBarStyle = saved.BarStyle;
         AppDomain = keep ? FormSnapshot.KeepEdited(editedDomain, savedDomain, SavedAppDomain) : SavedAppDomain;
         BarStyle = keep ? FormSnapshot.KeepEdited(editedStyle, savedStyle, SavedBarStyle) : SavedBarStyle;
+        SavedAppPort = saved.AppPort ?? GateAppPort.Standard;
+        AppPort = keep ? FormSnapshot.KeepEdited(editedPort, savedPort, SavedAppPort) : SavedAppPort;
         _loaded = true;
     }
 }

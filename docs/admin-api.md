@@ -143,7 +143,7 @@ While it's on, these work for the token on **its own** items, High-risk changes 
 
 Still refused for High-risk changes, so use a plan:
 
-- the gate-wide settings: `PUT /gate/settings` and an import's `lanNetworks` (`auth.high-risk`);
+- the gate-wide settings: `PUT /gate/settings` and an import's `lanNetworks` and `appPort` (`auth.high-risk`);
 - an app, before or after the change, that gets HomePort's cookie (only an Admin turns that on) or uses a local
   backend, or whose host is on the Forward auth page's list, is Jellyfin's sign-on host, has a Dock pairing, or a tab
   address with variables could open it (`auth.high-risk`);
@@ -568,7 +568,7 @@ The built-in gate's apps, health, settings and import; details and examples in
 | `DELETE /gate/apps/{id}` | `gate:write` (Admins) | Delete an app, as the gate page does: one made for a tab gives that tab its own address back, opening in a new window. Takes `If-Match`. `204`. A token limited to an owner deletes only that owner's apps (and the tab must be its too). Path-mode apps are the tab editor's. |
 | `GET /gate/health` | `gate:read` (Admins) | Each app's backend: `up`, `down` or `unknown`, and the status code. |
 | `GET /gate/settings` | `gate:read` (Admins) | On or off, LAN networks, and the read-only environment settings, with an `ETag`. |
-| `PUT /gate/settings` | `gate:write`, High (Admins) | Turn the gate on or off, set the LAN networks (only your own networks: see [LAN networks](gate.md#lan-networks)). A signed-in person sends `currentPassword` or `code` along to add one. Takes `If-Match`. |
+| `PUT /gate/settings` | `gate:write`, High (Admins) | Turn the gate on or off, set the LAN networks (only your own networks: see [LAN networks](gate.md#lan-networks)) and [where your apps are reached](gate.md#where-your-apps-are-reached) (`appPort`). A signed-in person sends `currentPassword` or `code` along to add a network or change the port. Takes `If-Match`. |
 | `POST /gate/import?preview=` | `gate:write` (Admins) | The import, previewed by default. Takes `Idempotency-Key`. Applying new apps, access changes, `identityHeaders` turned on or changed `headerRules` needs `admin:high`. |
 
 ## Tabs, categories and groups

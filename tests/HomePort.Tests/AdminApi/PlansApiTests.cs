@@ -878,7 +878,7 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
         using var import = await PostAsync(token, Steps(new
         {
             op = "gate.import",
-            body = new { format = "homeport-gate/1.1", apps = new[] { new { host, upstream = "http://192.168.0.40:8080", group = "User" } } },
+            body = new { format = "homeport-gate/1.1", appPort = "homeport", apps = new[] { new { host, upstream = "http://192.168.0.40:8080", group = "User" } } },
         }));
         var importPlan = JsonElement.Parse(await import.Content.ReadAsStringAsync(Cancel));
 
@@ -887,6 +887,8 @@ public sealed class PlansApiTests(PlansApiFixture fixture) : IClassFixture<Plans
         Assert.Equal("High", importPlan.GetProperty("risk").GetString());
         Assert.True(imported.Applied, imported.Message);
         Assert.True(await Factory.QueryAsync(db => db.GatedApps.AnyAsync(a => a.Host == host, Cancel)));
+        Assert.Equal(HomePort.Web.Gate.GateAppPort.HomePort, (await Factory.QueryAsync(db =>
+            new SettingsStore(db, TimeProvider.System).GetAsync<HomePort.Web.Gate.GateSettings>(HomePort.Web.Gate.GateSettings.Section, Cancel))).AppPort);
 
         await SetGateLanAsync(["10.0.1.0/24", "10.0.2.0/24", "10.0.3.0/24"]);
         try

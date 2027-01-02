@@ -20,6 +20,14 @@
             <MudSelectItem Value="GateBarStyle.Pill">Pill (recommended)</MudSelectItem>
             <MudSelectItem Value="GateBarStyle.TopBar">Top bar</MudSelectItem>
         </MudSelect>
+        @if (Ports is { } ports)
+        {
+            <MudSelect T="GateAppPort" Value="EditedPort" ValueChanged="EditedPortChanged" Label="Where your apps are reached" Class="mt-2" Disabled="!IsAdmin"
+                       HelperText="Sign-ins and redirects go back to the apps on this port. Choose the standard port when another proxy serves your apps there.">
+                <MudSelectItem Value="GateAppPort.HomePort">On HomePort's own port (@ports.Own)</MudSelectItem>
+                <MudSelectItem Value="GateAppPort.Standard">On the standard port (@ports.Standard)</MudSelectItem>
+            </MudSelect>
+        }
         <div class="mt-3" role="status">
             @if (Check is { } check)
             {
@@ -93,6 +101,20 @@
     [Parameter]
     public EventCallback<GateBarStyle> EditedStyleChanged { get; set; }
 
+    /// <summary>HomePort's port and the standard one; null when they're the same, and there's nothing to choose.</summary>
+    [Parameter]
+    public (int Own, int Standard)? Ports { get; set; }
+
+    [Parameter]
+    public GateAppPort EditedPort { get; set; }
+
+    [Parameter]
+    public EventCallback<GateAppPort> EditedPortChanged { get; set; }
+
+    /// <summary>Whether <see cref="Wildcard"/> was tested on the port the apps are on now.</summary>
+    [Parameter]
+    public bool WildcardOnPort { get; set; } = true;
+
     /// <summary>Runs the wildcard test for the saved app domain and keeps its result.</summary>
     [Parameter]
     public EventCallback OnTest { get; set; }
@@ -103,7 +125,7 @@
 
     private string PathExample => $"{PortalHost ?? "homeport.example.com"}/jellyfin/";
 
-    private WildcardCheck? Check => Wildcard is { } check && check.Domain == Domain ? check : null;
+    private WildcardCheck? Check => Wildcard is { } check && check.Domain == Domain && WildcardOnPort ? check : null;
 
     private bool DomainUnsaved => (EditedDomain?.Trim() ?? string.Empty) != (AppDomain ?? string.Empty);
 
