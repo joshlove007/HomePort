@@ -587,6 +587,109 @@ public sealed class AddressSettingsTests : IDisposable
         }
     }
 
+    /// <summary>
+    /// Every order of a damaged row (D), the command (R), a look (T), the end of the time and a look (E), writes that fail from
+    /// here (F) and work again (W). From the command on, https is as the command leaves it: off after <c>reset-https</c>, and
+    /// as it was before the change, which nobody kept, from the first look after <c>reset-address</c>.
+    /// </summary>
+    [Theory]
+    [InlineData("reset-https", "On", "Testing")]
+    [InlineData("reset-https", "On", "Off")]
+    [InlineData("reset-https", "Off", "On")]
+    [InlineData("reset-address", "On", "Off")]
+    [InlineData("reset-address", "Off", "On")]
+    public async Task A_reset_holds_in_every_order_of_damage_looks_failing_writes_and_the_end(string command, string stateBefore, string tried)
+    {
+        var (was, trying) = (Enum.Parse<HttpsState>(stateBefore), Enum.Parse<HttpsState>(tried));
+        var wrong = new List<string>();
+        foreach (var order in new[] { "DTRTE", "DTRE", "DRTE", "DRE", "TRDTE", "RDTE", "RTDTE", "DTER", "DTFRTE", "DTRTFETTWT", "DRTFETTWT", "DRFETTWT", "DTFETRTWT", "DTFEWRT", "DTRTTE", "RTE", "RE", "ER" })
+        {
+            using var data = new TempDirectory();
+            using var factory = new HomePortFactory
+            {
+                DataFolder = data.Path,
+                Settings = Compose,
+                TestServices = services => services.AddSingleton<TimeProvider>(new ManualTimers { StoppedAt = Start })
+                    .RemoveAll<ITriedSetting>().AddSingleton<RecordedHttps>().AddSingleton<ITriedSetting>(provider => provider.GetRequiredService<RecordedHttps>()),
+            };
+            var admin = await AdminAsync(factory);
+            var https = factory.Services.GetRequiredService<RecordedHttps>();
+            await factory.UpdateAsync(async db =>
+            {
+                await new SettingsStore(db, TimeProvider.System).SaveAsync(HttpsSettings.Section, new HttpsSettings { State = was, Port = 5862 }, Ct);
+                await new SettingsStore(db, TimeProvider.System).SaveAsync(AddressSettings.Section, new AddressSettings { Saved = new AddressValues { FrameAncestors = ["https://dash.example.com"] } }, Ct);
+            });
+            await TickAsync(factory);
+            await using (var scope = factory.Services.CreateAsyncScope())
+            {
+                Assert.Null(await AdminWrite.RunAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), () => factory.Services.GetRequiredService<AddressChanges>().TryAsync(
+                    AdminCall.ForPage(scope.ServiceProvider, admin), HttpsSettings.Section, new HttpsSettings { State = trying, Port = 5862 }, "https.update", "try", "old.example.com", null, checksConnection: false, Ct), Ct));
+            }
+
+            await TickAsync(factory);
+            var (reset, fails, before) = (false, false, command == "reset-https" ? HttpsState.Off : was);
+            foreach (var step in order + (order.Contains('F') && !order.Contains('W') ? "WTT" : "TT"))
+            {
+                https.Taken.Clear();
+                switch (step)
+                {
+                    case 'D':
+                        await DamageAsync(factory, "not json");
+                        break;
+                    case 'R':
+                        try
+                        {
+                            reset = await AdminCommands.RunAsync(AdminCommands.Parse([command])!, factory.Services, TextReader.Null, TextWriter.Null) == 0;
+                        }
+                        catch (DbUpdateException) when (fails)
+                        {
+                        }
+
+                        break;
+                    case 'F':
+                        fails = true;
+                        await factory.UpdateAsync(db => db.Database.ExecuteSqlRawAsync("CREATE TRIGGER refuse BEFORE UPDATE ON Settings WHEN NEW.Name = 'address' BEGIN SELECT RAISE(ABORT, 'no'); END", Ct));
+                        break;
+                    case 'W':
+                        fails = false;
+                        await factory.UpdateAsync(db => db.Database.ExecuteSqlRawAsync("DROP TRIGGER refuse", Ct));
+                        break;
+                    default:
+                        if (step == 'E')
+                        {
+                            Clock(factory).Advance(AddressSettings.ConfirmWithin);
+                        }
+
+                        try
+                        {
+                            await TickAsync(factory);
+                        }
+                        catch (DbUpdateException) when (fails)
+                        {
+                        }
+
+                        break;
+                }
+
+                if (reset && https.Taken.Exists(taken => taken != before))
+                {
+                    wrong.Add($"{order} at {step}: {string.Join(", ", https.Taken)}");
+                }
+            }
+
+            var saved = HttpsSettings.Parse(await factory.QueryAsync(db => db.Settings.Where(s => s.Name == HttpsSettings.Section).Select(s => s.Json).SingleAsync(Ct)))!.State;
+            var inUse = factory.Services.GetRequiredService<EdgeListeners>().Settings.State;
+            // A command that couldn't be written did nothing, and then the change was undone as always.
+            var end = reset ? before : was;
+            if ((saved, inUse) != (end, end) || (await RowAsync(factory)).Pending is not null)
+            {
+                wrong.Add($"{order}: in use {inUse}, saved {saved}");
+            }
+        }
+
+        Assert.Empty(wrong);
+    }
+
     /// <summary>What's in use all along, not only what's saved in the end: https mustn't come back for a moment either.</summary>
     /// <param name="seen">HomePort read the rows again after the command.</param>
     [Theory]

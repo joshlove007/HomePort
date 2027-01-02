@@ -148,6 +148,20 @@ public sealed class AddressApiTests : IDisposable
     }
 
     [Fact]
+    public async Task Going_back_to_a_wider_cookie_domain_from_Compose_is_a_warning_too()
+    {
+        StartAgain([("HomePort:PublicUrl", "https://portal.home.example.com"), ("HomePort:CookieDomain", ".example.com")]);
+        var (token, _) = await TokenAsync(await OwnerAsync(), ApiToken.KindScript, Direct);
+        await _factory.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync(AddressSettings.Section, new AddressSettings { Saved = new AddressValues { CookieDomain = ".home.example.com" } }, Ct));
+        await _factory.Services.GetRequiredService<AddressChanges>().RefreshAsync(Ct);
+        Assert.Equal(".home.example.com", Options.CookieDomain);
+
+        using var change = await PatchAsync(token, """{"useCompose":["cookieDomain"]}""");
+        Assert.Equal((HttpStatusCode.UnprocessableEntity, "address.warnings"), (change.StatusCode, await CodeAsync(change)));
+        Assert.Equal(".home.example.com", Options.CookieDomain);
+    }
+
+    [Fact]
     public async Task A_change_starts_from_what_was_read_and_accepts_no_warning()
     {
         var (token, _) = await TokenAsync(await OwnerAsync(), ApiToken.KindScript, Direct);

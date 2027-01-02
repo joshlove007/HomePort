@@ -176,6 +176,9 @@ internal sealed class AddressSettings
     /// <summary>When the last change that a token started by itself ended without being kept, for <see cref="TokenPause"/>.</summary>
     public DateTime? TokenTrialEnded { get; set; }
 
+    /// <summary>The last change somebody kept (<see cref="PendingAddress.Id"/>), so one that ended in any other way is known from one that was kept.</summary>
+    public string? Kept { get; set; }
+
     /// <summary>The saved values without a waiting change.</summary>
     [JsonIgnore]
     public AddressValues Settled => Pending is { } pending ? pending.Previous ?? new AddressValues() : Saved;
@@ -191,27 +194,7 @@ internal sealed class AddressSettings
     {
         foreach (var before in Pending?.Sections ?? [])
         {
-            var row = await db.Settings.FindAsync([before.Section], cancellationToken);
-            if (row is not null)
-            {
-                await db.Entry(row).ReloadAsync(cancellationToken);
-            }
-
-            if (before.Json is null)
-            {
-                if (row is not null)
-                {
-                    db.Settings.Remove(row);
-                }
-            }
-            else if (row is null)
-            {
-                db.Settings.Add(new SettingsSection { Name = before.Section, Json = before.Json, Updated = now });
-            }
-            else
-            {
-                (row.Json, row.Updated) = (before.Json, now);
-            }
+            await PutBackAsync(db, before, now, cancellationToken);
         }
 
         if (Pending?.TokenId is not null)
@@ -220,6 +203,31 @@ internal sealed class AddressSettings
         }
 
         Undo();
+    }
+
+    internal static async Task PutBackAsync(HomePortDb db, SectionBefore before, DateTime now, CancellationToken cancellationToken)
+    {
+        var row = await db.Settings.FindAsync([before.Section], cancellationToken);
+        if (row is not null)
+        {
+            await db.Entry(row).ReloadAsync(cancellationToken);
+        }
+
+        if (before.Json is null)
+        {
+            if (row is not null)
+            {
+                db.Settings.Remove(row);
+            }
+        }
+        else if (row is null)
+        {
+            db.Settings.Add(new SettingsSection { Name = before.Section, Json = before.Json, Updated = now });
+        }
+        else
+        {
+            (row.Json, row.Updated) = (before.Json, now);
+        }
     }
 
     /// <summary>Goes back to what was saved before the waiting change.</summary>
@@ -326,6 +334,7 @@ internal sealed class AddressSettings
         settings.FormerCookieDomains = Has(nameof(FormerCookieDomains)) ? rest.FormerCookieDomains : settings.FormerCookieDomains;
         settings.FormerHttp = Has(nameof(FormerHttp)) ? rest.FormerHttp : settings.FormerHttp;
         settings.TokenTrialEnded = Has(nameof(TokenTrialEnded)) ? rest.TokenTrialEnded : settings.TokenTrialEnded;
+        settings.Kept = Has(nameof(Kept)) ? rest.Kept : settings.Kept;
         foreach (var (name, value) in rest.Other ?? [])
         {
             (settings.Other ??= [])[name] = value;

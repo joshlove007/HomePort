@@ -47,6 +47,9 @@ internal sealed partial class AddressChanges(
     private string? _extending;
     // The gate still runs on other values: its last reload failed.
     private bool _gateOwed;
+    // Sections of a change that ended without being kept or undone, a damaged row that the admin command reset for example, and
+    // what the change wrote. They're back in use, and TickAsync writes that down.
+    private List<(SectionBefore Before, string? Wrote)> _left = [];
     // What each ITriedSetting has taken over.
     private readonly Dictionary<string, string?> _sections = new(StringComparer.Ordinal);
 
@@ -297,7 +300,7 @@ internal sealed partial class AddressChanges(
         }
 
         NoteFormerHttp(settings, pending.OldPublicUrl, PublicUrlOf(options, settings), call.Now);
-        settings.Pending = null;
+        (settings.Pending, settings.Kept) = (null, pending.Id);
         AdminAudit.Add(call, ConfirmAction, "The new address settings are kept");
         await call.Services.GetRequiredService<SettingsStore>().SaveAsync(AddressSettings.Section, settings, cancellationToken);
         return null;
@@ -374,11 +377,25 @@ internal sealed partial class AddressChanges(
                 sections = await SectionsAsync(db, cancellationToken);
             }
 
+            if (settings.Pending is not null)
+            {
+                _left = [];
+            }
+            else if (waiting is not null)
+            {
+                _left = settings.Kept == waiting.Change.Id ? []
+                    : [.. waiting.Change.Sections.Where(before => waiting.Known.Tried.ContainsKey(before.Section)).Select(before => (before, waiting.Known.Tried[before.Section]))];
+            }
+
+            // Only what still holds what the change wrote.
+            _left = [.. _left.Where(left => left.Before.Json != left.Wrote && sections.Exists(now => now.Section == left.Before.Section && now.Json == left.Wrote))];
+            sections = [.. sections.Select(now => _left.Find(left => left.Before.Section == now.Section).Before ?? now)];
+
             await ApplySectionsAsync(settings.Pending is { } change && (change.Id == _undone || Expired(change))
                 ? [.. change.Sections, .. sections.Where(section => !change.Sections.Exists(before => before.Section == section.Section))]
                 : sections);
             SeeTokenTrial(settings.TokenTrialEnded);
-            if (_loaded && json == _appliedJson)
+            if (_loaded && json == _appliedJson && (settings.Pending is not null || _pending is null))
             {
                 // The row of another section can have changed by itself, and then that isn't put back any more.
                 if (settings.Pending is { } same && waiting?.Change.Id == same.Id && ReferenceEquals(_pending, waiting))
@@ -444,6 +461,47 @@ internal sealed partial class AddressChanges(
         {
             await RefreshAsync(cancellationToken);
         }
+
+        if (_left.Count > 0)
+        {
+            await PutBackLeftAsync(cancellationToken);
+        }
+    }
+
+    private async Task PutBackLeftAsync(CancellationToken cancellationToken)
+    {
+        var all = _left;
+        await using (var scope = scopes.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+            await AdminWrite.RunUpkeepAsync(db, async () =>
+            {
+                if ((await AddressSettings.ReadAsync(db, cancellationToken)).Settings.Pending is not null)
+                {
+                    return null;
+                }
+
+                var back = false;
+                foreach (var (before, wrote) in all)
+                {
+                    if (await JsonAsync(db, before.Section, cancellationToken) == wrote)
+                    {
+                        await AddressSettings.PutBackAsync(db, before, time.GetUtcNow().UtcDateTime, cancellationToken);
+                        back = true;
+                    }
+                }
+
+                if (back)
+                {
+                    db.AuditLog.Add(new AuditEntry { Time = time.GetUtcNow().UtcDateTime, Action = UndoAction, Detail = "Nobody kept the settings that were being tried, so they were undone" });
+                    await db.SaveChangesAsync(cancellationToken);
+                }
+
+                return null;
+            }, cancellationToken);
+        }
+
+        await RefreshAsync(cancellationToken);
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -528,7 +586,6 @@ internal sealed partial class AddressChanges(
         }
 
         // Also puts a confirmation back that won the race for the row.
-        Wait(null);
         await RefreshAsync(cancellationToken);
     }
 
