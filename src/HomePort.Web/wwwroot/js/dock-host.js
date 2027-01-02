@@ -155,6 +155,9 @@
         loads: 0,
         // Hellos since the frame's last load event.
         hellos: 0,
+        // The page that loaded hasn't said hello yet, and whether the last hello was such a page's.
+        quiet: false,
+        late: false,
         all: bucket(20, 40),
         badgeRate: bucket(1, 1),
         locationRate: bucket(10, 10),
@@ -265,6 +268,8 @@
       return;
     }
     s.spoke = true;
+    s.late = s.quiet;
+    s.quiet = false;
     forgetTries(pane);
     forgetAsking(pane);
     // The app itself says it works. The server asks it too before it drops what it kept.
@@ -893,6 +898,7 @@
     }
     forgetTries(pane);
     forgetAsking(pane);
+    s.quiet = false;
     s.starts += 1;
     s.spoke = false;
     s.touched = false;
@@ -975,9 +981,14 @@
     s.hellos = 0;
     clearTimeout(s.noHello);
     clearTimeout(s.noLoad);
-    // Also when its hello came first: nobody has opened a box in it yet.
-    forgetAsking(pane);
+    // A page that said hello before this, its own load, may have opened a box already, and says so only once. A hello from
+    // after the last page's load was that page's, and so is its box.
+    if (between === 0 || s.late) {
+      forgetAsking(pane);
+    }
     const src = frame.getAttribute('src');
+    s.quiet = (between === 0 || s.late) && Boolean(src) && src !== 'about:blank';
+    s.late = false;
     if (!src || src === 'about:blank') {
       s.welcomed = false;
       s.location = null;

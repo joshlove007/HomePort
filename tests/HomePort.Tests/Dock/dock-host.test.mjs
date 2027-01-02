@@ -877,6 +877,11 @@ test('without a false it ends after 5 minutes, and only a new welcome or documen
   assert.equal(dimmed(), true);
   wait(ASKING_MS);
   host.runAfter(ASKING_MS);
+  // The load of the page that used them up, and then another page's.
+  host.load(surface);
+  say(false);
+  say(true);
+  assert.equal(dimmed(), false);
   host.load(surface);
   say(true);
   assert.equal(dimmed(), true);
@@ -903,18 +908,42 @@ test('opening and closing again and again gets no more than those 5 minutes', t 
 
 test('a card that loads again with a box open starts plain, whether its hello or its load comes first', t => {
   const { surface, host, welcome, say, dimmed } = asking(t);
+  // Each page's hello comes before its load.
   host.load(surface);
   say(true);
   welcome();
   assert.equal(dimmed(), false);
+  host.load(surface);
+  say(true);
+  // And now after it.
+  host.load(surface);
+  assert.equal(dimmed(), false);
+  welcome();
   say(true);
   assert.equal(dimmed(), true);
   host.load(surface);
   assert.equal(dimmed(), false);
-  // The box of a page that never says hello again.
+});
+
+test('a box that opens before its own page has finished loading stays dimmed', t => {
+  const { surface, host, welcome, say, dimmed } = asking(t);
   say(true);
   host.load(surface);
-  assert.equal(dimmed(), false);
+  assert.equal(dimmed(), true);
+  // The same after a reload, and after a page that only said hello once it had loaded.
+  welcome();
+  say(true);
+  host.load(surface);
+  assert.equal(dimmed(), true);
+  host.load(surface);
+  welcome();
+  host.load(surface);
+  welcome();
+  host.load(surface);
+  welcome();
+  say(true);
+  host.load(surface);
+  assert.equal(dimmed(), false, 'the last page only said hello after its load');
 });
 
 test('a surface that never says hello gives way to its link', () => {
