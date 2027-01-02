@@ -360,12 +360,43 @@ internal static class DockConnect
 
         await DockApps.UpdateAsync(db, services.GetRequiredService<SettingsStore>(), apps =>
         {
+            var waited = apps.PairAgain.Remove(tabId);
             if (!apps.Apps.Remove(tabId, out var dock))
+            {
+                return Task.FromResult(waited);
+            }
+
+            Audit(services, admin, "tab.dock.remove", $"Undocked tab {DockRules.Number(tabId)} from {dock.Origin}");
+            return Task.FromResult(true);
+        }, cancellationToken);
+        await db.SaveChangesAsync(cancellationToken);
+        return null;
+    }
+
+    /// <summary>The apps that had to pair again stay ordinary tabs, so the Tabs page stops saying it.</summary>
+    public static async Task<AdminError?> LeaveUnpairedAsync(IServiceProvider services, CurrentUser caller, CancellationToken cancellationToken)
+    {
+        if (await AdminAsync(services, caller, cancellationToken) is not { } admin)
+        {
+            return AdminsOnly;
+        }
+
+        var db = services.GetRequiredService<HomePortDb>();
+        await DockApps.UpdateAsync(db, services.GetRequiredService<SettingsStore>(), apps =>
+        {
+            if (apps.PairAgain.Count == 0)
             {
                 return Task.FromResult(false);
             }
 
-            Audit(services, admin, "tab.dock.remove", $"Undocked tab {DockRules.Number(tabId)} from {dock.Origin}");
+            Audit(services, admin, "tab.dock.remove", $"Left as ordinary tabs: {string.Join(", ", apps.PairAgain.Keys.Order().Select(DockRules.Number))}");
+            // One from the gate still has its entry, paused.
+            foreach (var id in apps.PairAgain.Keys)
+            {
+                apps.Apps.Remove(id);
+            }
+
+            (apps.PairAgain, apps.PairAgainUnsure) = ([], false);
             return Task.FromResult(true);
         }, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);

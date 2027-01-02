@@ -56,16 +56,20 @@
         <p>
             The saved docked apps can't be read, so nothing is docked now. The tabs are still here and open like any other. Restore a
             backup from before, or set it up again.
-            @if (_comeBack.Count > 0)
-            {
-                <text>That brings back @string.Join(", ", _comeBack). Every other app has to be docked again, one behind the gate too.</text>
-            }
-            else
-            {
-                <text>None of them can be read on its own, so you dock each app again after that.</text>
-            }
+            @(_comeBack.Count > 0 ? $"That brings back {string.Join(", ", _comeBack)} with what an Admin allowed." : "None of them can come back as it was.")
         </p>
+        @PairAgainText(left.TabsUnknown)
     </SetUpAgain>
+}
+else if (_pairAgain.Count > 0)
+{
+    <MudAlert Severity="Severity.Info" Class="mb-4" id="hp-pair-again">
+        @PairAgainText(_docks.PairAgainUnsure)
+        @if (Caller.GroupId == GroupLevels.Admin)
+        {
+            <MudButton Variant="Variant.Text" Class="mt-2" OnClick="LeaveUnpairedAsync">Leave the rest as ordinary tabs</MudButton>
+        }
+    </MudAlert>
 }
 
 @if (_tabs is null)
@@ -231,6 +235,7 @@ else
     // What's left of them while they can't be read, and the tabs that are in it.
     private HomePort.Web.Dock.DockApps? _unreadableDocks;
     private List<string> _comeBack = [];
+    private List<string> _pairAgain = [];
     private string? _query;
 
     // The editor to open, once the address is the list's own again: a dialog closes when the address changes, and the
@@ -319,6 +324,7 @@ else
             ? await ReadAsync(db => new SettingsStore(db, Time).GetToRepairAsync<HomePort.Web.Dock.DockApps>(HomePort.Web.Dock.DockApps.Section, CancellationToken.None))
             : null;
         _comeBack = [.. _tabs.Where(t => _unreadableDocks?.Apps.TryGetValue(t.Id, out var dock) == true && !dock.Gated && HomePort.Web.Dock.DockApps.Applies(t, dock)).Select(t => t.Name)];
+        _pairAgain = (_unreadableDocks ?? _docks).ToPairAgain(_tabs);
         _docked = [.. _tabs.Where(t => _docks.Apps.TryGetValue(t.Id, out var dock) && HomePort.Web.Dock.DockApps.Applies(t, dock)).Select(t => t.Id)];
         await using (var scope = Scopes.CreateAsyncScope())
         {
@@ -327,6 +333,20 @@ else
 
         _lastRead = [.. _tabs.Select(t => t.Copy())];
         _container?.Refresh();
+    }
+
+    private RenderFragment PairAgainText(bool unsure) => _pairAgain.Count == 0 ? @<text></text> :
+        @<p>
+            @(unsure ? "HomePort can't read which of these tabs were docked. The ones that were have to pair with HomePort again:" : "These have to pair with HomePort again:")
+            @string.Join(", ", _pairAgain). Open the tab here and dock it as you did the first time. Until then HomePort grants it nothing: it's an ordinary tab, or paused when it came through the gate.
+        </p>;
+
+    private async Task LeaveUnpairedAsync()
+    {
+        if (await ChangeInScopeAsync((services, caller) => HomePort.Web.Dock.DockConnect.LeaveUnpairedAsync(services, caller, CancellationToken.None), "They stay ordinary tabs.") is null)
+        {
+            await LoadAsync();
+        }
     }
 
     private async Task OnDockingRepairedAsync()

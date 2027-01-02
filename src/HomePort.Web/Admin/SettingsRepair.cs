@@ -81,6 +81,11 @@ internal static class SettingsRepair
             return refused;
         }
 
+        if (left is Dock.DockApps docks)
+        {
+            await docks.SettleAsync(call.Db, cancellationToken);
+        }
+
         // There's no form here to type a key again, so it stays without an address until an Admin enters both.
         var untied = CredentialBindings.IsUnknown(section, left);
         Audit(call.Db, call.Caller, call.Time, section, left, untied ? "; its address and credentials have to be entered again" : null);

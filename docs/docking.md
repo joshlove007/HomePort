@@ -65,8 +65,14 @@ stays as it is, so you can still restore a backup from before. Until it's repair
 its place on the gate, and a trusted token needs an approval to delete a tab or change an app on the gate.
 
 To repair it, an Admin opens **Admin > Tabs** and chooses **Set it up again**. The page names the apps that come back: those whose
-own entry can still be read, with what you allowed them. Dock every other app again, and each one that was docked through the gate,
-since HomePort couldn't keep track of the gate meanwhile.
+own entry can be read whole, with what you allowed them. It also names the ones that have to pair again: every other app, which has
+nothing granted until you do, and each one that was docked through the gate, since HomePort couldn't keep track of the gate meanwhile.
+When an app's name can't be read, it's the tab's name and address. Pairing again is the same as the first time: the app's own
+approval, then HomePort's check that the app lets it show its pages.
+
+Until then the app's tab is an ordinary one, or paused when the app came through the gate. It keeps its place, on the front door too, and links to a page of the app
+(`/tab/SHIP?at=/people`) go on working; search, sections, cards and badges come back with the pairing. The page goes on naming the
+apps that still have to pair, until you've paired them or choose **Leave the rest as ordinary tabs**.
 
 ## Later
 

@@ -133,6 +133,9 @@ internal sealed partial class PortalMenu
     /// <summary>The docked tabs (Dock/DockApps.cs).</summary>
     public Dock.DockApps Docks { get; init; } = new();
 
+    /// <summary>Tabs whose app has to pair again, or can't be told now (<see cref="Dock.DockApps.WasDocked"/>).</summary>
+    public IReadOnlySet<int> WereDocked { get; private init; } = new HashSet<int>();
+
     private readonly Dictionary<int, Dock.DockedTab?> _docked = [];
 
     private readonly Dictionary<int, string> _dockPauses = [];
@@ -207,6 +210,9 @@ internal sealed partial class PortalMenu
         var variables = TabUrlContext.For(http, user, groupName);
         var docks = await Dock.DockApps.LoadAsync(settingsStore, cancellationToken);
 
+        var leftDocks = docks.Damaged ? await settingsStore.GetToRepairAsync<Dock.DockApps>(Dock.DockApps.Section, cancellationToken) : docks;
+        var wereDocked = tabs.Where(leftDocks.WasDocked).Select(tab => tab.Id).ToHashSet();
+
         var publicUrl = http.RequestServices.GetRequiredService<Hosting.HomePortOptions>().PublicUrl;
 
         var logger = http.RequestServices.GetRequiredService<ILogger<PortalMenu>>();
@@ -255,7 +261,7 @@ internal sealed partial class PortalMenu
             // The front door lists docked apps and the apps behind the gate; every other tab is kept, only not shown.
             var gate = http.RequestServices.GetService<Gate.Proxy.GateConfig>();
             var routes = gate?.Routes ?? [];
-            visible.RemoveAll(tab => Guarded(tab.Tab, logger, () => Dock.DockedTab.For(tab, docks)) is null && !IsGated(tab, routes, gate?.PortalHost));
+            visible.RemoveAll(tab => Guarded(tab.Tab, logger, () => Dock.DockedTab.For(tab, docks)) is null && !wereDocked.Contains(tab.Tab.Id) && !IsGated(tab, routes, gate?.PortalHost));
             navigation = PortalNavigation.Launcher;
         }
 
@@ -280,6 +286,7 @@ internal sealed partial class PortalMenu
             Avatar = await AvatarUrlAsync(settingsStore, user?.Image, cancellationToken),
             Settings = settings,
             Docks = docks,
+            WereDocked = wereDocked,
             NoAppSearch = user is not null && (await settingsStore.GetAsync<UserPortalSettings>(PortalNavigation.UserSection(user.Id), cancellationToken)).NoAppSearch,
             Navigation = navigation,
             Tabs = visible,

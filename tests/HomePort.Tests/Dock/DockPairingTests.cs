@@ -1,6 +1,8 @@
 using System.Net;
 using HomePort.Data;
+using HomePort.Web.Admin;
 using HomePort.Web.Auth;
+using HomePort.Web.Components.Admin;
 using HomePort.Web.Dock;
 using HomePort.Web.Tabs;
 using Microsoft.EntityFrameworkCore;
@@ -370,6 +372,55 @@ public sealed class DockPairingTests : IClassFixture<DockPairingTests.Fixture>
         Assert.True(outcome.Succeeded, outcome.Message);
         Assert.Equal(first.TabId, outcome.TabId);
         Assert.Equal("theme navigate sections", (await SavedAsync("Again")).Dock!.Grants);
+    }
+
+    /// <summary>After docked apps that couldn't be read there's one way back: the pairing of the first time, with every check of it.</summary>
+    [Fact]
+    public async Task After_a_repair_an_app_pairs_again_as_it_did_the_first_time()
+    {
+        var admin = await SignInAsync();
+        var manifest = await ManifestAsync(admin);
+        _fixture.App.FrameAncestors.Add("https://homepage.example.test");
+        await InScopeAsync(services => DockConnect.ConnectManuallyAsync(services, admin, Host, manifest, Everything(manifest), Draft("Repaired"), Confirmed.Passed, Ct));
+        var tab = (await SavedAsync("Repaired")).Tab!;
+        await _fixture.Host.UpdateAsync(async db =>
+        {
+            var row = await db.Settings.SingleAsync(s => s.Name == DockApps.Section, Ct);
+            var stored = System.Text.Json.Nodes.JsonNode.Parse(row.Json)!;
+            stored["apps"]![$"{tab.Id}"]!["grants"] = 7;
+            row.Json = stored.ToJsonString();
+            await db.SaveChangesAsync(Ct);
+        });
+
+        // Not before the repair, by either way.
+        var (early, refused) = await InScopeAsync(services => DockConnect.StartAsync(services, admin, Host, manifest, Everything(manifest), tab, Confirmed.Passed, Ct));
+        Assert.Equal((null, DockApps.CantBeRead), (early, refused));
+        Assert.False((await InScopeAsync(services => DockConnect.ConnectManuallyAsync(services, admin, Host, manifest, Everything(manifest), tab, Confirmed.Passed, Ct))).Succeeded);
+        Assert.Null(await InScopeAsync(services => AdminWrite.RunAsync(services.GetRequiredService<HomePortDb>(), () => SettingsRepair.SetUpAgainAsync<DockApps>(
+            AdminCall.ForPage(services, admin) with { Confirmation = Confirmed.Passed }, DockApps.Section, ConfirmGroup.Apps, Ct), Ct)));
+        Assert.Null((await SavedAsync("Repaired")).Dock);
+        Assert.Equal("Fake SHIP", await WaitsAsync());
+
+        // The app's own approval, and the check that it lets HomePort show it: without either it isn't docked.
+        while (_fixture.App.FrameAncestors.TryTake(out _))
+        {
+        }
+
+        var (url, query) = await StartAsync(admin, manifest, Everything(manifest), tab);
+        Assert.Equal(FakeDockApp.Origin + "/connect/dock", url.GetLeftPart(UriPartial.Path));
+        Assert.False((await FinishAsync(admin, "made-up", "allowed", "theme")).Succeeded);
+        Assert.False((await FinishAsync(admin, query["state"], "allowed", "theme")).Succeeded);
+        Assert.Null((await SavedAsync("Repaired")).Dock);
+        Assert.NotNull(await WaitsAsync());
+
+        _fixture.App.FrameAncestors.Add("https://homepage.example.test");
+        var outcome = await FinishAsync(admin, query["state"], "allowed", "theme");
+        Assert.True(outcome.Succeeded, outcome.Message);
+        Assert.Equal(("theme", ""), ((await SavedAsync("Repaired")).Dock!.Grants, (await SavedAsync("Repaired")).Dock!.Surfaces));
+        Assert.Null(await WaitsAsync());
+
+        Task<string?> WaitsAsync() => InScopeAsync(async services =>
+            (await DockApps.LoadAsync(services.GetRequiredService<SettingsStore>(), Ct)).PairAgain.GetValueOrDefault(tab.Id));
     }
 
     [Fact]

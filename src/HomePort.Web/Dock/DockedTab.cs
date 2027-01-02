@@ -69,5 +69,11 @@ internal sealed record DockedTab(DockApp App, DockManifest Manifest)
             ? App.Origin + path : null;
 
     /// <summary>Where the pane starts: the app's page for a deep link <c>?at=</c> that passes §9, else the tab's address.</summary>
-    public string Start(string url, string? at) => DockRules.Path(at, App.Origin) is { } path ? App.Origin + path : url;
+    public string Start(string url, string? at) => Start(url, at, App.Origin);
+
+    private static string Start(string url, string? at, string origin) => DockRules.Path(at, origin) is { } path ? origin + path : url;
+
+    /// <summary>The same for a tab whose app has to pair again (<see cref="DockApps.WasDocked"/>): a page at the tab's own address.</summary>
+    public static string StartUnpaired(string url, string? at) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var address) && address.Scheme is "http" or "https" ? Start(url, at, DockRules.Origin(address)) : url;
 }

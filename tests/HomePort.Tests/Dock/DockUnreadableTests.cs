@@ -20,7 +20,13 @@ namespace HomePort.Tests.Dock;
 /// <summary>HomePort starts and goes on with docked apps, or anything else, that can't be read, and loses nothing of it.</summary>
 public sealed class DockUnreadableTests : IDisposable
 {
-    private const string Broken = """{"apps":{"1":{"origin":"https://one.example.com","grants":"theme","manifest":"{}"},"2":{"origin":"https://two.example.com","gated":"yes"},"3":{"origin":"https://three.example.com","gated":true},"4":null},"newer":1}""";
+    // One comes back; two's rights, three's gate and four's everything can't be known. Five was no app HomePort can show.
+    private static readonly string Broken = $$"""
+        {"apps":{"1":{"origin":"https://one.example.com","grants":"theme","manifest":{{Manifest("One")}}},
+        "2":{"origin":"https://two.example.com","grants":7,"surfaces":"admin.user","manifest":{{Manifest("Two")}}},
+        "3":{"origin":"https://three.example.com","gated":true,"manifest":{{Manifest("Three")}}},
+        "4":null,"5":{"origin":"https://five.example.com","grants":"theme","manifest":"{}"} },"newer":1}
+        """;
 
     private readonly HomePortFactory _factory = new();
 
@@ -150,6 +156,118 @@ public sealed class DockUnreadableTests : IDisposable
         Assert.True(await InScopeAsync(services => services.GetRequiredService<HomePortDb>().AuditLog.AnyAsync(entry => entry.Action == SettingsRepair.Action, Ct)));
     }
 
+    /// <summary>A right that's gone, or isn't one, is none: the app isn't docked until an Admin docks it again.</summary>
+    [Theory]
+    [InlineData("grants", "7")]
+    [InlineData("grants", "null")]
+    [InlineData("grants", "[\"theme\"]")]
+    [InlineData("surfaces", "{}")]
+    [InlineData("permissions", "false")]
+    [InlineData("sandbox", "7")]
+    [InlineData("heldLinks", "7")]
+    [InlineData("shownLinks", "null")]
+    [InlineData("heldLinks", "null")]
+    [InlineData("gated", "\"no\"")]
+    public async Task Rights_that_cant_be_read_arent_granted(string field, string value)
+    {
+        var admin = await CallerAsync(GroupLevels.Admin);
+        await TabsAsync("One");
+        var rest = string.Concat(new[] { ("grants", "\"theme navigate surfaces\""), ("surfaces", "\"admin.user\""), ("permissions", "\"camera\""), ("sandbox", "\"allow-downloads\"") }
+            .Where(right => right.Item1 != field).Select(right => $",\"{right.Item1}\":{right.Item2}"));
+        await StoreAsync(DockApps.Section, "{\"apps\":{\"1\":{\"origin\":\"https://one.example.com\",\"manifest\":" + Manifest("One") + $",\"{field}\":{value}{rest}" + "}}}");
+
+        Assert.Empty((await AppsAsync()).Apps);
+        Assert.Null(await RepairAsync(admin));
+        var apps = await AppsAsync();
+        Assert.Empty(apps.Apps);
+        Assert.Equal("One", apps.PairAgain[1]);
+    }
+
+    /// <summary>By the app's name, or the tab's and its address, before the repair and after it until an Admin paired them or leaves them.</summary>
+    [Fact]
+    public async Task The_page_names_who_has_to_pair_again()
+    {
+        var admin = await CallerAsync(GroupLevels.Admin);
+        await TabsAsync("One", "Second", "Three", "Four");
+        await SeedAsync();
+        const string Names = "Two (the tab Second), Three, the tab Four (https://four.example.com/).";
+
+        var page = await PageAsync("/admin/tabs");
+        Assert.Contains("brings back One with", page, StringComparison.Ordinal);
+        Assert.Contains("These have to pair with HomePort again: " + Names, Spaced(page), StringComparison.Ordinal);
+
+        Assert.Null(await RepairAsync(admin));
+        page = await PageAsync("/admin/tabs");
+        Assert.DoesNotContain("hp-unreadable-tabs-dock", page, StringComparison.Ordinal);
+        Assert.Contains("These have to pair with HomePort again: " + Names, Spaced(page), StringComparison.Ordinal);
+
+        // One that's undocked, or whose tab goes, isn't named any more.
+        Assert.Null(await InScopeAsync(services => DockConnect.UndockAsync(services, admin, 2, Ct)));
+        await InScopeAsync(async services =>
+        {
+            var db = services.GetRequiredService<HomePortDb>();
+            await db.Tabs.Where(tab => tab.Id == 4).ExecuteDeleteAsync(Ct);
+            await DockApps.ForgetAsync(db, services.GetRequiredService<SettingsStore>(), 4, Ct);
+            return true;
+        });
+        Assert.Equal([3], (await AppsAsync()).PairAgain.Keys);
+        var coAdmin = await CallerAsync(GroupLevels.CoAdmin);
+        Assert.Equal(403, (await InScopeAsync(services => DockConnect.LeaveUnpairedAsync(services, coAdmin, Ct)))?.Status);
+        Assert.Null(await InScopeAsync(services => DockConnect.LeaveUnpairedAsync(services, admin, Ct)));
+        Assert.Equal([1], (await AppsAsync()).Apps.Keys);
+        Assert.DoesNotContain("hp-pair-again", await PageAsync("/admin/tabs"), StringComparison.Ordinal);
+    }
+
+    /// <summary>Nobody can tell then, so it says that instead of naming an app.</summary>
+    [Theory]
+    [InlineData("{")]
+    [InlineData("""{"newer":1}""")]
+    [InlineData("""{"apps":{"one":{}}}""")]
+    public async Task When_nothing_says_which_tabs_were_docked_the_page_says_that(string stored)
+    {
+        var admin = await CallerAsync(GroupLevels.Admin);
+        await TabsAsync("One", "Second");
+        await StoreAsync(DockApps.Section, stored);
+        const string Words = "HomePort can't read which of these tabs were docked. The ones that were have to pair with HomePort again: the tab One (https://one.example.com/), the tab Second (https://second.example.com/).";
+
+        Assert.Contains(Words, Spaced(await PageAsync("/admin/tabs")), StringComparison.Ordinal);
+        Assert.Null(await RepairAsync(admin));
+        Assert.Contains(Words, Spaced(await PageAsync("/admin/tabs")), StringComparison.Ordinal);
+    }
+
+    /// <summary>The tab opens as an ordinary one with nothing of Dock's, and links to the app's pages and the front door go on finding it.</summary>
+    [Theory]
+    [InlineData(PortalMode.Full, false)]
+    [InlineData(PortalMode.Full, true)]
+    [InlineData(PortalMode.FrontDoor, false)]
+    [InlineData(PortalMode.FrontDoor, true)]
+    public async Task Tabs_and_links_go_on_working(string mode, bool repaired)
+    {
+        var admin = await CallerAsync(GroupLevels.Admin);
+        await TabsAsync("One", "Second", "Three", "Four", "Five", "Never");
+        await SeedAsync();
+        await _factory.UpdateAsync(db => PortalMode.SaveAsync(new SettingsStore(db, TimeProvider.System), mode, Ct));
+        if (repaired)
+        {
+            Assert.Null(await RepairAsync(admin));
+        }
+
+        using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync("visitor", GroupLevels.User));
+        foreach (var name in new[] { "One", "Second", "Four", "Five" })
+        {
+            var host = $"https://{name.ToLowerInvariant()}.example.com";
+            var page = await client.GetStringAsync(new Uri($"/tab/{name}?at=/people?id=7", UriKind.Relative), Ct);
+            Assert.Contains($"src=\"{host}/people?id=7\"", page, StringComparison.Ordinal);
+            Assert.Equal(repaired && name == "One", page.Contains($"data-dock-origin=\"{host}\"", StringComparison.Ordinal));
+            Assert.DoesNotContain("evil.example", await client.GetStringAsync(new Uri($"/tab/{name}?at=//evil.example/", UriKind.Relative), Ct), StringComparison.Ordinal);
+        }
+
+        // A tab that never was docked is as it is without any of this.
+        using var never = await client.GetAsync(new Uri("/tab/Never?at=/people", UriKind.Relative), Ct);
+        Assert.Equal(mode == PortalMode.FrontDoor ? HttpStatusCode.NotFound : HttpStatusCode.OK, never.StatusCode);
+        Assert.DoesNotContain("never.example.com/people", await never.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task Frame_hints_that_cant_be_read_start_again()
     {
@@ -171,6 +289,35 @@ public sealed class DockUnreadableTests : IDisposable
     private Task<AdminError?> RepairAsync(CurrentUser caller) => InScopeAsync(services =>
         AdminWrite.RunAsync(services.GetRequiredService<HomePortDb>(), () => SettingsRepair.SetUpAgainAsync<DockApps>(
             AdminCall.ForPage(services, caller) with { Confirmation = Confirmed.Passed }, DockApps.Section, ConfirmGroup.Apps, Ct), Ct));
+
+    private Task<DockApps> AppsAsync() => InScopeAsync(services => DockApps.LoadAsync(services.GetRequiredService<SettingsStore>(), Ct));
+
+    // Tabs 1, 2, 3 and so on, each at its name's address.
+    private Task TabsAsync(params string[] names) => _factory.UpdateAsync(async db =>
+    {
+        await db.Tabs.ExecuteDeleteAsync(Ct);
+        db.Tabs.AddRange(names.Select((name, index) => new Tab
+        {
+            Id = index + 1, Name = name, Url = $"https://{name.ToLowerInvariant()}.example.com/", Type = TabType.Iframe, Enabled = true, GroupId = GroupLevels.User, Order = index,
+        }));
+        await db.SaveChangesAsync(Ct);
+    });
+
+    // Quoted, as it's stored.
+    private static string Manifest(string name)
+    {
+        var manifest = JsonNode.Parse(FakeDockApp.DefaultManifest)!;
+        manifest["name"] = name;
+        return JsonSerializer.Serialize(manifest.ToJsonString());
+    }
+
+    private async Task<string> PageAsync(string path)
+    {
+        using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync("reader-" + Guid.NewGuid().ToString("N")[..6], GroupLevels.Admin));
+        return WebUtility.HtmlDecode(await client.GetStringAsync(new Uri(path, UriKind.Relative), Ct));
+    }
+
+    private static string Spaced(string page) => string.Join(' ', page.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 
     private async Task<CurrentUser> CallerAsync(int group)
     {

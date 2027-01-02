@@ -13,33 +13,41 @@ namespace HomePort.Web.Dock;
 public sealed class DockApp
 {
     /// <summary>The app's origin (<c>https://ship.example.com</c>), lowercase, default port left out.</summary>
+    [Decides]
     public string Origin { get; set; } = string.Empty;
 
     /// <summary>Granted capabilities, space-separated tokens (<c>theme navigate sections</c>).</summary>
+    [Decides]
     public string Grants { get; set; } = string.Empty;
 
     /// <summary>Granted browser features for the iframe's <c>allow</c>, space-separated.</summary>
+    [Decides]
     public string Permissions { get; set; } = string.Empty;
 
     /// <summary>Granted surfaces (<c>account.security admin.user</c>, protocol §8.3), space-separated; only with the <c>surfaces</c> capability.</summary>
+    [Decides]
     public string Surfaces { get; set; } = string.Empty;
 
     /// <summary>
     /// Cards (<c>admin.user admin.group</c>) whose manage link waits until they're allowed (<see cref="DockHeldLinks"/>),
     /// space-separated. Empty for apps docked before HomePort kept this, so they keep every link they show.
     /// </summary>
+    [Decides]
     public string HeldLinks { get; set; } = string.Empty;
 
     /// <summary>The same for those whose manage link has ever shown, so it never waits again. Empty until the next manifest for apps docked before this.</summary>
+    [Decides]
     public string ShownLinks { get; set; } = string.Empty;
 
     /// <summary>Granted extra sandbox tokens (<c>allow-downloads allow-modals</c>), space-separated.</summary>
+    [Decides]
     public string Sandbox { get; set; } = string.Empty;
 
     /// <summary>The app's base address its manifest is under, for "Check for updates".</summary>
     public string? ManifestBase { get; set; }
 
     /// <summary>The manifest as fetched at pairing (at most 64 KiB). HomePort uses only this, never a fresh copy.</summary>
+    [Decides]
     public string Manifest { get; set; } = string.Empty;
 
     public DateTime ManifestFetched { get; set; }
@@ -90,29 +98,105 @@ public sealed class DockApps : ReadableWhenDamaged
 
     public Dictionary<int, DockApp> Apps { get; set; } = [];
 
+    /// <summary>
+    /// Tabs whose app has to pair again, since what it had couldn't be read (or came through the gate), with the app's name, empty when
+    /// that couldn't be read either. Only for saying so: nothing is granted by it.
+    /// </summary>
+    public Dictionary<int, string> PairAgain { get; set; } = [];
+
+    /// <summary>Nobody could tell which tabs were docked, so <see cref="PairAgain"/> has every one that opens in a frame.</summary>
+    public bool PairAgainUnsure { get; set; }
+
+    // Whether every entry says which tab it's for, while they can't all be read.
+    private bool _tabsKnown;
+
+    /// <summary>While they can't be read: nobody can tell which tabs were docked.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool TabsUnknown => Damaged && !_tabsKnown;
+
     protected override bool IsWhole(JsonElement stored) => Has(stored, nameof(Apps));
 
     protected override void KeepEntries(JsonElement stored)
     {
-        foreach (var field in stored.EnumerateObject().Where(field => field.Name.Equals(nameof(Apps), StringComparison.OrdinalIgnoreCase) && field.Value.ValueKind == JsonValueKind.Object))
+        var fields = stored.EnumerateObject().Where(field => field.Name.Equals(nameof(Apps), StringComparison.OrdinalIgnoreCase)).ToList();
+        _tabsKnown = fields.Count == 1 && fields[0].Value.ValueKind == JsonValueKind.Object;
+        Apps.Clear();
+        foreach (var entry in fields.Where(field => field.Value.ValueKind == JsonValueKind.Object).SelectMany(field => field.Value.EnumerateObject()))
         {
-            foreach (var entry in field.Value.EnumerateObject())
+            if (!int.TryParse(entry.Name, NumberStyles.None, CultureInfo.InvariantCulture, out var id))
             {
-                // Whole ones only: an app with a part missing could come back with other rights than an Admin gave it.
-                if (int.TryParse(entry.Name, NumberStyles.None, CultureInfo.InvariantCulture, out var id) && entry.Value.ValueKind == JsonValueKind.Object &&
-                    SettingsStore.LostFields(entry.Value.GetRawText(), typeof(DockApp)) is { Count: 0 } && entry.Value.Deserialize<DockApp>(JsonSerializerOptions.Web) is { Origin.Length: > 0 } app)
+                _tabsKnown = false;
+                continue;
+            }
+
+            // Whole ones only: an app with a part missing could come back with other rights than an Admin gave it.
+            if (entry.Value.ValueKind == JsonValueKind.Object && SettingsStore.LostFields(entry.Value.GetRawText(), typeof(DockApp)) is { Count: 0 } &&
+                entry.Value.Deserialize<DockApp>(JsonSerializerOptions.Web) is { Origin.Length: > 0 } app && DockManifest.FromSnapshot(app.Manifest, app.Origin) is { } manifest)
+            {
+                Apps[id] = app;
+                if (app.Gated)
                 {
-                    Apps[id] = app;
+                    // Nobody noted meanwhile whether the gate stopped or started serving it (DockGate.RecordRoutesAsync).
+                    (app.GatedChanged, app.GatedPaused) = (true, true);
+                    PairAgain[id] = manifest.Name;
                 }
             }
-        }
-
-        // Nobody noted meanwhile whether the gate stopped or started serving them (DockGate.RecordRoutesAsync).
-        foreach (var app in Apps.Values.Where(app => app.Gated))
-        {
-            (app.GatedChanged, app.GatedPaused) = (true, true);
+            else
+            {
+                Apps.Remove(id);
+                PairAgain[id] = NameIn(entry.Value) ?? string.Empty;
+            }
         }
     }
+
+    // The app's own name in what's left of its entry.
+    private static string? NameIn(JsonElement entry)
+    {
+        if (entry.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        try
+        {
+            var manifest = entry.EnumerateObject().Where(field => field.Name.Equals(nameof(DockApp.Manifest), StringComparison.OrdinalIgnoreCase) && field.Value.ValueKind == JsonValueKind.String)
+                .Select(field => field.Value.GetString()).FirstOrDefault();
+            using var read = manifest is null ? null : SettingsJson.Open(manifest);
+            return read?.RootElement is { ValueKind: JsonValueKind.Object } root && root.TryGetProperty("name", out var name) && name.ValueKind == JsonValueKind.String
+                ? DockRules.Text(name.GetString(), 40) : null;
+        }
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>For the repair: says it only of tabs that are still there and open in a frame, and of all of those when nobody can tell.</summary>
+    internal async Task SettleAsync(HomePortDb db, CancellationToken cancellationToken)
+    {
+        var frames = await db.Tabs.Where(tab => tab.Type == Data.TabType.Iframe).Select(tab => tab.Id).ToListAsync(cancellationToken);
+        PairAgain = PairAgain.Where(entry => frames.Contains(entry.Key)).ToDictionary();
+        if (TabsUnknown)
+        {
+            PairAgainUnsure = true;
+            foreach (var id in frames.Where(id => !Apps.ContainsKey(id)))
+            {
+                PairAgain.TryAdd(id, string.Empty);
+            }
+        }
+    }
+
+    /// <summary>Who has to pair again, by the app's name, or the tab's and its address when that can't be read.</summary>
+    internal List<string> ToPairAgain(IEnumerable<Data.Tab> tabs) =>
+        [.. tabs.Where(tab => tab.Type == Data.TabType.Iframe && (PairAgain.ContainsKey(tab.Id) || (TabsUnknown && !Apps.ContainsKey(tab.Id))))
+            .Select(tab => PairAgain.GetValueOrDefault(tab.Id) is { Length: > 0 } name ? name.Equals(tab.Name, StringComparison.OrdinalIgnoreCase) ? name : $"{name} (the tab {tab.Name})" : $"the tab {tab.Name} ({tab.Url})")];
+
+    /// <summary>
+    /// Was docked, or may have been, as far as anybody can tell now: then it stays where docked tabs are and links to the app's pages
+    /// (<c>?at=</c>) go on working. It's shown as an ordinary tab, with nothing granted.
+    /// </summary>
+    internal bool WasDocked(Data.Tab tab) => tab.Type == Data.TabType.Iframe && tab.Url?.Contains('{', StringComparison.Ordinal) == false &&
+        (PairAgain.ContainsKey(tab.Id) || (Damaged && (TabsUnknown || (Apps.GetValueOrDefault(tab.Id) is { } app && Applies(tab, app)))));
 
     public static Task<DockApps> LoadAsync(SettingsStore settings, CancellationToken cancellationToken) =>
         settings.GetAsync<DockApps>(Section, cancellationToken);
@@ -182,6 +266,22 @@ public sealed class DockApps : ReadableWhenDamaged
         return null;
     }
 
+    // Paired again, or the tab is gone: nothing left to say about it.
+    private async Task<bool> ForgetPairedAsync(HomePortDb db, CancellationToken cancellationToken)
+    {
+        if (PairAgain.Count == 0)
+        {
+            return false;
+        }
+
+        var ids = PairAgain.Keys.ToList();
+        var existing = await db.Tabs.Where(t => ids.Contains(t.Id)).Select(t => t.Id).ToListAsync(cancellationToken);
+        var over = ids.Where(id => !existing.Contains(id) || Apps.GetValueOrDefault(id) is { GatedChanged: false }).ToList();
+        over.ForEach(id => PairAgain.Remove(id));
+        PairAgainUnsure &= PairAgain.Count > 0;
+        return over.Count > 0;
+    }
+
     /// <summary>Drops a deleted tab's entry.</summary>
     internal static Task ForgetAsync(HomePortDb db, SettingsStore settings, int tabId, CancellationToken cancellationToken) =>
         UpdateAsync(db, settings, apps => Task.FromResult(apps.Apps.Remove(tabId)), cancellationToken);
@@ -207,6 +307,7 @@ public sealed class DockApps : ReadableWhenDamaged
                 changed |= apps.Apps.Remove(gone);
             }
 
+            changed |= await apps.ForgetPairedAsync(db, cancellationToken);
             if (changed)
             {
                 await settings.SaveAsync(Section, apps, cancellationToken);

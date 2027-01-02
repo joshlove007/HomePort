@@ -77,7 +77,7 @@ else
                     case TabKind.Iframe:
                         var frame = _menu.FrameFor(tab);
                         var loadNow = isSelected && !refuses && dock?.Pause is null;
-                        var start = dock is not null && isSelected ? dock.Start(tab.Url!, At) : tab.Url;
+                        var start = !isSelected ? tab.Url : dock is not null ? dock.Start(tab.Url!, At) : _menu.WereDocked.Contains(tab.Tab.Id) ? Dock.DockedTab.StartUnpaired(tab.Url!, At) : tab.Url;
                         @if (isSelected && dock is not null && BackTo is { } back)
                         {
                             <a class="hp-pane-back" href="@back.Path">@Layout.HomePortHeader.Svg(MudBlazor.Icons.Material.Filled.ArrowBack) Back to @back.Label</a>
