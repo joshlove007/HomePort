@@ -1215,6 +1215,8 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
     [InlineData("""{"\ud800":1}""")]
     public async Task A_look_goes_on_while_the_directory_settings_cant_be_read(string damaged)
     {
+        // A window of its own: the same alert went out for the last one.
+        _fixture.Clock.Advance(SecurityAlertThrottle.Window + TimeSpan.FromMinutes(1));
         await StoreAsync(LdapSettings.Section, new LdapSettings { Hosts = ["ldaps://dc.example.test"] });
         await ScanAsync();
         var admin = await Factory.AddUserAsync("alerts-damaged-" + Guid.NewGuid().ToString("N")[..8], GroupLevels.Admin);
