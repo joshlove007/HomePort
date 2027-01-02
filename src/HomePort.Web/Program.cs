@@ -133,6 +133,7 @@ app.MapDirectoryGroupEndpoints();
 app.MapDockChanged();
 app.MapShipActivity();
 HomePort.Web.Components.Portal.PeopleSearch.Map(app);
+HomePort.Web.Components.Portal.SettingsSearch.Map(app);
 HomePort.Web.Dock.DockKnown.Map(app);
 app.MapPlexSsoEndpoints();
 app.MapSignOutEndpoints();

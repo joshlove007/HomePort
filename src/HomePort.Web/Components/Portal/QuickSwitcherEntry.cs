@@ -1,4 +1,5 @@
 using HomePort.Data;
+using HomePort.Web.Auth;
 using HomePort.Web.Components.Admin;
 using HomePort.Web.Tabs;
 
@@ -28,7 +29,7 @@ internal static class QuickSwitcherEntries
         List<QuickSwitcherEntry> entries = [.. menu.LauncherGroups.SelectMany(group => group.Tabs).Select(tab => ForTab(tab, categoryOf.GetValueOrDefault(tab)))];
         if (menu.Caller.Meets(GroupLevels.CoAdmin))
         {
-            List<AdminNavItem> visible = [.. AdminNav.ForMode(AdminNav.Items, menu.FrontDoor).Where(item => menu.Caller.Meets(item.MaxLevel))];
+            var visible = AdminPages(menu.Caller, menu.FrontDoor);
             entries.AddRange(AdminNav.Arrange(visible)
                 .SelectMany(group => group.Items)
                 .Select(item => ForAdminPage(item, item.Group is null ? "Admin" : $"Admin · {item.Group}", deeper: false)));
@@ -38,6 +39,10 @@ internal static class QuickSwitcherEntries
 
         return entries;
     }
+
+    /// <summary>The admin pages and sections <paramref name="caller"/> can open from here.</summary>
+    internal static IReadOnlyList<AdminNavItem> AdminPages(CurrentUser caller, bool frontDoor) =>
+        [.. AdminNav.ForMode(AdminNav.Items, frontDoor).Where(item => caller.Meets(item.MaxLevel))];
 
     private static QuickSwitcherEntry ForAdminPage(AdminNavItem item, string detail, bool deeper) =>
         new(item.Title, detail, "/" + item.Href.TrimStart('/'), null, false,

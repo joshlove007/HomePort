@@ -61,7 +61,7 @@ public sealed class DockHostScriptTests
     }
 
 
-    private static string? Node()
+    internal static string? Node()
     {
         if (Environment.GetEnvironmentVariable("HOMEPORT_NODE") is { Length: > 0 } configured && File.Exists(configured))
         {
