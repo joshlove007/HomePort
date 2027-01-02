@@ -593,10 +593,96 @@ public sealed partial class ShipConnectTests : IAsyncDisposable
 
         var attempt = await FinishAsync(admin, _ship.Allow(await StartAsync(admin, people: false)));
 
-        Assert.Equal(ConnectNext.NewAllow, attempt[ConnectPart.SignIn].Next);
+        await EndedAsync(attempt, part);
+    }
+
+    /// <summary>A mismatch ended all of it: no sign-in, no secret and no tab, and trying again does nothing.</summary>
+    private async Task EndedAsync(ShipConnectAttempt attempt, string part)
+    {
+        Assert.Contains("SHIP's answer didn't match", attempt.Ended, StringComparison.Ordinal);
+        Assert.Equal(ConnectState.Problem, attempt[ConnectPart.SignIn].State);
+        Connect.Run(attempt);
+        await attempt.Work;
         await NothingSavedAsync();
-        var audit = Assert.Single(await AuditAsync(), a => a.Action == ShipConnect.MismatchAction);
-        Assert.Equal($"{FakeShip.Origin}: {part}", audit.Detail);
+        Assert.False(await DockedAsync());
+        Assert.Equal(0, await _app.WithDbAsync(db => db.Tabs.CountAsync(t => t.Url!.StartsWith(FakeShip.Origin), Ct)));
+        Assert.Equal($"{FakeShip.Origin}: {part}. Nothing was connected", Assert.Single(await AuditAsync(), a => a.Action == ShipConnect.MismatchAction).Detail);
+    }
+
+    [Theory]
+    [InlineData("text/html", "{}")]
+    [InlineData("application/json", "{\"version\":1,")]
+    [InlineData("application/json", "[]")]
+    [InlineData("application/json", "")]
+    public async Task A_complete_200_that_isnt_the_json_it_should_be_ends_it(string type, string body)
+    {
+        _ship.Instead = _ => new(HttpStatusCode.OK) { Content = new StringContent(body, System.Text.Encoding.UTF8, type) };
+
+        var admin = await SignInAsync();
+
+        await EndedAsync(await FinishAsync(admin, _ship.Allow(await StartAsync(admin))), "type");
+    }
+
+    [Theory]
+    [InlineData(400, "invalid_grant")]
+    [InlineData(409, "changed")]
+    [InlineData(400, "invalid_request")]
+    [InlineData(400, "unsupported_version")]
+    [InlineData(404, "not_found")]
+    [InlineData(500, "server_error")]
+    [InlineData(502, "bad_gateway")]
+    [InlineData(201, "nothing")]
+    public async Task Any_other_final_answer_still_saves_the_docking(int status, string error)
+    {
+        _ship.Instead = _ => FakeShip.Error((HttpStatusCode)status, error);
+        var admin = await SignInAsync();
+
+        var attempt = await FinishAsync(admin, _ship.Allow(await StartAsync(admin)));
+
+        Assert.Null(attempt.Ended);
+        Assert.Equal((ConnectState.Problem, ConnectNext.NewAllow, ConnectState.Done), (attempt[ConnectPart.SignIn].State, attempt[ConnectPart.SignIn].Next, attempt[ConnectPart.Docking].State));
+        Assert.True(await DockedAsync());
+        Assert.DoesNotContain(await AuditAsync(), a => a.Action == ShipConnect.MismatchAction);
+        await NothingSavedAsync();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_discovery_document_of_another_issuer_ends_it(bool afterwards)
+    {
+        var admin = await SignInAsync();
+        var back = _ship.Allow(await StartAsync(admin));
+        if (afterwards)
+        {
+            _ship.During = () =>
+            {
+                _app.Idp.Others.Clear();
+                return Task.CompletedTask;
+            };
+        }
+        else
+        {
+            _app.Idp.Others.Clear();
+        }
+
+        var attempt = await FinishAsync(admin, back);
+
+        Assert.Equal(afterwards ? 1 : 0, _ship.Exchanges.Count);
+        await EndedAsync(attempt, "discovery issuer");
+    }
+
+    [Fact]
+    public async Task The_docking_waits_while_the_sign_in_details_cant_be_read_and_another_issuer_ends_it()
+    {
+        var admin = await SignInAsync();
+        var attempt = await WaitingAsync(admin);
+        Assert.Equal((ConnectState.Waiting, false), (attempt[ConnectPart.Docking].State, await DockedAsync()));
+
+        _app.Idp.Others.Clear();
+        await RunAsync(attempt);
+
+        await EndedAsync(attempt, "discovery issuer");
     }
 
     [Fact]
@@ -612,7 +698,8 @@ public sealed partial class ShipConnectTests : IAsyncDisposable
         Connect.Run(attempt);
         await attempt.Work;
 
-        Assert.Equal((ConnectState.Done, ConnectState.Done), (attempt[ConnectPart.SignIn].State, attempt[ConnectPart.People].State));
+        Assert.Equal((ConnectState.Done, ConnectState.Done, ConnectState.Done), (attempt[ConnectPart.SignIn].State, attempt[ConnectPart.People].State, attempt[ConnectPart.Docking].State));
+        Assert.True(await DockedAsync());
         Assert.Single(_ship.Exchanges);
         Assert.Equal(_ship.Secrets.Single(), await SecretAsync());
     }

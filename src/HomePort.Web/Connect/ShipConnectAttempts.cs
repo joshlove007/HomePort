@@ -133,6 +133,9 @@ internal sealed class ShipConnectAttempt
     /// <summary>The registration with its secret, between SHIP's answer and saving it.</summary>
     public ShipRegistration? Registration { get; set; }
 
+    /// <summary>SHIP's discovery document named the same SHIP after the exchange, so nothing in it can end the attempt any more.</summary>
+    public bool IssuerMatched { get; set; }
+
     /// <summary>SHIP shared its people with this registration.</summary>
     public bool PeopleShared { get; set; }
 

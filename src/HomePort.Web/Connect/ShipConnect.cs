@@ -598,10 +598,18 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
             await SignInAsync(attempt);
         }
 
-        // The tab is saved only once the exchange has its final answer, or when there's none to make (C29 §6): the code is gone then.
+        // The tab is saved only once the exchange has its final answer, or when there's none to make (C29 §6): the code is gone
+        // then. A registration that still has to be checked against SHIP's discovery document may end the attempt too (§5).
         if (attempt.Ended is null && attempt.Code is null && attempt[ConnectPart.Docking].State != ConnectState.Done)
         {
-            await DockAsync(attempt);
+            if (attempt.Registration is null || attempt.IssuerMatched)
+            {
+                await DockAsync(attempt);
+            }
+            else
+            {
+                attempt[ConnectPart.Docking] = new(ConnectState.Waiting, "The tab comes once HomePort could check SHIP's sign-in details.");
+            }
         }
 
         if (attempt.Ended is null && (attempt.AsksPeople || attempt.KeepsPeople) && attempt[ConnectPart.People].State != ConnectState.Done)
@@ -637,8 +645,7 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
         if (values.ConnectResult.Contains("allowed") && (values.Issuer.Count != 1 || values.Issuer[0] != attempt.Ship))
         {
             var other = values.Issuer.Count == 0 ? "no address" : string.Join(" and ", values.Issuer.Take(3).Select(Said));
-            await AuditAsync(attempt, OtherShipAction, $"Asked {attempt.Ship}, and the answer names {other}. Nothing was sent or saved");
-            await EndAsync(attempt, "The answer came from another SHIP. HomePort sent it nothing and saved nothing. Check the address, then start again.");
+            await EndUnsafeAsync(attempt, UnsafeAnswer.OtherShip, other);
             return;
         }
 
@@ -669,6 +676,45 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
         pairing.GiveUp(attempt.State, attempt.Admin, keep: false);
         attempt.End(why);
         return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// The only three answers of SHIP that end the whole attempt (C29 §6): nothing of it is saved, docking included, and a tab
+    /// docked before stays. After any other final answer, a lost one too, docking goes on by itself.
+    /// </summary>
+    private enum UnsafeAnswer
+    {
+        /// <summary>The return names another SHIP than the one that was asked (§4).</summary>
+        OtherShip,
+
+        /// <summary>A <c>200</c> to the exchange that isn't what was asked for, or a discovery document with another issuer (§5).</summary>
+        Mismatch,
+
+        /// <summary>Somebody used the code before (§7).</summary>
+        AlreadyUsed,
+    }
+
+    private async Task EndUnsafeAsync(ShipConnectAttempt attempt, UnsafeAnswer answer, string? detail)
+    {
+        var (action, audit, text) = answer switch
+        {
+            UnsafeAnswer.OtherShip => (OtherShipAction, $"Asked {attempt.Ship}, and the answer names {detail}. Nothing was sent or saved",
+                "The answer came from another SHIP. HomePort sent it nothing and saved nothing. Check the address, then start again."),
+            UnsafeAnswer.Mismatch => (MismatchAction, $"{attempt.Ship}: {detail}. Nothing was connected",
+                $"SHIP's answer didn't match what HomePort asked for, so HomePort connected nothing. {Kept()}Check SHIP's address and its settings, then start again."),
+            _ => (ReusedAction, $"{attempt.Ship}: {detail}. Nothing was connected",
+                "SHIP says this approval was used before, so somebody else may have had it. SHIP ended the secret it gave, and HomePort connected nothing. " +
+                $"{Kept()}Check the audit log in both apps, then start again."),
+        };
+        await AuditAsync(attempt, action, audit);
+        if (answer != UnsafeAnswer.OtherShip)
+        {
+            attempt[ConnectPart.SignIn] = new(ConnectState.Problem);
+        }
+
+        await EndAsync(attempt, text);
+
+        string? Kept() => attempt.WasDocked ? "The SHIP tab you had before stays. " : null;
     }
 
     /// <summary>The exchange, as often as the contract allows (§7), and saving what came of it.</summary>
@@ -786,20 +832,15 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
             return null;
         }
 
-        if (answer.Result == ExchangeResult.AlreadyUsed)
+        if (answer.Result is ExchangeResult.AlreadyUsed or ExchangeResult.Mismatch)
         {
-            // Somebody else may have had the approval, so nothing of it counts any more, docking included (C29 §7).
-            await AuditAsync(attempt, ReusedAction, $"{attempt.Ship}: {answer.Word}. Nothing was connected");
-            attempt[ConnectPart.SignIn] = new(ConnectState.Problem);
-            await EndAsync(attempt, "SHIP says this approval was used before, so somebody else may have had it. SHIP ended the secret it gave, and HomePort connected nothing. " +
-                (attempt.WasDocked ? "The SHIP tab you had before stays. " : null) + "Check the audit log in both apps, then start again.");
+            await EndUnsafeAsync(attempt, answer.Result == ExchangeResult.Mismatch ? UnsafeAnswer.Mismatch : UnsafeAnswer.AlreadyUsed, answer.Word);
             return null;
         }
 
         var (action, step) = answer.Result switch
         {
-            ExchangeResult.Mismatch => (MismatchAction, new ConnectStep(ConnectState.Problem, "SHIP's answer didn't match what HomePort asked for, so nothing was saved." + attempt.OldSecret, ConnectNext.NewAllow)),
-            ExchangeResult.Unfit => (RefusedAction, new(ConnectState.Problem, "The versions of SHIP and HomePort don't fit together. Update both, then connect again." + attempt.OldSecret, ConnectNext.NewAllow)),
+            ExchangeResult.Unfit => (RefusedAction, new ConnectStep(ConnectState.Problem, "The versions of SHIP and HomePort don't fit together. Update both, then connect again." + attempt.OldSecret, ConnectNext.NewAllow)),
             ExchangeResult.Refused => (RefusedAction, new(ConnectState.Problem, "SHIP's approval has expired or something changed there meanwhile. It needs Allow once more." + attempt.OldSecret, ConnectNext.NewAllow)),
             _ => (RefusedAction, new(ConnectState.Problem, "SHIP's answer got lost on the way, so it needs Allow once more." + attempt.OldSecret, ConnectNext.NewAllow)),
         };
@@ -859,16 +900,24 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
         var services = scope.ServiceProvider;
         try
         {
-            var discovery = await services.GetRequiredService<OidcHttp>().GetDiscoveryAsync(ShipSignIn.DiscoveryUrl(attempt.Ship), fresh: true, CancellationToken.None);
-            if (discovery.Issuer != attempt.Ship || discovery.MissingField() is not null)
+            // Checked once: the tab may be saved since, so a later try only repeats the saving.
+            var discovery = attempt.IssuerMatched ? null : await services.GetRequiredService<OidcHttp>().GetDiscoveryAsync(ShipSignIn.DiscoveryUrl(attempt.Ship), fresh: true, CancellationToken.None);
+            if (discovery is not null && discovery.Issuer != attempt.Ship)
             {
-                await MismatchAsync(attempt, "discovery");
+                await EndUnsafeAsync(attempt, UnsafeAnswer.Mismatch, "discovery issuer");
+                return;
+            }
+
+            attempt.IssuerMatched = true;
+            if (discovery?.MissingField() is not null)
+            {
+                await UnusableDiscoveryAsync(attempt);
                 return;
             }
         }
         catch (OidcConfigurationException)
         {
-            await MismatchAsync(attempt, "discovery");
+            await UnusableDiscoveryAsync(attempt);
             return;
         }
         catch (Exception exception) when (exception is HttpRequestException or JsonException or NotSupportedException or OperationCanceledException)
@@ -916,7 +965,7 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
                 // after the exchange decides.
                 if ((await services.GetRequiredService<OidcHttp>().GetDiscoveryAsync(ShipSignIn.DiscoveryUrl(attempt.Ship), fresh: true, CancellationToken.None)).Issuer != attempt.Ship)
                 {
-                    await MismatchAsync(attempt, "discovery");
+                    await EndUnsafeAsync(attempt, UnsafeAnswer.Mismatch, "discovery issuer");
                     return false;
                 }
             }
@@ -1030,11 +1079,12 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
     // An error takes the transaction back.
     private static readonly AdminError Rehearsed = new(StatusCodes.Status409Conflict, "Only a rehearsal.", Code: "connect.rehearsed");
 
-    private async Task MismatchAsync(ShipConnectAttempt attempt, string part)
+    // It's from the right SHIP, or doesn't say, but nobody could sign in with it. That's only about sign-in.
+    private async Task UnusableDiscoveryAsync(ShipConnectAttempt attempt)
     {
         attempt.Forget();
-        await AuditAsync(attempt, MismatchAction, $"{attempt.Ship}: {part}");
-        attempt[ConnectPart.SignIn] = new(ConnectState.Problem, "SHIP's answer didn't match what HomePort asked for, so nothing was saved." + attempt.OldSecret, ConnectNext.NewAllow);
+        await AuditAsync(attempt, MismatchAction, $"{attempt.Ship}: discovery");
+        attempt[ConnectPart.SignIn] = new(ConnectState.Problem, "SHIP's sign-in details aren't complete, so sign-in wasn't saved." + attempt.OldSecret, ConnectNext.NewAllow);
     }
 
     /// <summary>
