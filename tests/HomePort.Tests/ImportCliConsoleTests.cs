@@ -119,7 +119,10 @@ public sealed class ImportCliConsoleTests
                     Security = uploadedCa ? MailSettings.SecurityStartTls : MailSettings.SecurityNone, UseCustomCertificate = uploadedCa,
                 }, TestContext.Current.CancellationToken);
             });
-            Assert.Equal(0, await ImportCli.TryRunAsync(apply, TextWriter.Null));
+            using var output = new StringWriter();
+            Assert.Equal(0, await ImportCli.TryRunAsync(apply, output));
+            Assert.Contains("Telling the old email addresses of Admins", output.ToString(), StringComparison.Ordinal);
+            Assert.DoesNotContain("didn't answer", output.ToString(), StringComparison.Ordinal);
         }
         finally
         {
@@ -129,6 +132,50 @@ public sealed class ImportCliConsoleTests
         var mail = Assert.Single(smtp.Messages, m => m.To == "before-import@example.test");
         Assert.Equal("Your HomePort email address was changed", mail.Subject);
         await ChangeAsync(data.Path, async db => Assert.Equal("command line", (await db.AuditLog.OrderBy(a => a.Id).LastAsync(a => a.Action == AdminEmailChanges.Action)).Username));
+    }
+
+    [Fact]
+    public async Task An_import_stops_telling_old_addresses_once_the_mail_server_does_not_answer()
+    {
+        await using var smtp = new SelfService.FakeSmtpServer { Hang = new TaskCompletionSource().Task };
+        using var data = new TempDirectory();
+        using var organizr = new OrganizrFixture();
+        string[] apply = ["import", "--db", organizr.DatabasePath, "--config", organizr.ConfigPath, "--apply"];
+        var (previousDataPath, previousTimeout) = (Environment.GetEnvironmentVariable("HomePort__DataPath"), Mailer.Timeout);
+        using var output = new StringWriter();
+        var alice = 0;
+        try
+        {
+            Environment.SetEnvironmentVariable("HomePort__DataPath", data.Path);
+            Assert.Equal(0, await ImportCli.TryRunAsync(apply, TextWriter.Null));
+            await ChangeAsync(data.Path, async db =>
+            {
+                (await db.Users.FirstAsync(u => u.GroupId == GroupLevels.Admin && u.Email != null)).Email = "admin-before@example.test";
+                // The import makes this one an ordinary account again.
+                var other = await db.Users.SingleAsync(u => u.Username == "alice");
+                (alice, other.GroupId, other.Email) = (other.Id, GroupLevels.CoAdmin, "alice-before@example.test");
+                await new SettingsStore(db, TimeProvider.System).SaveAsync(MailSettings.Section, new MailSettings
+                {
+                    Host = "127.0.0.1", Port = smtp.Port, FromAddress = "homeport@example.test", Security = MailSettings.SecurityNone,
+                }, TestContext.Current.CancellationToken);
+            });
+            Mailer.Timeout = TimeSpan.FromSeconds(1);
+            Assert.Equal(0, await ImportCli.TryRunAsync(apply, output));
+        }
+        finally
+        {
+            Mailer.Timeout = previousTimeout;
+            Environment.SetEnvironmentVariable("HomePort__DataPath", previousDataPath);
+        }
+
+        Assert.Equal(1, smtp.Hung);
+        Assert.Contains("The mail server didn't answer, so not all of those messages were sent.", output.ToString(), StringComparison.Ordinal);
+        await ChangeAsync(data.Path, async db =>
+        {
+            Assert.Equal(2, await db.AuditLog.CountAsync(a => a.Action == AdminEmailChanges.Action && a.Username == "command line"));
+            // What later looks at the log go by.
+            Assert.Equal($"User {alice} 'alice': email, group 1 to 4, from Organizr", (await db.AuditLog.SingleAsync(a => a.Action == "user.update" && a.Detail!.Contains("'alice'"))).Detail);
+        });
     }
 
     private static async Task ChangeAsync(string dataPath, Func<HomePortDb, Task> change)

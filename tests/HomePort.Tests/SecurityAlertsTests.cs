@@ -1840,6 +1840,44 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
     }
 
     [Fact]
+    public async Task A_new_admin_s_alert_names_what_changed_about_the_account_before_and_is_not_held_back()
+    {
+        await UseSettingsAsync();
+        var user = await Factory.AddUserAsync("alerts-was-admin", GroupLevels.Admin);
+        var old = await Factory.AddUserAsync("alerts-long-ago", GroupLevels.User);
+        _fixture.Clock.Advance(TimeSpan.FromHours(1));
+        await ScanAsync();
+        await AuditAsync("user.update", $"User {old.Id} '{old.Username}': email", null);
+        _fixture.Clock.Advance(TimeSpan.FromDays(31));
+        await ScanAsync();
+
+        await SetGroupAsync(user, GroupLevels.User, "alerts-actor");
+        await ChangeEmailsAsync([user.Id], new(7, "alerts-actor"), "elsewhere");
+        Assert.Contains(await ScanAsync(), a => a.Title == "New email address for admin alerts-was-admin" && a.Always);
+        await AuditAsync("user.update", $"User {user.Id} '{user.Username}': email", null);
+        await AuditAsync("oidc.link", "Linked keycloak", user);
+        await AuditAsync("user.delete", $"User 99999 '{user.Username.ToUpperInvariant()}'", null);
+        await SetGroupAsync(user, GroupLevels.Admin, "alerts-actor");
+        await SetGroupAsync(old, GroupLevels.Admin, "alerts-actor");
+
+        var raised = await ScanAsync();
+        var alert = Assert.Single(raised, a => a.Title == "alerts-was-admin is now an Admin");
+        Assert.True(alert.Always);
+        Assert.Contains("Its email address was changed on ", alert.Text, StringComparison.Ordinal);
+        Assert.Contains("A sign-in was linked to it on ", alert.Text, StringComparison.Ordinal);
+        Assert.Contains("Another account with this user name was deleted on ", alert.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("@", alert.Text, StringComparison.Ordinal);
+        var plain = Assert.Single(raised, a => a.Title == "alerts-long-ago is now an Admin");
+        Assert.False(plain.Always);
+        Assert.DoesNotContain("email", plain.Text, StringComparison.Ordinal);
+
+        // Again within the same ten minutes.
+        await SetGroupAsync(user, GroupLevels.User, "alerts-actor");
+        await SetGroupAsync(user, GroupLevels.Admin, "alerts-actor");
+        Assert.Contains(await ScanAsync(), a => a.Title == alert.Title);
+    }
+
+    [Fact]
     public async Task Changes_undone_before_the_next_look_still_alert_from_the_audit_entries()
     {
         await UseSettingsAsync();

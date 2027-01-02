@@ -11,7 +11,11 @@ internal sealed class AdminEmailNotice(MailOutbox outbox) : IAdminEmailNotice
         if (MailAddresses.IsUsable(oldAddress))
         {
             outbox.TryQueue((services, ct) => AccountMail.SendAsync(
-                services, [oldAddress], to => SelfServiceEmails.EmailChanged(to, username), (_, _, _) => Task.CompletedTask, ct));
+                services, [oldAddress], to => SelfServiceEmails.EmailChanged(to, username), (_, delivery, _) =>
+                {
+                    outbox.ServerSilent |= delivery.NoAnswer;
+                    return Task.CompletedTask;
+                }, ct));
         }
     }
 }

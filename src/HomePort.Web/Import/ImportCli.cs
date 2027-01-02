@@ -79,7 +79,16 @@ internal static class ImportCli
             {
                 await AccessGeneration.PublishAsync(app.Services.GetRequiredService<IAccessGenerationStore>(), since, CancellationToken.None);
                 // Nothing runs in the background here: the messages to Admins' old addresses go out now.
-                await app.Services.GetRequiredService<MailOutbox>().SendQueuedAsync(CancellationToken.None);
+                var outbox = app.Services.GetRequiredService<MailOutbox>();
+                if (outbox.Queued > 0)
+                {
+                    await output.WriteLineAsync("Telling the old email addresses of Admins that they were changed...");
+                    await outbox.SendQueuedAsync(CancellationToken.None);
+                    if (outbox.ServerSilent)
+                    {
+                        await output.WriteLineAsync("The mail server didn't answer, so not all of those messages were sent. The import itself is done.");
+                    }
+                }
             }
 
             return exitCode;

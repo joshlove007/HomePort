@@ -144,7 +144,7 @@ internal static partial class AuditAlerts
                     entry.Time, "protection-off:local-account:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username)
                 { Always = true });
                 // It's an Admin less, as with any other account.
-                AdminChange(scan, entry, notify: false);
+                await AdminChangeAsync(scan, entry, notify: false, cancellationToken);
                 break;
             case "user.2fa.off":
                 await TwoFactorOffAsync(scan, entry, UserIdIn(entry.Detail) ?? entry.UserId, cancellationToken);
@@ -172,7 +172,7 @@ internal static partial class AuditAlerts
                 scan.EmailChanges.Add(entry);
                 break;
             case "user.create" or "user.update" or "invite.redeem" or "user.delete":
-                AdminChange(scan, entry, notify: true);
+                await AdminChangeAsync(scan, entry, notify: true, cancellationToken);
                 break;
             case "gate.proxy":
                 GateChange(scan, entry, notify: true);
@@ -495,12 +495,12 @@ internal static partial class AuditAlerts
     /// An entry too old to alert on (the watcher catching up after a long stop) still moves what the state remembers:
     /// the admins and the gate follow it, quietly, so a later entry is judged by the role it really had then.
     /// </summary>
-    public static void Replay(ScanContext scan, AuditEntry entry)
+    public static async Task ReplayAsync(ScanContext scan, AuditEntry entry, CancellationToken cancellationToken)
     {
         switch (entry.Action)
         {
             case "user.create" or "user.update" or "invite.redeem" or "user.delete" or Auth.LocalAccount.DeletedAction:
-                AdminChange(scan, entry, notify: false);
+                await AdminChangeAsync(scan, entry, notify: false, cancellationToken);
                 break;
             case "gate.proxy":
                 GateChange(scan, entry, notify: false);
@@ -660,9 +660,9 @@ internal static partial class AuditAlerts
     /// An account created in, moved into or out of, or deleted from the Admin or Co-Admin group, as the entry says, in
     /// the order it happened, so promoting someone and demoting (or deleting) them again before the next look still
     /// alerts. What <see cref="ScanContext.State"/> remembers follows, and the watcher's snapshot of the group stays the
-    /// fallback for changes no entry describes. Without <paramref name="notify"/> (<see cref="Replay"/>) only the state follows.
+    /// fallback for changes no entry describes. Without <paramref name="notify"/> (<see cref="ReplayAsync"/>) only the state follows.
     /// </summary>
-    private static void AdminChange(ScanContext scan, AuditEntry entry, bool notify)
+    private static async Task AdminChangeAsync(ScanContext scan, AuditEntry entry, bool notify, CancellationToken cancellationToken)
     {
         if (DescribedAccount(entry.Detail) is not { } account)
         {
@@ -697,7 +697,7 @@ internal static partial class AuditAlerts
 
         if (notify && (back || !admins.TryGetValue(id, out var before) || before > to))
         {
-            scan.Raise(NewAdmin(id, name, to, entry.UserId == id ? null : entry.Username is null ? "HomePort" : Name(entry.Username), entry.Time));
+            scan.Raise(await NewAdminAsync(scan.Db, id, name, to, entry.UserId == id ? null : entry.Username is null ? "HomePort" : Name(entry.Username), entry.Time, entry.Id, cancellationToken));
         }
 
         if (!admins.TryGetValue(id, out var known) || known != to || scan.State.AdminNames.GetValueOrDefault(id) != name)
@@ -729,14 +729,20 @@ internal static partial class AuditAlerts
     }
 
     /// <summary>An account that is now an Admin or Co-Admin; <paramref name="by"/> who did it, when known.</summary>
-    public static SecurityAlert NewAdmin(int id, string? username, int group, string? by, DateTime time)
+    /// <param name="entry">The audit entry that says so, if one does: what happened after it has alerts of its own.</param>
+    public static async Task<SecurityAlert> NewAdminAsync(
+        HomePortDb db, int id, string? username, int group, string? by, DateTime time, long? entry, CancellationToken cancellationToken)
     {
         var role = group == GroupLevels.Admin ? "an Admin" : "a Co-Admin";
         var name = Name(username);
         var who = by is null ? string.Empty : $" {by} made the change.";
+        // With any of it, the alert is never held back or switched off.
+        var before = await AdminHistory.ReadAsync(db, id, username, time, entry, cancellationToken);
+        var key = $"new-admin:{id.ToString(CultureInfo.InvariantCulture)}";
         return new SecurityAlert(SecurityEvent.NewAdmin, $"{name} is now {role}",
-            $"The account {name} is now {role}.{who} If you didn't expect this, check the Users page and the audit log.",
-            time, $"new-admin:{id.ToString(CultureInfo.InvariantCulture)}", username);
+            $"The account {name} is now {role}.{who}{before} If you didn't expect this, check the Users page and the audit log.",
+            time, before.Length == 0 ? key : $"{key}:{entry?.ToString(CultureInfo.InvariantCulture) ?? time.Ticks.ToString(CultureInfo.InvariantCulture)}", username)
+        { Always = before.Length > 0 };
     }
 
     private static int? Level(string digits) =>

@@ -49,6 +49,50 @@ public sealed class AdminEmailChangesTests(SelfServiceFixture fixture) : IClassF
         Assert.Single(fixture.Smtp.Messages, m => m.Subject == Subject && m.Body.Contains($"\"{name}\"", StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData("User {0} 'x': group 1 to 4", 29, true)]
+    [InlineData("User {0} 'x': group 0 to 4, from directory group mapping", 1, true)]
+    [InlineData("User {0} 'x': email, group 4 to 0, hidden", 1, true)]
+    [InlineData("User {0} 'x': group 0 to 4", 31, false)]
+    [InlineData("User {0} 'x': group 3 to 4", 1, false)]
+    [InlineData("User {0} 'x': group 0 to 4': email", 1, false)]
+    public async Task Somebody_who_was_an_admin_recently_counts_too(string detail, int daysAgo, bool counts)
+    {
+        await fixture.UseMailAsync();
+        var name = $"recent-{Guid.NewGuid():N}";
+        var user = await fixture.AddUserAsync(name, null, GroupLevels.User, $"{name}-old@example.test");
+        await fixture.Factory.UpdateAsync(async db =>
+        {
+            db.AuditLog.Add(new AuditEntry { Time = DateTime.UtcNow.AddDays(-daysAgo), Action = "user.update", Detail = string.Format(System.Globalization.CultureInfo.InvariantCulture, detail, user.Id) });
+            await db.SaveChangesAsync(Ct);
+        });
+        await fixture.Factory.UpdateAsync(async db =>
+        {
+            (await db.Users.SingleAsync(u => u.Id == user.Id, Ct)).Email = $"{name}-new@example.test";
+            await db.SaveChangesAsync(Ct);
+        });
+
+        Assert.Equal(counts ? 1 : 0, (await EntriesAsync(user.Id)).Count);
+        await MarkAsync(name);
+        Assert.Equal(counts ? 1 : 0, fixture.Smtp.Messages.Count(m => m.Subject == Subject && m.To == $"{name}-old@example.test"));
+    }
+
+    [Fact]
+    public async Task An_audit_log_that_cannot_be_read_does_not_fail_the_save()
+    {
+        var user = await fixture.AddUserAsync("no-log", null, GroupLevels.User, "no-log-old@example.test");
+        await fixture.Factory.UpdateAsync(async db =>
+        {
+            await using var transaction = await db.Database.BeginTransactionAsync(Ct);
+            await db.Database.ExecuteSqlRawAsync("ALTER TABLE AuditLog RENAME TO AuditLogAway", Ct);
+            (await db.Users.SingleAsync(u => u.Id == user.Id, Ct)).Email = "no-log-new@example.test";
+            await Assert.ThrowsAnyAsync<System.Data.Common.DbException>(() => db.AuditLog.CountAsync(Ct));
+            await db.SaveChangesAsync(Ct);
+            Assert.Equal("no-log-new@example.test", await db.Users.Where(u => u.Id == user.Id).Select(u => u.Email).SingleAsync(Ct));
+            await transaction.RollbackAsync(Ct);
+        });
+    }
+
     [Fact]
     public async Task A_change_that_is_rolled_back_tells_nobody()
     {
