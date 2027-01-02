@@ -722,8 +722,8 @@ Who then delivers the alerts themselves is in [Who delivers an app's alerts](#wh
 
 ## 8. Shared event types
 
-Any sender may send these, in the `logbook` namespace. HomePort knows them, so their `data` is checked exactly. They
-have no `subject` and no `link`.
+Any sender may send these, in the `logbook` namespace. HomePort knows them, so their `data` is checked exactly. None
+has a `link`, and only `io.logbook.security.weakened.v1` ([8.3](#83-iologbooksecurityweakenedv1)) has a `subject`.
 
 ### 8.1 `io.logbook.source.heartbeat.v1`
 
@@ -757,7 +757,7 @@ Since 1.1.
 | | |
 | --- | --- |
 | `severity` | `alert`, and nothing else |
-| `subject` | left out |
+| `subject` | required: exactly the value of `data.setting`, and nothing else |
 | `critical` | left out |
 | `data` | `{ "setting": "<word>", "by": "<name>", "before": "<word>", "after": "<word>" }` |
 
@@ -767,7 +767,7 @@ you" asks for less, or more proxies are trusted.
 | Member | Exact form |
 | --- | --- |
 | `setting` | The setting's fixed name, from the list in the sender's docs |
-| `by` | Who changed it: a name the source owns ([2.5](#25-names-and-untrusted-text)), 1 to 64 code points. Optional: left out when no person did, such as a change in a configuration file. |
+| `by` | Who changed it: a name the source owns ([2.5](#25-names-and-untrusted-text)), 1 to 64 code points. It must be there whenever a person made the change. It's left out only when no person did, such as a change in a configuration file, and never because the sender doesn't know who did: a sender that sends this type keeps track of who changes these settings. |
 | `before`, `after` | What the setting was and what it is now, each a fixed word from the sender's docs |
 
 - `setting`, `before` and `after` are 1 to 64 characters: words of letters `a-z`, joined by single hyphens, such as
@@ -779,9 +779,14 @@ you" asks for less, or more proxies are trusted.
   ([Who delivers an app's alerts](#who-delivers-an-apps-alerts)). A change on the A or B lists there is sent as the
   sender's own A/B type instead, with `critical`, and never as this one. A change that already has a type of its own
   isn't sent a second time as this one.
-- It has no `subject`, so HomePort's deduplication ([section 9](#9-what-homeport-shows-and-does)) counts all of a
-  source's within an hour as alike: the first is notified, and the next one sent after that says how many were held.
-  Every one is in the Logbook.
+- The `subject` is the setting's fixed name as it is, with no prefix, path or anything else added: `"trusted-proxies"`
+  for the setting `trusted-proxies`. Every such name already fits the form of a `subject` ([2.2](#22-attributes)).
+  HomePort refuses the event with `invalid-envelope` when the `subject` is missing or isn't the same text as
+  `data.setting`.
+- So each setting is notified on its own: HomePort's deduplication ([section 9](#9-what-homeport-shows-and-does)) holds
+  back only a repeat of the same setting from the same source within an hour, and counts it in the next one sent.
+  HomePort doesn't know a sender's list of settings; the limit of 10 alert notifications an hour per source covers all
+  its settings together, and past it the rest are counted in the next notification. Every one is in the Logbook.
 
 ## 9. What HomePort shows and does
 
@@ -1083,9 +1088,11 @@ All binary values are standard base64 unless a member name says otherwise.
   at 128 code points and with non-ASCII letters, and a name at 64; event `time` at both edges of the window; a heartbeat
   at both edges of its window.
 - **`io.logbook.security.weakened.v1`** (1.1, added when HomePort checks the type): with and without `by`; the same word
-  before and after; with `"delivered": "source"`; and refused with `400 invalid-envelope` for another severity, a
-  `subject`, a `critical`, a missing or extra member, an empty or 65-character word, a word with a digit, a dot, a
-  space, an uppercase letter, or a hyphen first, last or doubled, and a `by` that is empty or over 64 code points.
+  before and after; with `"delivered": "source"`; two settings within an hour (both `notified`), then one of them again
+  (not); and refused with `400 invalid-envelope` for a `subject` that is missing, names another setting, or has anything
+  before or after the name; another severity, a `critical`, a missing or extra member, an empty or 65-character word, a
+  word with a digit, a dot, a space, an uppercase letter, or a hyphen first, last or doubled, and a `by` that is empty
+  or over 64 code points.
 - **Unknown types:** an unknown `io.rigging.*` type, and a newer version of a known one (`io.logbook.events.dropped.v2`),
   each with `data` members no schema lists: accepted, stored and shown generically (`known` is `false`). The same with
   a repeated name, an escaped name, a fraction or a `null` inside `data`, or `data` 9 levels deep:
@@ -1145,7 +1152,8 @@ that:
   succeeded through a channel that didn't change, and after 24 hours they carry it again when it does;
 - a banner alone, a failed or late delivery, or a restart during the hold-back never leads to `delivered`;
 - with its "deliver routine alerts myself as well" setting on, routine alerts are delivered by the sender too and
-  marked `delivered` only when that delivery counts; with it off (the default once paired), they are left to HomePort.
+  marked `delivered` only when that delivery counts; with it off (the default once paired), they are left to HomePort;
+- if it sends `io.logbook.security.weakened.v1`, `by` is there for every change a person made.
 
 ## 12. Versions
 
@@ -1170,7 +1178,8 @@ know: stored, and raised as an alert.
   reset by what the refusal was for ([7.5](#75-losses)).
 - On Disconnect, the sender may treat its own final event as lost after about a minute and disconnect anyway
   ([6.3](#63-revocation-and-ending)).
-- New shared type `io.logbook.security.weakened.v1` ([8.3](#83-iologbooksecurityweakenedv1)).
+- New shared type `io.logbook.security.weakened.v1` ([8.3](#83-iologbooksecurityweakenedv1)), the first shared type with
+  a `subject`: the setting's fixed name.
 
 ## 13. Open questions
 
@@ -1205,7 +1214,7 @@ This contract started as Rigging's design in [Rigging #39](https://github.com/jo
 **Changes of substance.** Rigging's later commits on #39 already carry some of these (the kind and namespace
 binding, the dedupe key, unknown types, heartbeat ids, token expiry); this list is against its first reviewed draft.
 
-1. The two shared types leave out `subject` (Rigging's draft used `rigging`), have no `link`, and have fixed
+1. The two shared types of 1.0 leave out `subject` (Rigging's draft used `rigging`), have no `link`, and have fixed
    severities.
 2. The kind is bound to the token's owner, and `type` to the kind or `logbook` ([2.2](#22-attributes), [5.1](#51-the-token)).
    A token without `logbook:write` gets HomePort's usual `403 auth.scope` rather than a `401`; senders treat it as a
