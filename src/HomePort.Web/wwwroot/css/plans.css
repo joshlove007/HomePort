@@ -71,6 +71,11 @@
   overflow-wrap: anywhere;
 }
 
+/* A type is one long word, which would make the list wider than a phone. */
+.hp-logbook-type {
+  overflow-wrap: anywhere;
+}
+
 .hp-logbook-raw > summary {
   width: fit-content;
   color: var(--mud-palette-primary);
@@ -221,6 +226,10 @@
 }
 
 @media (max-width: 600px) {
+  .hp-logbook-address {
+    overflow-wrap: anywhere;
+  }
+
   .hp-plan-facts {
     grid-template-columns: 1fr;
   }

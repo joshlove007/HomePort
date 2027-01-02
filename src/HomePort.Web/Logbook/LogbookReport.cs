@@ -10,7 +10,7 @@ namespace HomePort.Web.Logbook;
 /// </summary>
 internal abstract record LogbookReport
 {
-    /// <summary>Events the source lost since then, per severity.</summary>
+    /// <summary>Events the source lost from then until it reported them, per severity.</summary>
     internal sealed record Lost(long Alerts, long Warnings, long Infos, DateTime Since) : LogbookReport;
 
     /// <summary>A security setting of the source protects less. <paramref name="By"/> is a name the source gave, as it came.</summary>
@@ -71,8 +71,11 @@ internal abstract record LogbookReport
             : $"{Count(lost.Alerts + lost.Warnings + lost.Infos, "event")} ({string.Join(", ", parts[..^1])} and {parts[^1]})";
     }
 
-    /// <summary>A fixed word such as <c>trusted-proxies</c>, as people write it.</summary>
-    public static string Word(string word) => word.Replace('-', ' ');
+    /// <summary>
+    /// A fixed word such as <c>trusted-proxies</c>, as people write it. Checked for a secret as it came: with spaces,
+    /// <c>bearer-authentication</c> would look like a bearer token.
+    /// </summary>
+    public static string Word(string word) => Components.Admin.LogbookPage.Shown(word) is var shown && shown == word ? word.Replace('-', ' ') : shown;
 
     private static string? Count(long count, string one) => count == 0 ? null
         : count.ToString("N0", CultureInfo.InvariantCulture) + " " + one + (count == 1 ? string.Empty : "s");

@@ -36,7 +36,7 @@ else
                 <div><dt>Registered</dt><dd><LocalTime Value="source.Registered" /></dd></div>
                 @if (source.LastHeard is { } heard)
                 {
-                    <div><dt>Last heard</dt><dd><LocalTime Value="heard" />@QueuedWords(source.Queued)</dd></div>
+                    <div><dt>Last heard</dt><dd><LocalTime Value="heard" />@(LogbookSources.IsLive(source, _now) ? QueuedWords(source.Queued) : null)</dd></div>
                 }
                 <div><dt>Status</dt><dd><LogbookSourceStatus Source="source" Now="_now" /></dd></div>
             </dl>
@@ -91,7 +91,7 @@ else
 
 @code {
     // What its last heartbeat said (§8.1).
-    private static string? QueuedWords(int? queued) => queued switch
+    internal static string? QueuedWords(int? queued) => queued switch
     {
         null => null,
         0 => ", with nothing waiting to be sent",
@@ -112,20 +112,8 @@ else
     private int _loads;
     private int? _loadedFor;
 
-    /// <summary>
-    /// The source's name as HomePort shows it (docs/logbook-events.md §2.5): hidden when it holds characters or spaces the
-    /// rules don't allow, or looks like a credential.
-    /// </summary>
-    internal static string Shown(LogbookSource source)
-    {
-        var name = source.Name;
-        if (!LogbookText.IsPlain(name))
-        {
-            return LogbookText.Unusual;
-        }
-
-        return HomePort.Web.Admin.Audit.AuditRedaction.LooksSecret(name) ? "(hidden: looks like a credential)" : name;
-    }
+    /// <summary>The source's name as HomePort shows it.</summary>
+    internal static string Shown(LogbookSource source) => LogbookText.Name(source.Name);
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {

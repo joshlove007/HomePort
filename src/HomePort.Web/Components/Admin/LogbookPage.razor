@@ -119,7 +119,7 @@ else
                     }
                     else
                     {
-                        <code>@context.Type</code>
+                        <code class="hp-logbook-type">@context.Type</code>
                     }
                 </MudTd>
             </RowTemplate>
@@ -244,9 +244,9 @@ else
         // The one name in a type HomePort knows (§8.3). In other types it can't tell which strings are names. An entry from
         // before HomePort knew the type may hold anything there.
         if (root["type"]?.GetValue<string>() == LogbookEvent.WeakenedType && data?["by"] is System.Text.Json.Nodes.JsonValue by &&
-            by.GetValueKind() == JsonValueKind.String && !LogbookText.IsPlain(by.GetValue<string>()))
+            by.GetValueKind() == JsonValueKind.String)
         {
-            data["by"] = LogbookText.Unusual;
+            data["by"] = LogbookText.Name(by.GetValue<string>());
         }
 
         var text = LogbookText.EscapeFormat(Masked(data)?.ToJsonString(ShownJson) ?? "null");
@@ -256,10 +256,10 @@ else
     // Each value on its own, before escaping can hide a secret from the patterns; a secret's name masks all of its value.
     private static System.Text.Json.Nodes.JsonNode? Masked(System.Text.Json.Nodes.JsonNode? node) => node switch
     {
-        // Untrusted text with characters that could disguise it isn't shown (§2.5).
+        // Untrusted text with characters that could disguise it, or that looks like a credential, isn't shown (§2.5).
         System.Text.Json.Nodes.JsonObject { Count: 1 } wrapper when wrapper["untrusted"] is System.Text.Json.Nodes.JsonValue text &&
-            text.GetValueKind() == JsonValueKind.String && !LogbookText.IsPlain(text.GetValue<string>()) =>
-            new System.Text.Json.Nodes.JsonObject { ["untrusted"] = LogbookText.Unusual },
+            text.GetValueKind() == JsonValueKind.String =>
+            new System.Text.Json.Nodes.JsonObject { ["untrusted"] = LogbookText.Name(text.GetValue<string>()) },
         System.Text.Json.Nodes.JsonObject members => new System.Text.Json.Nodes.JsonObject(members.Select((member, index) => KeyValuePair.Create(
             // A name can be a secret itself. Names are letters and digits, so a numbered mask can't collide with one.
             AuditRedaction.LooksSecret(member.Key) ? AuditRedaction.Mask + index : member.Key,
