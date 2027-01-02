@@ -234,6 +234,21 @@ public sealed class RestoreDatabaseChecksTests
         Assert.Contains($".{where})", problem, StringComparison.Ordinal);
     }
 
+    /// <summary>Half a character anywhere, also in a section no class reads.</summary>
+    [Theory]
+    [InlineData("unmapped", """{"\ud800":1}""")]
+    [InlineData("unmapped", """{"plugins":[{"name":"\udc00"}]}""")]
+    [InlineData("nobodys", """{"nested":{"\ud800":1}}""")]
+    [InlineData("homepage.plex", """{"other":"\ud800"}""")]
+    [InlineData("signin", """{"title":"Home","\ud800":1}""")]
+    public void Settings_with_half_a_character_are_refused(string section, string json)
+    {
+        using var temp = new TempDirectory();
+        var problem = Assert.Single(SettingsCheck.Problems(SettingsDatabase(temp, [(section, json)])));
+        Assert.Contains($"'{section}'", problem, StringComparison.Ordinal);
+        Assert.False(SettingsCheck.CanBeRead(section, json));
+    }
+
     /// <summary>What these classes read, the restore takes too: an older HomePort saved a text that was cleared as null.</summary>
     [Theory]
     [InlineData("ldap", """{"enabled":true,"mode":"both","hosts":["ldap://dc.example.com"],"userPrefix":null,"userSuffix":null,"bindUsername":null,"verifyCertificate":true}""")]

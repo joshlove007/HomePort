@@ -83,7 +83,7 @@ internal static class ConfigCompatEndpoints
     /// <summary>
     /// The JSON object sent, key by key (the last of duplicate keys wins). Anything that isn't a JSON object is empty, as
     /// Organizr reads it; null when the body is over <see cref="MaxBodyBytes"/>. Broken when
-    /// a text in it can't be read (<see cref="Backups.SettingsCheck.HasBrokenText"/>).
+    /// a text in it can't be read (<see cref="SettingsJson.HasBrokenText"/>).
     /// </summary>
     private static async Task<(Dictionary<string, JsonNode?>? Values, bool Broken)> ReadBodyAsync(HttpRequest request, CancellationToken cancellationToken)
     {
@@ -109,7 +109,7 @@ internal static class ConfigCompatEndpoints
         try
         {
             using var document = JsonDocument.Parse(buffer.ToArray());
-            if (Backups.SettingsCheck.HasBrokenText(document.RootElement))
+            if (SettingsJson.HasBrokenText(document.RootElement))
             {
                 return (values, true);
             }

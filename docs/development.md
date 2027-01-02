@@ -768,7 +768,9 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   `Repair`: the bar then says the saved settings can't be read, and saves without a change. Load them, and read them again in the save,
   with `GetToRepairAsync`, so fields the page doesn't show aren't lost, and add `SettingsRepair.Audit`, which refuses
   anybody but an Admin. A stored secret stays only if `CredentialBindings.NeedsSecretsAgain` says so: give it the settings as they were
-  read, not a copy, since a copy doesn't say what couldn't be read. To adopt it:
+  read, not a copy, since a copy doesn't say what couldn't be read. Code that looks at a section's JSON itself parses it with
+  `SettingsJson` and nothing else (`SettingsJsonTests` looks for it): .NET reads names and texts late, so half a character
+  (`\ud800` alone) or a name that's there twice would only throw somewhere later. To adopt it:
 
   ```razor
   <UnsavedChangesBar Dirty="_saved.IsDirty(_settings)" Busy="_busy" OnSave="SaveAsync" OnDiscard="Discard" />

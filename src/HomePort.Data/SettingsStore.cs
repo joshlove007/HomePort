@@ -30,6 +30,17 @@ public sealed partial class SettingsStore(HomePortDb db, TimeProvider time, ILog
         where T : class, new()
     {
         var settings = new T();
+        if (settings is Dictionary<string, JsonNode?> bag)
+        {
+            // Read to be changed a bit and saved again, so all of it has to be readable.
+            if (await ReadAsync(section, cancellationToken) is { } row)
+            {
+                Fill(bag, section, row.Json);
+            }
+
+            return settings;
+        }
+
         if (settings is not CheckedSettings)
         {
             return (await IdentitySettings.GetAsync<T>(this, section, cancellationToken)).Value;
@@ -59,6 +70,29 @@ public sealed partial class SettingsStore(HomePortDb db, TimeProvider time, ILog
         return settings;
     }
 
+    private static void Fill(Dictionary<string, JsonNode?> bag, string section, string json)
+    {
+        JsonNode? stored;
+        try
+        {
+            stored = SettingsJson.Parse(json);
+        }
+        catch (JsonException exception)
+        {
+            throw new DamagedSettingsException($"The stored settings '{section}' can't be read.", exception);
+        }
+
+        if (stored is not (null or JsonObject))
+        {
+            throw new DamagedSettingsException($"The stored settings '{section}' can't be read.");
+        }
+
+        foreach (var (name, value) in stored as JsonObject ?? [])
+        {
+            bag[name] = value?.DeepClone();
+        }
+    }
+
     /// <summary>
     /// As <see cref="GetAsync{T}"/>, for the page that repairs them and its save: every field that can still be read is there, so
     /// nothing is lost that the page doesn't show. They're still <see cref="ReadableWhenDamaged.Damaged"/>, and nobody signs in by them.
@@ -74,7 +108,7 @@ public sealed partial class SettingsStore(HomePortDb db, TimeProvider time, ILog
     {
         try
         {
-            using var document = JsonDocument.Parse(json);
+            using var document = SettingsJson.Open(json);
             if (document.RootElement.ValueKind != JsonValueKind.Object)
             {
                 return strict;
@@ -100,7 +134,7 @@ public sealed partial class SettingsStore(HomePortDb db, TimeProvider time, ILog
     {
         try
         {
-            using var document = JsonDocument.Parse(json);
+            using var document = SettingsJson.Open(json);
             if (document.RootElement.ValueKind != JsonValueKind.Object)
             {
                 return null;
@@ -121,8 +155,14 @@ public sealed partial class SettingsStore(HomePortDb db, TimeProvider time, ILog
     private static JsonObject Filled(JsonElement stored, JsonObject strict, JsonTypeInfo type, HashSet<string> missing, HashSet<string> lost, string path = "")
     {
         JsonObject filled = [];
-        foreach (var field in stored.EnumerateObject())
+        foreach (var field in SettingsJson.Fields(stored))
         {
+            if (field.Name is null)
+            {
+                lost.Add(path + SettingsJson.NamelessField);
+                continue;
+            }
+
             var property = PropertyOf(type, field.Name);
             var name = property?.Name ?? field.Name;
             if (property is not null && field.Value.ValueKind == JsonValueKind.Object && strict[name] is JsonObject inner &&
@@ -132,7 +172,7 @@ public sealed partial class SettingsStore(HomePortDb db, TimeProvider time, ILog
                 continue;
             }
 
-            if (property is not null && !CanBeRead(field.Value, property, type.Type))
+            if (!field.Readable || (property is not null && !CanBeRead(field.Value, property, type.Type)))
             {
                 filled.Remove(name);
                 lost.Add(path + name);
@@ -190,7 +230,7 @@ public sealed partial class SettingsStore(HomePortDb db, TimeProvider time, ILog
     // What's stored as a CheckedSettings, or a JsonException.
     private static CheckedSettings Check(string json, Type type)
     {
-        using var document = JsonDocument.Parse(json);
+        using var document = SettingsJson.Open(json);
         var root = document.RootElement;
         try
         {
@@ -199,9 +239,22 @@ public sealed partial class SettingsStore(HomePortDb db, TimeProvider time, ILog
                 throw new JsonException("There's nothing in it, or nothing where a value has to be.");
             }
 
-            return root.Deserialize(type, Whole) is CheckedSettings read && read.IsWhole(root)
-                ? read
-                : throw new JsonException("A value is missing, or not one HomePort knows.");
+            if (root.Deserialize(type, Whole) is not CheckedSettings read || !read.IsWhole(root))
+            {
+                throw new JsonException("A value is missing, or not one HomePort knows.");
+            }
+
+            // Somebody else's field with half a character in it stops nobody from signing in, but it can't be written back either.
+            // The audit log names it when the section is saved.
+            if (read is ReadableWhenDamaged { Other: { } other })
+            {
+                foreach (var name in other.Where(field => SettingsJson.HasBrokenText(field.Value)).Select(field => field.Key).ToList())
+                {
+                    other.Remove(name);
+                }
+            }
+
+            return read;
         }
         catch (InvalidOperationException exception)
         {
@@ -277,7 +330,17 @@ public sealed partial class SettingsStore(HomePortDb db, TimeProvider time, ILog
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(section);
         ArgumentNullException.ThrowIfNull(value);
-        var json = JsonSerializer.Serialize(value, Json);
+        string json;
+        try
+        {
+            json = JsonSerializer.Serialize(value, Json);
+        }
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
+        {
+            // Half a character in something that's kept as it was stored.
+            throw new DamagedSettingsException($"The stored settings '{section}' have a text in them that can't be read.", exception);
+        }
+
         var now = time.GetUtcNow().UtcDateTime;
         var row = await db.Settings.FindAsync([section], cancellationToken);
         if (row is null)

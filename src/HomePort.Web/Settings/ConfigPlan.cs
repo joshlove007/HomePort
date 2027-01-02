@@ -282,18 +282,7 @@ internal sealed class ConfigPlan
         }
 
         // It's JSON, and what else is in it must not go: a backup or an edit by hand puts it right.
-        bool Broken(string name)
-        {
-            try
-            {
-                using var document = JsonDocument.Parse(rows.TryGetValue(name, out var row) ? row.Json : "{}");
-                return Backups.SettingsCheck.HasBrokenText(document.RootElement);
-            }
-            catch (JsonException)
-            {
-                return false;
-            }
-        }
+        bool Broken(string name) => rows.TryGetValue(name, out var row) && SettingsJson.HasBrokenText(row.Json);
 
         bool Unreadable(string name) => rows.TryGetValue(name, out var row) && !Backups.SettingsCheck.CanBeRead(name, row.Json);
 

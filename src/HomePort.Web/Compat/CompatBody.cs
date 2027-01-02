@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using HomePort.Data;
 using HomePort.Web.Admin;
 
 namespace HomePort.Web.Compat;
@@ -34,7 +35,7 @@ internal sealed class CompatBody
             {
                 using var document = await JsonDocument.ParseAsync(request.Body, cancellationToken: request.HttpContext.RequestAborted);
                 root = document.RootElement.Clone();
-                if (Backups.SettingsCheck.HasBrokenText(root))
+                if (SettingsJson.HasBrokenText(root))
                 {
                     return new CompatBody(values, null);
                 }

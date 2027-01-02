@@ -403,7 +403,13 @@ internal sealed partial class SecurityAlertWatcher(
                 continue;
             }
 
-            if (before is not null && !alerted.Contains(section) && JsonNode.Parse(before) is JsonObject old && JsonNode.Parse(json) is JsonObject next &&
+            // Settings that can't be read connect to nothing. What they're repaired to is compared with what was there before.
+            if (SettingsJson.ParseObject(json) is not { } next)
+            {
+                continue;
+            }
+
+            if (before is not null && !alerted.Contains(section) && SettingsJson.ParseObject(before) is { } old &&
                 CredentialBindings.WeakensTls(section, old, next))
             {
                 raise(AuditAlerts.TlsWeakened(TlsChanges.Label(section), now, section));

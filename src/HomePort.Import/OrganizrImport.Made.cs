@@ -144,7 +144,12 @@ public sealed partial class OrganizrImport
             return;
         }
 
-        var all = ParseObject(row.Json);
+        // A record that can't be read names nothing, and it isn't for this change to write over it.
+        if (SettingsJson.ParseObject(row.Json) is not { } all)
+        {
+            return;
+        }
+
         var key = level.ToString(CultureInfo.InvariantCulture);
         foreach (var install in all.Select(entry => entry.Value).OfType<JsonObject>())
         {

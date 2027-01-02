@@ -534,6 +534,49 @@ public sealed class LastWayInTests : IDisposable
         await SaveAsync(OidcProviderSettings.SectionFor(Provider), provider);
     }
 
+    /// <summary>
+    /// Mappings that can't be read say nothing about who's an Admin, so the directory signs in the last one only when nothing else
+    /// does. Whatever it decides, it takes nothing from them.
+    /// </summary>
+    [Theory]
+    [InlineData("nothing else", true)]
+    [InlineData("single sign-on", false)]
+    [InlineData("single sign-on that's off", true)]
+    [InlineData("a Local account", false)]
+    public async Task Unreadable_directory_groups_let_the_last_Admin_in_only_when_its_the_only_way(string other, bool signsIn)
+    {
+        var admin = await DirectoryAdminAsync();
+        var ldap = Directory(LdapSettings.Both);
+        ldap.Groups = new() { Enabled = true, DenyWhenNoMatch = true, Unreadable = true };
+        await SaveAsync(LdapSettings.Section, ldap);
+        _test.Ldap.Accounts["alice"] = "Dir-pass-1";
+        _test.Ldap.People["alice"] = new("alice@example.com", "Alice", null, Groups: new LdapGroups([]));
+        await _test.WithDbAsync(db => db.Users.Where(u => u.Id == admin.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.PasswordHash, "copy"), Ct));
+        if (other.StartsWith("single sign-on", StringComparison.Ordinal))
+        {
+            await _test.ConfigureAsync(Provider, provider: p => (p.Enabled, p.TwoFactor) = (other == "single sign-on", OidcProviderSettings.TwoFactorNone));
+            await _test.WithDbAsync(async db =>
+            {
+                db.ExternalLogins.Add(new ExternalLogin { Provider = Provider, Issuer = FakeIdp.Issuer, Subject = "alice", UserId = admin.Id!.Value, Linked = DateTime.UtcNow });
+                return await db.SaveChangesAsync(Ct);
+            });
+        }
+        else if (other == "a Local account")
+        {
+            await AddLocalAccountAsync();
+        }
+
+        var sessions = await _test.WithDbAsync(db => db.Sessions.CountAsync(s => s.UserId == admin.Id && !s.Revoked, Ct));
+        using var client = _test.Client();
+        using var response = await SigninFixture.PostSignInPageAsync(client, SigninFixture.NewIp(), "", "signin", ("Username", "alice"), ("Password", "Dir-pass-1"));
+
+        Assert.Equal(signsIn, SigninFixture.FindCookie(response, AuthSetup.CookieName) is not null);
+        Assert.Equal(signsIn ? 1 : 0, await _test.WithDbAsync(db => db.AuditLog.CountAsync(a => a.Action == "ldap.lastAdminKept", Ct)));
+        Assert.True(await _test.WithDbAsync(db => db.Sessions.CountAsync(s => s.UserId == admin.Id && !s.Revoked, Ct)) >= sessions);
+        var after = await _test.WithDbAsync(db => db.Users.AsNoTracking().SingleAsync(u => u.Id == admin.Id, Ct));
+        Assert.Equal((GroupLevels.Admin, "copy"), (after.GroupId, signsIn ? "copy" : after.PasswordHash));
+    }
+
     private async Task<CurrentUser> OnlyByProviderAsync()
     {
         await _test.ConfigureAsync(Provider);

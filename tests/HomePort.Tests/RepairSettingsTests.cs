@@ -416,6 +416,90 @@ public sealed class RepairSettingsTests : IDisposable
         Assert.Equal("before", await _fixture.WithScopeAsync(services => services.GetRequiredService<SecretStore>().GetAsync(LdapSettings.BindPasswordSecret, Ct)));
     }
 
+    /// <summary>The section for what nothing maps stays as it is, and so do its secrets: both those the import has and those it hasn't.</summary>
+    [Theory]
+    [InlineData("{")]
+    [InlineData("""{"\ud800":1}""")]
+    [InlineData("""{"plugins":["\ud800"]}""")]
+    public async Task The_Organizr_import_leaves_an_unmapped_section_it_cant_read(string json)
+    {
+        using var organizr = new OrganizrFixture();
+        await StoreAsync("unmapped", json);
+        await _fixture.WithScopeAsync(async services =>
+        {
+            var secrets = services.GetRequiredService<SecretStore>();
+            await secrets.SetAsync("unmapped.examplePluginToken", "before", Ct);
+            await secrets.SetAsync("unmapped.gone", "kept", Ct);
+            return true;
+        });
+        var report = await OrganizrImportTests.RunAsync(_fixture.Factory, organizr, true);
+        Assert.Equal(json, await JsonAsync("unmapped"));
+        Assert.Single(report.Warnings, w => w.Message.StartsWith("unmapped: not imported", StringComparison.Ordinal));
+        Assert.Equal(("before", "kept"), await _fixture.WithScopeAsync(async services =>
+        {
+            var secrets = services.GetRequiredService<SecretStore>();
+            return (await secrets.GetAsync("unmapped.examplePluginToken", Ct), await secrets.GetAsync("unmapped.gone", Ct));
+        }));
+    }
+
+    /// <summary>Half a character takes only the field it's in, and the audit log names that.</summary>
+    [Theory]
+    [InlineData("""{"title":"Our house","loginMessage":"Hi","\ud800":1}""", "a field without a readable name")]
+    [InlineData("""{"title":"Our house","loginMessage":"Hi","other":"\ud800"}""", "other")]
+    [InlineData("""{"title":"Our house","loginMessage":"Hi","other":{"deep":[{"\udc00":1}]}}""", "other")]
+    public async Task Half_a_character_loses_nothing_else(string json, string lost)
+    {
+        var caller = await AdminAsync();
+        var whole = JsonSerializer.SerializeToNode(new SigninSettings(), JsonSerializerOptions.Web)!.AsObject();
+        var stored = whole.ToJsonString()[..^1] + "," + json[1..];
+        stored = stored.Replace("\"title\":\"\",", "", StringComparison.Ordinal);
+        await StoreAsync(SigninSettings.Section, stored);
+        Assert.Equal("Our house", (await ToRepairAsync<SigninSettings>(SigninSettings.Section)).Title);
+        Assert.Null(await SaveSigninAsync(caller, Code()));
+        var saved = await JsonAsync(SigninSettings.Section);
+        Assert.True(SettingsCheck.CanBeRead(SigninSettings.Section, saved), saved);
+        Assert.Equal(("Our house", "Hi"), ((string?)JsonNode.Parse(saved)!["title"], (string?)JsonNode.Parse(saved)!["loginMessage"]));
+        Assert.Contains($"({lost})", Assert.Single(await RepairsAsync()), StringComparison.Ordinal);
+    }
+
+    /// <summary>The same on the portal's page, which keeps fields it doesn't know.</summary>
+    [Theory]
+    [InlineData(""","other":"\ud800"}""", "other")]
+    [InlineData(""","\ud800":1}""", "a field without a readable name")]
+    public async Task Half_a_character_in_the_portal_settings_loses_nothing_else(string end, string lost)
+    {
+        var caller = await AdminAsync();
+        // As strict as what stands in for them, so there's nothing to confirm.
+        var limited = new PortalSettings { FrameSources = PortalSettings.TabFrameSources, Sandbox = FramePolicy.Strict.Sandbox!, IframeAllow = FramePolicy.Strict.Allow! };
+        var whole = JsonSerializer.SerializeToNode(limited, JsonSerializerOptions.Web)!.AsObject();
+        whole["newer"] = "kept";
+        await StoreAsync(PortalSettings.Section, whole.ToJsonString()[..^1] + end);
+        var form = FormSnapshot.Copy(await ToRepairAsync<PortalSettings>(PortalSettings.Section));
+        Assert.Null(await AdminPage.RunAsCallerAsync(Scopes, caller, TimeProvider.System, (services, current) =>
+            PortalSettingsAdmin.SaveAsync(AdminCall.ForPage(services, current), form, Ct)));
+        var saved = await JsonAsync(PortalSettings.Section);
+        Assert.True(SettingsCheck.CanBeRead(PortalSettings.Section, saved), saved);
+        Assert.Equal("kept", (string?)JsonNode.Parse(saved)!["newer"]);
+        Assert.Contains($"({lost})", Assert.Single(await RepairsAsync()), StringComparison.Ordinal);
+    }
+
+    /// <summary>What a switch keeps as it was stored can't be written with half a character in it, so nothing is.</summary>
+    [Fact]
+    public async Task A_change_that_would_keep_half_a_character_is_refused()
+    {
+        const string json = """{"url":"https://plex.example.com","other":"\ud800"}""";
+        await StoreAsync("homepage.plex", json);
+        await _fixture.WithScopeAsync(async services =>
+        {
+            var store = services.GetRequiredService<SettingsStore>();
+            await Assert.ThrowsAsync<DamagedSettingsException>(() => store.GetAsync<Dictionary<string, JsonNode?>>("homepage.plex", Ct));
+            var kept = new Dictionary<string, JsonElement> { ["other"] = JsonElement.Parse("""["\ud800"]""") };
+            await Assert.ThrowsAsync<DamagedSettingsException>(() => store.SaveAsync("homepage.plex", kept, Ct));
+            return true;
+        });
+        Assert.Equal(json, await JsonAsync("homepage.plex"));
+    }
+
     [Theory]
     [InlineData("ldap", """{"enabled":true,"mode":"Both"}""", false)]
     [InlineData("ldap", """{"enabled":true,"mode":"both","userPrefix":""}""", true)]
@@ -432,9 +516,11 @@ public sealed class RepairSettingsTests : IDisposable
     [Theory]
     [InlineData("mail", "/admin", null)]
     [InlineData("mail", "/admin/security-alerts", null)]
+    [InlineData("mail", "/admin", null, """{"host":"mail.example.com","\ud800":1}""")]
+    [InlineData("mail", "/admin", null, """{"host":"mail.example.com","host":"mail.example.com"}""")]
     [InlineData(ShipDirectorySettings.Section, "/admin/oidc/ship/people", "hp-ship-unreadable")]
     [InlineData(LdapSettings.Section, "/admin/signin/directory-groups", "hp-dirgroups-unreadable")]
-    public Task Admin_pages_open_and_say_what_cant_be_read(string section, string page, string? note) => PageSaysAsync(section, "{", page, note);
+    public Task Admin_pages_open_and_say_what_cant_be_read(string section, string page, string? note, string json = "{") => PageSaysAsync(section, json, page, note);
 
     /// <summary>Single sign-on and a provider both say that they're off, and not only what's lost.</summary>
     [Theory]
@@ -584,6 +670,8 @@ public sealed class RepairSettingsTests : IDisposable
     [InlineData("{}")]
     [InlineData("[]")]
     [InlineData("""{"enabled":true,"groups":null}""")]
+    [InlineData("""{"enabled":true,"mode":"external","baseDn":"\ud800","groups":null}""")]
+    [InlineData("""{"enabled":true,"\ud800":"external","groups":null}""")]
     public async Task Directory_groups_set_again_leave_the_rest_unreadable(string json)
     {
         var caller = await AdminAsync();

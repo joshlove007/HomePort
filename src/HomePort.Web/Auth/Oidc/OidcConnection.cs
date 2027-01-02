@@ -87,16 +87,8 @@ internal static class OidcConnection
     // The settings when they have no time yet, or one from a clock that ran ahead; null when theirs is fine, or they can't be read.
     private static JsonObject? Without(SettingsSection row, DateTime now)
     {
-        try
-        {
-            return JsonNode.Parse(row.Json) is JsonObject settings &&
-                (settings[Property] is not JsonValue saved || (saved.TryGetValue<DateTime>(out var time) && ClockAhead.IsAhead(time, now))) ? settings : null;
-        }
-        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
-        {
-            // The same name twice, or half a character in one, from an edit by hand.
-            return null;
-        }
+        return SettingsJson.ParseObject(row.Json) is { } settings &&
+            (settings[Property] is not JsonValue saved || (saved.TryGetValue<DateTime>(out var time) && ClockAhead.IsAhead(time, now))) ? settings : null;
     }
 }
 

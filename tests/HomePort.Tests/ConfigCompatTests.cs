@@ -211,6 +211,57 @@ public sealed class ConfigCompatTests : IClassFixture<HomePortFactory>
         Assert.Equal(HttpStatusCode.OK, (await GetAsync(client, "/api/v2/config")).Status);
         Assert.Equal(HttpStatusCode.Conflict, (await PutAsync(client, "/api/v2/config", new { examplePluginURL = "https://plugin.example.test" })).Status);
         Assert.Equal(broken, await SectionAsync(SettingsMap.UnmappedSection));
+        // The other tests share this database, and what can't be read stays so for them.
+        await _factory.UpdateAsync(db => db.Settings.Where(s => s.Name == SettingsMap.UnmappedSection).ExecuteDeleteAsync(TestContext.Current.CancellationToken));
+    }
+
+    /// <summary>The keys that end up in the unmapped section and the directory's, whatever is stored there already.</summary>
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData("{}", """{"mode":"internal","hosts":[],"enabled":false,"directoryType":"activeDirectory"}""")]
+    [InlineData("""{"PHPMAILER-emailTemplateReset":"","installedPlugins":{"0":"x"},"authBackend":"plex"}""", """{"enabled":false,"mode":"","hosts":[],"userPrefix":null,"verifyCertificate":true}""")]
+    public async Task A_fresh_install_and_rows_of_an_older_version_can_be_saved(string? unmapped, string? ldap)
+    {
+        using var factory = new HomePortFactory();
+        using var client = await Confirmed.ClientAsync(factory, await factory.AddUserAsync(Unique("admin"), GroupLevels.Admin));
+        await factory.UpdateAsync(async db =>
+        {
+            foreach (var (name, json) in new[] { (SettingsMap.UnmappedSection, unmapped), (LdapSettings.Section, ldap) })
+            {
+                await db.Settings.Where(s => s.Name == name).ExecuteDeleteAsync(Cancel);
+                if (json is not null)
+                {
+                    db.Settings.Add(new SettingsSection { Name = name, Json = json, Updated = DateTime.UtcNow.AddYears(-1) });
+                }
+            }
+
+            db.Secrets.Add(new Secret { Name = SettingsMap.UnmappedSecretName("plugin.apiKey"), ProtectedValue = "synthetic", Updated = DateTime.UtcNow });
+            await db.SaveChangesAsync(Cancel);
+        });
+
+        (await PutAsync(client, "/api/v2/config", new { authBackend = "ldap", authType = "both", ldapType = "2", authBackendHost = "ldaps://dc.example.test" })).AssertSuccess("Config items updated");
+        (await PutAsync(client, "/api/v2/config", new { examplePluginURL = "https://plugin.example.test", examplePluginToken = "synthetic-token" })).AssertSuccess("Config items updated");
+        (await PutAsync(client, "/api/v2/config", new { authBackend = "plex" })).AssertSuccess("Config items updated");
+        Assert.Equal("https://plugin.example.test", (await GetAsync(client, "/api/v2/config/examplePluginURL")).Data.GetString());
+    }
+
+    /// <summary>A key may have a dot in it. Its secret still belongs to the unmapped section, which can't be read here.</summary>
+    [Fact]
+    public async Task An_unknown_secret_with_a_dot_in_its_name_belongs_to_the_unmapped_section()
+    {
+        Assert.Equal(SettingsMap.UnmappedSection, SettingsMap.SectionOfSecret(SettingsMap.UnmappedSecretName("plugin.apiKey")));
+        Assert.Equal("homepage.plex", SettingsMap.SectionOfSecret("homepage.plex.token"));
+
+        using var factory = new HomePortFactory();
+        using var client = await Confirmed.ClientAsync(factory, await factory.AddUserAsync(Unique("admin"), GroupLevels.Admin));
+        await factory.UpdateAsync(async db =>
+        {
+            db.Settings.Add(new SettingsSection { Name = SettingsMap.UnmappedSection, Json = "{", Updated = DateTime.UtcNow });
+            await db.SaveChangesAsync(Cancel);
+        });
+        var body = new Dictionary<string, string> { ["plugin.apiKey"] = "synthetic" };
+        Assert.Equal(HttpStatusCode.Conflict, (await PutAsync(client, "/api/v2/config", body)).Status);
+        Assert.False(await factory.QueryAsync(db => db.Secrets.AnyAsync(s => s.Name == SettingsMap.UnmappedSecretName("plugin.apiKey"), Cancel)));
     }
 
     [Fact]

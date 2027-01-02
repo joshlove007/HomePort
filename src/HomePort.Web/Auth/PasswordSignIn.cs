@@ -56,6 +56,13 @@ internal sealed partial class PasswordSignIn(
     public const string LocalMethod = "local";
     public const string LdapMethod = DirectoryIdentity.Provider;
 
+    // A directory whose mappings can't be read doesn't count there, so this is a way in that doesn't need it.
+    private async Task<bool> HasOtherWayInAsync(User user, SecretFiles? files, CancellationToken cancellationToken)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        return files is not null && await SignInMethods.HasAnyAsync(scope.ServiceProvider, user, [], files, cancellationToken);
+    }
+
     public Task<SigninSettings> GetSettingsAsync(CancellationToken cancellationToken) =>
         settingsStore.GetAsync<SigninSettings>(SigninSettings.Section, cancellationToken);
 
@@ -214,10 +221,15 @@ internal sealed partial class PasswordSignIn(
                     // Compared against what was read before the bind, unless this account only appeared since (a race).
                     var readBeforeBind = local.Id == loadedId;
                     var managed = groups is not null && DirectoryGroupSync.Manages(local, subject);
+                    // Before the write, since it may ask the providers.
+                    var files = managed && groups!.Outcome == DirectoryGroupOutcome.Deny && directory.Groups.Unreadable && local.GroupId == GroupLevels.Admin
+                        ? await SignInMethods.PrepareAsync(scopes, cancellationToken)
+                        : null;
                     if (managed && groups!.Outcome == DirectoryGroupOutcome.Deny &&
                         await DirectoryGroupSync.RefuseAsync(
                             db, local.Id, new IdentityLink(LdapMethod, issuer, subject), readBeforeBind ? loadedStamp : null, readBeforeBind ? loadedHash : null,
-                            time.GetUtcNow().UtcDateTime, logger, cancellationToken, keep: directory.Groups.Unreadable) is var refusal && refusal != DirectoryRefusal.LastAdminKept)
+                            time.GetUtcNow().UtcDateTime, logger, cancellationToken,
+                            otherWayIn: directory.Groups.Unreadable ? () => HasOtherWayInAsync(local, files, cancellationToken) : null) is var refusal && refusal != DirectoryRefusal.LastAdminKept)
                     {
                         return await DenyByGroupsAsync(local, groups.Outcome, cleared: refusal == DirectoryRefusal.Refused, cancellationToken);
                     }

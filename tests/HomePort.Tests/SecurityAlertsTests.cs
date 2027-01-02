@@ -35,8 +35,11 @@ public sealed class SecurityAlertsFixture : IDisposable
                 services.AddSingleton<TimeProvider>(Clock);
                 services.AddSingleton(new SecurityAlertNetwork(_ => new Handler(this)));
                 services.AddSingleton(new SecurityAlertRetry([TimeSpan.Zero, TimeSpan.Zero]));
+                services.ConfigureDbContext<HomePortDb>(options => options.AddInterceptors(Reads));
             },
         };
+
+    internal Oidc.ReadHook Reads { get; } = new();
 
     internal ManualTimers Clock { get; } = new() { StoppedAt = DateTimeOffset.UtcNow };
 
@@ -1183,27 +1186,63 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
     {
         await UseWebhookAsync();
         var admin = await Factory.AddUserAsync("alerts-partial-admin", GroupLevels.Admin);
-        await StoreAsync(LdapSettings.Section, new LdapSettings { Hosts = ["ldaps://dc.example.test"] });
         await ScanAsync();
 
         await AuditAsync("user.2fa.off", null, admin);
-        // The look reads a damaged directory section after the audit entries, and fails there.
-        await Factory.UpdateAsync(async db =>
-        {
-            (await db.Settings.SingleAsync(s => s.Name == LdapSettings.Section, Ct)).Json = "{damaged";
-            await db.SaveChangesAsync(Ct);
-        });
+        await AuditAsync("signin.ok", "ip=192.0.2.1", admin, "alerts-partial-session");
+        // The second entry looks up whose sign-in it is, and fails there.
+        var failed = 0;
+        _fixture.Reads.Before = sql => sql.StartsWith("SELECT \"u\".\"Username\", \"u\".\"GroupId\"", StringComparison.Ordinal) && Interlocked.Increment(ref failed) > 0
+            ? throw new InvalidOperationException("A made-up failure.")
+            : Task.CompletedTask;
         try
         {
-            await Assert.ThrowsAnyAsync<JsonException>(ScanAsync);
+            await Assert.ThrowsAsync<InvalidOperationException>(ScanAsync);
             await NextRequestAsync(r => r.Text.Contains("Two-factor sign-in turned off for admin alerts-partial-admin", StringComparison.Ordinal));
         }
         finally
         {
-            await StoreAsync(LdapSettings.Section, new LdapSettings { Hosts = ["ldaps://dc.example.test"] });
+            _fixture.Reads.Before = null;
         }
 
-        Assert.DoesNotContain(await ScanAsync(), a => a.Account == admin.Username);
+        Assert.Equal(1, failed);
+        Assert.DoesNotContain(await ScanAsync(), a => a.Account == admin.Username && a.Title.Contains("Two-factor", StringComparison.Ordinal));
+    }
+
+    /// <summary>Settings nobody can read stop no alert, and what they're repaired to is compared with what was there before.</summary>
+    [Theory]
+    [InlineData("{damaged")]
+    [InlineData("""{"\ud800":1}""")]
+    public async Task A_look_goes_on_while_the_directory_settings_cant_be_read(string damaged)
+    {
+        await StoreAsync(LdapSettings.Section, new LdapSettings { Hosts = ["ldaps://dc.example.test"] });
+        await ScanAsync();
+        var admin = await Factory.AddUserAsync("alerts-damaged-" + Guid.NewGuid().ToString("N")[..8], GroupLevels.Admin);
+        await ScanAsync();
+        await AuditAsync("user.2fa.off", null, admin);
+        await SetJsonAsync(damaged);
+        try
+        {
+            var alerts = await ScanAsync();
+            Assert.Single(alerts, a => a.Account == admin.Username);
+            Assert.DoesNotContain(alerts, IsTls);
+
+            await SetJsonAsync(JsonSerializer.Serialize(new LdapSettings { Hosts = ["ldap://dc.example.test"] }, JsonSerializerOptions.Web));
+            Assert.Single(await ScanAsync(), IsTls);
+        }
+        finally
+        {
+            await StoreAsync(LdapSettings.Section, new LdapSettings { Hosts = ["ldaps://dc.example.test"] });
+            await ScanAsync();
+        }
+
+        static bool IsTls(SecurityAlert alert) => alert.Title == AuditAlerts.TlsWeakened(TlsChanges.Label(LdapSettings.Section), default, LdapSettings.Section).Title;
+
+        Task SetJsonAsync(string json) => Factory.UpdateAsync(async db =>
+        {
+            (await db.Settings.SingleAsync(s => s.Name == LdapSettings.Section, Ct)).Json = json;
+            await db.SaveChangesAsync(Ct);
+        });
     }
 
     [Fact]

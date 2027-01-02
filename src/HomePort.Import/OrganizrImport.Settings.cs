@@ -303,17 +303,7 @@ public sealed partial class OrganizrImport
         }
     }
 
-    private static JsonObject ParseObject(string json)
-    {
-        try
-        {
-            return JsonNode.Parse(json) as JsonObject ?? [];
-        }
-        catch (JsonException)
-        {
-            return [];
-        }
-    }
+    private static JsonObject ParseObject(string json) => SettingsJson.ParseObject(json) ?? [];
 
     private async Task ImportSecretsAsync(Run run, CancellationToken cancellationToken)
     {
@@ -349,6 +339,13 @@ public sealed partial class OrganizrImport
     /// <summary>Keeps every config key the importer didn't use; secrets among them go to the secret store, never into settings.</summary>
     private async Task ImportUnmappedAsync(Run run, CancellationToken cancellationToken)
     {
+        if (run.Unreadable.Contains(UnmappedSection))
+        {
+            // Its secrets too: what they belong to is in there.
+            WarnUnreadable(run, UnmappedSection);
+            return;
+        }
+
         var bag = new JsonObject();
         var stored = new HashSet<string>(StringComparer.Ordinal);
         foreach (var (key, value) in run.Config.Values)

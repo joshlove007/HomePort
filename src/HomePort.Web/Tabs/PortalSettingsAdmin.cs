@@ -30,8 +30,10 @@ internal static class PortalSettingsAdmin
             return AdminWrite.Damaged;
         }
 
-        // Of what can't be read, the fields that still can are kept.
-        var stored = before.Damaged
+        // Of what can't be read, the fields that still can are kept. Half a character in a field that nothing here reads damages none of
+        // these settings, but it can't be written again either.
+        var broken = await store.ReadAsync(PortalSettings.Section, cancellationToken) is { } row && SettingsJson.HasBrokenText(row.Json);
+        var stored = before.Damaged || broken
             ? JsonSerializer.SerializeToNode(await store.GetToRepairAsync<PortalSettings>(PortalSettings.Section, cancellationToken), JsonSerializerOptions.Web)!.Deserialize<Dictionary<string, JsonNode?>>()!
             : await store.GetAsync<Dictionary<string, JsonNode?>>(PortalSettings.Section, cancellationToken);
         if (AllowsMoreFrames(before, edited) && await call.ConfirmAsync(ConfirmGroup.Apps, cancellationToken) is { } unconfirmed)

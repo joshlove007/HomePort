@@ -24,11 +24,13 @@ public static partial class SettingsMap
     public static readonly IReadOnlyList<(string LdapType, string DirectoryType)> DirectoryTypes =
         [("1", "activeDirectory"), ("2", "openLdap"), ("3", "freeIpa")];
 
-    /// <summary>Where a secret-looking key nothing maps is kept in the secret store.</summary>
-    /// <summary>The settings section a secret belongs to.</summary>
+    /// <summary>The settings section a secret belongs to. An unmapped key may have dots of its own.</summary>
     public static string SectionOfSecret(string name) =>
-        name == "signin.registrationPassword" ? "signin.selfservice" : name[..Math.Max(name.LastIndexOf('.'), 0)];
+        name == "signin.registrationPassword" ? "signin.selfservice"
+        : name.StartsWith(UnmappedSection + ".", StringComparison.Ordinal) ? UnmappedSection
+        : name[..Math.Max(name.LastIndexOf('.'), 0)];
 
+    /// <summary>Where a secret-looking key nothing maps is kept in the secret store.</summary>
     public static string UnmappedSecretName(string key) => $"{UnmappedSection}.{key}";
 
     public static string DirectoryTypeFor(string? ldapType) =>
@@ -93,7 +95,7 @@ public static partial class SettingsMap
 
                 try
                 {
-                    if (JsonNode.Parse(text) is Nodes.JsonObject map)
+                    if (Data.SettingsJson.Parse(text) is Nodes.JsonObject map)
                     {
                         return map;
                     }
@@ -113,7 +115,7 @@ public static partial class SettingsMap
 
                 try
                 {
-                    if (JsonNode.Parse(json) is (JsonArray or Nodes.JsonObject) and var list)
+                    if (Data.SettingsJson.Parse(json) is (JsonArray or Nodes.JsonObject) and var list)
                     {
                         return list.ToJsonString();
                     }

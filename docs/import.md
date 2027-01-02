@@ -376,7 +376,8 @@ sign-on group mappings.
 - **Guard rails.** When the directory can't be reached (in `both` mode people then sign in with the local copy of their
   password), a search fails, or someone is in more than 1000 groups, nobody's group changes. The last active Admin is
   never demoted, refused or kept from its local password (audited as `ldap.lastAdminKept`); make another account Admin
-  or map their group to Admin. A save that makes people Co-Admins or Admins asks for a confirmation first, naming every
+  or map their group to Admin. While the saved mappings can't be read, the directory signs that Admin in only when they have
+  no other way in, such as single sign-on, and nobody loses a session or a password over it. A save that makes people Co-Admins or Admins asks for a confirmation first, naming every
   group and "everyone else" it makes one, whenever anything deciding who that is changed: switching the mapping on, a
   Co-Admin or Admin mapping added, removed, renamed or moved, the nested groups switch, "everyone else" or refusal, and,
   while "everyone else" gets Co-Admin or Admin, any mapping (each one keeps people out of it).

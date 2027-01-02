@@ -109,19 +109,8 @@ internal static class ConfigView
         return rows.ToDictionary(row => row.Name, row => Parse(row.Json), StringComparer.Ordinal);
     }
 
-    internal static JsonObject Parse(string json)
-    {
-        try
-        {
-            using var document = JsonDocument.Parse(json);
-            // Saving over it is refused (ConfigPlan).
-            return Backups.SettingsCheck.HasBrokenText(document.RootElement) ? [] : JsonNode.Parse(json) as JsonObject ?? [];
-        }
-        catch (JsonException)
-        {
-            return [];
-        }
-    }
+    // Saving over what can't be read is refused (ConfigPlan).
+    internal static JsonObject Parse(string json) => SettingsJson.ParseObject(json) ?? [];
 
     private static JsonObject SectionOf(Dictionary<string, JsonObject> sections, string name) =>
         sections.TryGetValue(name, out var section) ? section : [];

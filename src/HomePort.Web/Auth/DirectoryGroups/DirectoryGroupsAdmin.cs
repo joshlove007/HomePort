@@ -110,12 +110,13 @@ internal static class DirectoryGroupsAdmin
         {
             try
             {
-                using var document = JsonDocument.Parse(stored.Json);
-                foreach (var field in document.RootElement.ValueKind == JsonValueKind.Object ? document.RootElement.EnumerateObject().ToList() : [])
+                using var document = SettingsJson.Open(stored.Json);
+                foreach (var (name, value, readable) in document.RootElement.ValueKind == JsonValueKind.Object ? SettingsJson.Fields(document.RootElement).ToList() : [])
                 {
-                    if (!field.Name.Equals(nameof(LdapSettings.Groups), StringComparison.OrdinalIgnoreCase))
+                    if (name?.Equals(nameof(LdapSettings.Groups), StringComparison.OrdinalIgnoreCase) == false)
                     {
-                        section[field.Name] = JsonSerializer.SerializeToNode(field.Value);
+                        // Half a character can't be written again. Something else that no field reads stands in, so it still has to be repaired.
+                        section[name] = readable ? JsonSerializer.SerializeToNode(value) : value.ValueKind == JsonValueKind.Object ? new JsonArray() : new JsonObject();
                     }
                 }
             }

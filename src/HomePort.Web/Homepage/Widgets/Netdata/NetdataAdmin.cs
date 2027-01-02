@@ -160,7 +160,7 @@ internal static class NetdataAdmin
 
         try
         {
-            return JsonNode.Parse(json) is JsonObject custom && NetdataMetrics.AllValid(custom) ? custom : null;
+            return SettingsJson.Parse(json) is JsonObject custom && NetdataMetrics.AllValid(custom) ? custom : null;
         }
         catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
         {

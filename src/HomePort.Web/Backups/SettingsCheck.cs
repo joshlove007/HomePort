@@ -35,33 +35,11 @@ internal static class SettingsCheck
     {
         try
         {
-            using var document = JsonDocument.Parse(json);
-            return document.RootElement.ValueKind == JsonValueKind.Object && !HasBrokenText(document.RootElement) && TypesOf(section).All(type => Fits(json, type));
+            return SettingsJson.ParseObject(json) is not null && TypesOf(section).All(type => Fits(json, type));
         }
         catch (Exception exception) when (exception is JsonException or NotSupportedException or InvalidOperationException)
         {
             return false;
-        }
-    }
-
-    /// <summary>
-    /// Half a character (<c>\ud800</c> alone) in a name or a text, however deep: it parses, and reading or writing it throws.
-    /// </summary>
-    public static bool HasBrokenText(JsonElement value)
-    {
-        try
-        {
-            return value.ValueKind switch
-            {
-                JsonValueKind.Object => value.EnumerateObject().Any(field => field.Name is null || HasBrokenText(field.Value)),
-                JsonValueKind.Array => value.EnumerateArray().Any(HasBrokenText),
-                JsonValueKind.String => value.GetString() is null,
-                _ => false,
-            };
-        }
-        catch (InvalidOperationException)
-        {
-            return true;
         }
     }
 
@@ -74,12 +52,14 @@ internal static class SettingsCheck
         HashSet<string> lost = new(StringComparer.OrdinalIgnoreCase);
         try
         {
-            using var document = JsonDocument.Parse(json);
+            using var document = SettingsJson.Open(json);
             if (document.RootElement.ValueKind != JsonValueKind.Object)
             {
                 return null;
             }
 
+            var fields = SettingsJson.Fields(document.RootElement).ToList();
+            lost.UnionWith(fields.Where(field => !field.Readable).Select(field => field.Name ?? SettingsJson.NamelessField));
             foreach (var type in TypesOf(section))
             {
                 if (IsChecked(type))
@@ -94,9 +74,9 @@ internal static class SettingsCheck
                 }
 
                 // Each on its own, so one bad field doesn't take the others along.
-                lost.UnionWith(document.RootElement.EnumerateObject()
-                    .Where(field => !Fits(new JsonObject { [field.Name] = JsonSerializer.SerializeToNode(field.Value) }.ToJsonString(), type))
-                    .Select(field => field.Name));
+                lost.UnionWith(fields
+                    .Where(field => field.Readable && !Fits(new JsonObject { [field.Name!] = JsonSerializer.SerializeToNode(field.Value) }.ToJsonString(), type))
+                    .Select(field => field.Name!));
             }
         }
         catch (Exception exception) when (exception is JsonException or NotSupportedException or InvalidOperationException)
@@ -153,11 +133,11 @@ internal static class SettingsCheck
             var (name, json) = (reader.GetString(0), reader.IsDBNull(1) ? "{}" : reader.GetString(1));
             try
             {
-                using var _ = JsonDocument.Parse(json);
+                SettingsJson.Parse(json);
             }
             catch (JsonException)
             {
-                problems.Add($"The settings section '{name}' isn't valid JSON; correct it in the source install, export again and restore that.");
+                problems.Add($"The settings section '{name}' {(SettingsJson.HasBrokenText(json) ? "has half a character in a name or a text" : "isn't valid JSON")}; correct it in the source install, export again and restore that.");
                 continue;
             }
 
