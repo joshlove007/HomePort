@@ -144,6 +144,83 @@ public sealed class GateOpensMoreTests
     public void Its_own_networks_are_compared_as_they_count(string before, string after, bool asks) =>
         Assert.Equal(asks, Asks(App(GateMode.Lan, ""), App(GateMode.Lan, ""), List(before), List(after)));
 
+    [Theory]
+    // Together they're the same, or less.
+    [InlineData("192.168.0.0/25,192.168.0.128/25,10.1.0.0/24", "192.168.0.0/24", true)]
+    [InlineData("192.168.0.0/24", "192.168.0.0/25,192.168.0.128/25", true)]
+    [InlineData("192.168.0.128/25,192.168.0.0/26,192.168.0.64/27,192.168.0.96/27", "192.168.0.0/24", true)]
+    [InlineData("192.168.0.0/24,192.168.1.0/24", "192.168.0.128/25,192.168.1.0/25", true)]
+    // One address is missing, or they're neighbours that don't make one network.
+    [InlineData("192.168.0.0/25,192.168.0.128/26,192.168.0.192/27,192.168.0.224/28,192.168.0.240/29,192.168.0.248/30,192.168.0.252/31,192.168.0.254", "192.168.0.0/24", false)]
+    [InlineData("192.168.0.0/25,192.168.0.128/26,192.168.0.192/27,192.168.0.224/28,192.168.0.240/29,192.168.0.248/30,192.168.0.252/31,192.168.0.254,192.168.0.255", "192.168.0.0/24", true)]
+    [InlineData("192.168.1.0/24,192.168.2.0/24", "192.168.0.0/22", false)]
+    [InlineData("192.168.0.0/24", "192.168.1.0/24", false)]
+    [InlineData("192.168.0.0/24", "192.168.0.0/23", false)]
+    [InlineData("10.0.0.6,10.0.0.7", "10.0.0.6/31", true)]
+    [InlineData("10.0.0.5,10.0.0.6", "10.0.0.5/32,10.0.0.6/32", true)]
+    [InlineData("10.0.0.5,10.0.0.6", "10.0.0.4/30", false)]
+    [InlineData("0.0.0.0/1,128.0.0.0/1", "255.255.255.255,0.0.0.0", true)]
+    [InlineData("0.0.0.0/1", "127.255.255.255,128.0.0.0", false)]
+    [InlineData("fd00::/65,fd00:0:0:0:8000::/65", "fd00::/64", true)]
+    [InlineData("fd00::/65,fd00:0:0:0:8000::/66", "fd00::/64", false)]
+    [InlineData("fd00::2,fd00::3/128", "fd00::2/127", true)]
+    [InlineData("fd00::1,fd00::2", "fd00::1/128,fd00::3", false)]
+    [InlineData("fd00::1", "fd00::1/127", false)]
+    [InlineData("::/1,8000::/1", "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff,::", true)]
+    // IPv4 written as IPv6 is IPv4, and no wide IPv6 network holds it.
+    [InlineData("::ffff:192.168.0.0/121,::ffff:192.168.0.128/121", "192.168.0.0/24", true)]
+    [InlineData("192.168.0.0/25,192.168.0.128/25", "::ffff:192.168.0.0/120", true)]
+    [InlineData("192.168.0.7", "::ffff:192.168.0.7", true)]
+    [InlineData("192.168.0.0/25", "::ffff:192.168.0.0/120", false)]
+    [InlineData("::/1", "192.168.0.0/24", false)]
+    [InlineData("0.0.0.0/1,128.0.0.0/1", "fd00::/64", false)]
+    [InlineData("::fffe:0:0/97,::fffe:8000:0/97", "::fffe:0:0/95", false)]
+    public void Networks_count_together(string before, string after, bool covered)
+    {
+        Assert.Equal(!covered, GateRules.AddsNetworks(List(after), List(before)));
+        Assert.Equal(!covered, GateReach.Loosened(With(before), With(after), [], []) is not null);
+        // The same when the app had the gate's list.
+        Assert.Equal(!covered, GateReach.Loosened(App(GateMode.Lan, ""), With(after), GateRules.ParseNetworks(List(before)).Networks, []) is not null);
+
+        static GatedApp With(string networks)
+        {
+            var app = App(GateMode.Lan, "");
+            app.LanCidrs = [.. List(networks)];
+            return app;
+        }
+    }
+
+    [Theory]
+    [InlineData("0.0.0.0/1,128.0.0.0/1", "0.0.0.0/0", true)]
+    [InlineData("0.0.0.0/1,128.0.0.0/2", "0.0.0.0/0", false)]
+    [InlineData("0.0.0.0/0", "0.0.0.0/0", true)]
+    [InlineData("::/1,8000::/1", "::/0", true)]
+    [InlineData("0.0.0.0/0", "::/0", false)]
+    [InlineData("::/0", "0.0.0.0/0", false)]
+    public void Also_everything(string networks, string network, bool covered) =>
+        Assert.Equal(covered, HomeNetwork.Covers([.. List(networks).Select(System.Net.IPNetwork.Parse)], System.Net.IPNetwork.Parse(network)));
+
+    [Fact]
+    public void Networks_together_hold_what_each_address_says()
+    {
+        // All of 10.0.0.0/27 by address, against what the comparison says.
+        var random = new Random(20270102);
+        var (held, not) = (0, 0);
+        for (var round = 0; round < 5000; round++)
+        {
+            System.Net.IPNetwork[] networks = [.. Enumerable.Range(0, random.Next(1, 9)).Select(_ => Any(random.Next(28, 33)))];
+            var network = Any(random.Next(27, 33));
+            var all = Enumerable.Range(0, 32).Select(last => new System.Net.IPAddress([10, 0, 0, (byte)last])).Where(network.Contains).All(address => networks.Any(own => own.Contains(address)));
+
+            Assert.True(all == HomeNetwork.Covers(networks, network), $"{string.Join(' ', networks)} / {network}");
+            _ = all ? held++ : not++;
+        }
+
+        Assert.True(held > 500 && not > 500, $"{held} {not}");
+
+        System.Net.IPNetwork Any(int length) => new(new System.Net.IPAddress([10, 0, 0, (byte)(random.Next(32) >> (32 - length) << (32 - length))]), length);
+    }
+
     [Fact]
     public void A_list_taken_away_is_compared_with_the_gates_list_as_it_will_be()
     {
