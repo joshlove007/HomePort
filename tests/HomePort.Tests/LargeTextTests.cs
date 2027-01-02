@@ -131,6 +131,11 @@ public sealed partial class LargeTextTests
         Assert.Empty(fields.Where(field => !field.Tag.Contains("hp-long-label", StringComparison.Ordinal)).Select(field => $"{field.File}: {field.Label}"));
     }
 
+    /// <summary>AdminLayout.razor draws dialogs outside .hp-admin, and they have the same fields and links.</summary>
+    [Fact]
+    public void A_style_for_a_field_or_a_link_goes_for_dialogs_too() =>
+        Assert.DoesNotMatch(@"(?m)^\s*\.hp-admin (:is\()?\.mud-(input|select|shrink|link)", File.ReadAllText(Path.Combine(Web, "wwwroot", "css", "admin.css")));
+
     [GeneratedRegex("css/([a-z-]+\\.css)")]
     private static partial Regex Link();
 

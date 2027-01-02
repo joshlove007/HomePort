@@ -196,6 +196,11 @@
     align-items: stretch;
   }
 
+  /* In a column this would be its height. */
+  .hp-backup-open > .mud-input-control {
+    flex-basis: auto;
+  }
+
   .hp-backup-ready > .mud-button-root {
     grid-column: 1 / -1;
   }

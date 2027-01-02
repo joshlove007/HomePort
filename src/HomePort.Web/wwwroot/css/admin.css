@@ -357,6 +357,8 @@
   }
 }
 
+/* Dialogs are drawn outside .hp-admin (AdminLayout.razor), so what goes for a field or a link names both. */
+
 /* A help text can hold an address, and a dropdown's value a whole sentence or a list of names. Neither may be cut off on a
    phone, where there's no mouse to show the rest. */
 .mud-input-helper-text,
@@ -366,7 +368,7 @@
 }
 
 @media (max-width: 600px), (max-width: 37.5rem) {
-  .hp-admin .mud-select .mud-select-input div.mud-input-slot {
+  :is(.hp-admin, .mud-dialog) .mud-select .mud-select-input div.mud-input-slot {
     height: auto;
     white-space: normal;
     overflow-wrap: anywhere;
@@ -375,8 +377,8 @@
 
 /* A link or a name to press is a line of text, 17 to 20px high. It takes 4px more above and below, and gives them back, so
    nothing moves: a thumb (and WCAG 2.2) needs 24px. */
-.hp-admin :is(.mud-link, .hp-health-link, .hp-access-open, .hp-list-title),
-.hp-admin :is(.hp-page-more, .hp-confirm-list, .hp-logbook-raw, .hp-certificate-more, .hp-plan-note) > summary {
+:is(.hp-admin, .mud-dialog) :is(.mud-link, .hp-health-link, .hp-access-open, .hp-list-title),
+:is(.hp-admin, .mud-dialog) :is(.hp-page-more, .hp-confirm-list, .hp-logbook-raw, .hp-certificate-more, .hp-plan-note) > summary {
   margin-block: -4px;
   padding-block: 4px;
 }
@@ -394,9 +396,24 @@
   }
 }
 
+/* A dialog is never wider than 960px. So in large text two fields don't fit beside each other on a wider screen either. */
+@media (max-width: 599.98px), (max-width: 37.49875rem) {
+  .mud-dialog :is(.mud-grid-item-sm-6, .mud-grid-item-md-6) {
+    flex-basis: 100%;
+    max-width: 100%;
+  }
+}
+
+@media (min-width: 960.02px) and (max-width: 59.99875rem) {
+  .mud-dialog :is(.mud-grid-item-sm-6, .mud-grid-item-md-6) {
+    flex-basis: 100%;
+    max-width: 100%;
+  }
+}
+
 /* A field's label sits on its border, half a line up: half of its own line, so it stays clear of the value in large text. */
-.hp-admin .mud-shrink ~ label.mud-input-label.mud-input-label-inputcontrol.mud-input-label-outlined,
-.hp-admin .mud-input:focus-within ~ label.mud-input-label.mud-input-label-inputcontrol.mud-input-label-outlined {
+:is(.hp-admin, .mud-dialog) .mud-shrink ~ label.mud-input-label.mud-input-label-inputcontrol.mud-input-label-outlined,
+:is(.hp-admin, .mud-dialog) .mud-input:focus-within ~ label.mud-input-label.mud-input-label-inputcontrol.mud-input-label-outlined {
   transform: translate(14px, -.375rem) scale(.75);
 }
 
@@ -408,13 +425,13 @@
 
 @media (max-width: 960px), (max-width: 60rem) {
   @container hp-field (max-width: 400px) or (max-width: 25rem) {
-    .hp-admin .mud-input-control-input-container:has(> .mud-input-label-outlined) {
+    :is(.hp-admin, .mud-dialog) .mud-input-control-input-container:has(> .mud-input-label-outlined) {
       display: flex;
       flex-direction: column;
     }
 
-    .hp-admin .mud-input-control-input-container > label.mud-input-label.mud-input-label-inputcontrol.mud-input-label-outlined,
-    .hp-admin .mud-input-control-input-container > .mud-input:focus-within ~ label.mud-input-label.mud-input-label-inputcontrol.mud-input-label-outlined {
+    :is(.hp-admin, .mud-dialog) .mud-input-control-input-container > label.mud-input-label.mud-input-label-inputcontrol.mud-input-label-outlined,
+    :is(.hp-admin, .mud-dialog) .mud-input-control-input-container > .mud-input:focus-within ~ label.mud-input-label.mud-input-label-inputcontrol.mud-input-label-outlined {
       position: static;
       order: -1;
       max-width: 100%;
@@ -425,7 +442,7 @@
       transform: none;
     }
 
-    .hp-admin .mud-input-control-input-container > .mud-input .mud-input-outlined-border > legend {
+    :is(.hp-admin, .mud-dialog) .mud-input-control-input-container > .mud-input .mud-input-outlined-border > legend {
       width: 0;
       padding: 0;
     }
@@ -441,13 +458,13 @@
 /* About 300px of room at 100%, or 600px at 200%: a table shown as cards puts each label above its value. */
 @media (max-width: 19rem) {
   /* A field's label has the line above the field to itself, and as many more as it needs. */
-  .hp-admin .mud-input-control-input-container:has(> .mud-input-label-outlined) {
+  :is(.hp-admin, .mud-dialog) .mud-input-control-input-container:has(> .mud-input-label-outlined) {
     display: flex;
     flex-direction: column;
   }
 
-  .hp-admin .mud-input-control-input-container > label.mud-input-label.mud-input-label-inputcontrol.mud-input-label-outlined,
-  .hp-admin .mud-input-control-input-container > .mud-input:focus-within ~ label.mud-input-label.mud-input-label-inputcontrol.mud-input-label-outlined {
+  :is(.hp-admin, .mud-dialog) .mud-input-control-input-container > label.mud-input-label.mud-input-label-inputcontrol.mud-input-label-outlined,
+  :is(.hp-admin, .mud-dialog) .mud-input-control-input-container > .mud-input:focus-within ~ label.mud-input-label.mud-input-label-inputcontrol.mud-input-label-outlined {
     position: static;
     order: -1;
     max-width: 100%;
@@ -458,7 +475,7 @@
     transform: none;
   }
 
-  .hp-admin .mud-input-control-input-container > .mud-input .mud-input-outlined-border > legend {
+  :is(.hp-admin, .mud-dialog) .mud-input-control-input-container > .mud-input .mud-input-outlined-border > legend {
     width: 0;
     padding: 0;
   }

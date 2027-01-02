@@ -141,15 +141,15 @@
                                               MaxLength="PasswordPortalSettings.NameLimit" HelperText="&quot;Change it in ...&quot;" />
                             </MudItem>
                             <MudItem xs="12" md="4">
-                                <MudTextField T="string" Immediate="true" @bind-Value="_settings.PasswordPortal.Forgot" Label="Forgot password path" Placeholder="/forgot"
+                                <MudTextField T="string" Immediate="true" @bind-Value="_settings.PasswordPortal.Forgot" Label="Forgot password path" Class="hp-long-label" Placeholder="/forgot"
                                               MaxLength="PasswordPortalSettings.PathLimit" HelperText="Empty: no fallback link" />
                             </MudItem>
                             <MudItem xs="12" md="4">
-                                <MudTextField T="string" Immediate="true" @bind-Value="_settings.PasswordPortal.Change" Label="Change password path" Placeholder="/password"
+                                <MudTextField T="string" Immediate="true" @bind-Value="_settings.PasswordPortal.Change" Label="Change password path" Class="hp-long-label" Placeholder="/password"
                                               MaxLength="PasswordPortalSettings.PathLimit" HelperText="Empty: the address itself" />
                             </MudItem>
                             <MudItem xs="12" md="4">
-                                <MudTextField T="string" Immediate="true" @bind-Value="_settings.PasswordPortal.Register" Label="Create account path" Placeholder="/register"
+                                <MudTextField T="string" Immediate="true" @bind-Value="_settings.PasswordPortal.Register" Label="Create account path" Class="hp-long-label" Placeholder="/register"
                                               MaxLength="PasswordPortalSettings.PathLimit" HelperText="Empty: no fallback link" />
                             </MudItem>
                             <MudItem xs="12">
