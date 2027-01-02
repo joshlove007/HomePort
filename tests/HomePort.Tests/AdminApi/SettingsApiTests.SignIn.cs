@@ -1468,6 +1468,35 @@ public sealed partial class SettingsApiTests
         Numbers = [.. fields.Where(field => field.Level is not null)],
     };
 
+    /// <summary>
+    /// One token's change of the directory waits for its summary, and another that had all its alerts then switches the directory on: the
+    /// summary of that one names the change too, and the next alert about it still does.
+    /// </summary>
+    [Fact]
+    public void A_summary_names_what_another_token_changed_before_the_directory_was_switched_on()
+    {
+        var now = DateTime.UtcNow;
+        var throttle = new SecurityAlertThrottle();
+        int Sent(string token, SecurityAlert alert) => (throttle.TryPass(alert with { ThrottleKey = token }, now, out var extra) ? 1 : 0) + extra.Count;
+        SecurityAlert Directory(string field, string was, string next, params string[] inUse) =>
+            ByToken(now, new WeakerField(field, Now: next, Was: was)) with { WhoSignsIn = [new WeakerField(field, Now: next, Was: was)], InUse = inUse };
+
+        // The second token has no place left, the one for the directory included.
+        Assert.Equal(7, Enumerable.Range(0, 7).Sum(i => Sent("second", ByToken(now, new WeakerField($"sign-in field{i}")))));
+        Assert.Equal(1, Sent("second", ByToken(now, new WeakerField("directory enabled", true, Now: "x", Was: "y"))));
+
+        Assert.Equal(1, Sent("first", Directory("directory hosts", "one", "two")));
+        Assert.Equal(0, Sent("first", Directory("directory hosts", "two", "three")));
+        Assert.Equal(0, Sent("second", Directory("directory enabled", "off", "on", "directory")));
+
+        var summary = Assert.Single(Restarted(throttle).Due(now + SecurityAlertThrottle.Window, now + SecurityAlertThrottle.Window), alert => alert.ThrottleKey == "second");
+        Assert.Contains("directory hosts", summary.Text, StringComparison.Ordinal);
+        Assert.Contains("directory enabled", summary.Text, StringComparison.Ordinal);
+
+        Assert.True(throttle.TryPass(Directory("directory mode", "internal", "both", "directory") with { ThrottleKey = "third" }, now, out var full) || full.Count == 1);
+        Assert.Contains("directory hosts", Assert.Single(full).Text, StringComparison.Ordinal);
+    }
+
     /// <summary>The count of a window goes on after a restart, also when nothing was held back before it.</summary>
     [Fact]
     public void A_restart_doesnt_start_the_limit_again()
