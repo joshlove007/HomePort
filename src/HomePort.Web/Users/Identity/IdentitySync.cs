@@ -90,8 +90,8 @@ internal static partial class IdentitySync
                 }
                 else
                 {
-                    await UserRules.SetEmailAsync(db, user, email.Value, cancellationToken);
-                    changes.Changed.Add("email");
+                    changes.Changed.Add(AdminEmailChanges.InEntry(user.Email, email.Value));
+                    await UserRules.SetEmailAsync(db, user, email.Value, caller: null, cancellationToken);
                 }
             }
 
@@ -120,7 +120,8 @@ internal static partial class IdentitySync
 
             if (changes.Changed.Count > 0)
             {
-                Audit(db, user, now, "user.attributes", $"{AdminAudit.Describe("User", user.Id, user.Username, changes.Changed)} from {source.Label}");
+                // No quote after the name, so what reads the entry knows where the name ends (AdminHistory).
+                Audit(db, user, now, "user.attributes", $"{AdminAudit.Describe("User", user.Id, user.Username, changes.Changed)} from {source.Label.Replace('\'', '\u2019')}");
             }
 
             foreach (var (field, _, other, outcome) in changes.Collisions)

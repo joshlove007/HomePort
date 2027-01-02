@@ -84,12 +84,47 @@ public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext
     /// <summary>What waits for the current save or transaction (<see cref="AccessChanged"/>, <see cref="OnCommit"/>).</summary>
     public AccessChangeHooks AccessHooks { get; } = new();
 
-    // The library keeps every account's identifier rows in step with it, in one transaction with the save.
+    /// <summary>Who changes accounts with this context, for the entry about an Admin's new email address (<see cref="AdminEmailChanges"/>).</summary>
+    public AdminEmailChanges.Actor? AccountsChangedBy { get; set; }
+
+    /// <summary>How many old addresses got no message about such a change, because too many were waiting to be sent.</summary>
+    public int AddressesNotTold { get; internal set; }
+
+    // The library keeps every account's identifier rows in step with it, in one transaction with the save, which a new
+    // email address always is.
     public override int SaveChanges(bool acceptAllChangesOnSuccess) =>
-        OwnWatersIdentityDb.SaveChanges(this, acceptAllChangesOnSuccess, base.SaveChanges);
+        OwnWatersIdentityDb.SaveChanges(this, acceptAllChangesOnSuccess, accept =>
+        {
+            var found = AdminEmailChanges.Add(this);
+            try
+            {
+                var saved = base.SaveChanges(accept);
+                found?.Saved();
+                return saved;
+            }
+            catch
+            {
+                found?.Forget();
+                throw;
+            }
+        });
 
     public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default) =>
-        OwnWatersIdentityDb.SaveChangesAsync(this, acceptAllChangesOnSuccess, base.SaveChangesAsync, cancellationToken);
+        OwnWatersIdentityDb.SaveChangesAsync(this, acceptAllChangesOnSuccess, async (accept, token) =>
+        {
+            var found = AdminEmailChanges.Add(this);
+            try
+            {
+                var saved = await base.SaveChangesAsync(accept, token);
+                found?.Saved();
+                return saved;
+            }
+            catch
+            {
+                found?.Forget();
+                throw;
+            }
+        }, cancellationToken);
 
     /// <summary>
     /// Runs <paramref name="action"/> once the current transaction commits, never when it's rolled back or abandoned: for

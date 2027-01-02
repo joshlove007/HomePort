@@ -28,6 +28,7 @@ internal static partial class ActivityText
         [HomePort.Data.ProviderConnection.EndedAction] = "ended sessions from when the clock was ahead",
         ["session.revoke-others"] = "signed out their other sessions",
         ["user.password-reset"] = "reset a password",
+        [HomePort.Data.AdminEmailChanges.Action] = "changed an Admin's or Co-Admin's email address",
         ["user.2fa.on"] = "turned on two-factor sign-in",
         ["user.2fa.off"] = "turned off two-factor sign-in",
         [Auth.RecoveryCodes.RenewedAction] = "made new recovery codes",
