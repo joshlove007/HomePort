@@ -620,8 +620,8 @@
   };
 
   // Loads (or reloads) a pane's app. "force" is Try again: it loads even what is known to fail, and asks the server
-  // afresh.
-  const navigate = (pane, force) => {
+  // afresh. "anyway" doesn't have HomePort check first whether a blocked app still refuses: its check can be wrong.
+  const navigate = (pane, force, anyway = false) => {
     const frame = frameOf(pane);
     if (pane.dataset.dockPause) {
       fail(pane, 'paused');
@@ -642,7 +642,7 @@
       fresh.add(pane);
     }
     watch(pane);
-    if (failure === 'blocked' && pane.dataset.frameRecheck === 'true') {
+    if (failure === 'blocked' && !anyway && pane.dataset.frameRecheck === 'true') {
       checkAgain(pane);
     }
     if (frame.getAttribute('src') && frame.dataset.src.includes('#') && window.HomePortDock) {
@@ -718,6 +718,9 @@
     }
     if (target.closest('[data-hp-retry]')) {
       navigate(pane, true);
+    } else if (target.closest('[data-hp-show-anyway]') && pane.dataset.reason === 'blocked') {
+      // For this time only, and with the "Not loading?" bar: what HomePort knows about the app stays as it is.
+      navigate(pane, true, true);
     } else if (target.closest('[data-hp-show-anyway]')) {
       if (pane.dataset.reason === 'local') {
         try {

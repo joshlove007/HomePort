@@ -401,6 +401,8 @@ const dockedTab = ({ known = 'unknown', up = 'up', framing = null, src = APP + '
     'the network is back': () => window.dispatch('online'),
     'the tab is shown again': () => window.dispatch('hashchange'),
     'Try again': () => shell.dispatch('click', { target: pane }),
+    'Show the page anyway': () => shell.dispatch('click', { target: Object.assign(new Element(),
+      { closest: selector => selector === '.hp-pane' ? pane : selector === '[data-hp-show-anyway]' ? shell : null }) }),
     hello: () => window.dispatch('message', { source: frame.contentWindow, origin: APP,
       data: { dock: 1, type: 'dock:hello', supportedVersions: [1], app: { id: 'test.fake.ship', name: 'Fake SHIP' }, capabilities: [] } }),
     // Its frame loads, and nothing said hello for 4 seconds.
@@ -483,6 +485,19 @@ test('a blocked app that still refuses after Try again never leaves an empty pan
   }
 });
 
+test('a Co-Admin can show a blocked app anyway, for this time only', async () => {
+  const tab = await blockedTab({ frameRecheck: 'true', framing: 'blocked', timeout: 'reload', timeoutMs: '1000' });
+  await tab.event('Try again');
+  assert.equal(tab.now(), 'blocked/blocked');
+  await tab.event('Show the page anyway');
+  await tab.event('its frame loads');
+  await tab.after(0);
+  // The app, with the bar, and the mark is still there for the next time.
+  assert.deepEqual([tab.now(), tab.pane.dataset.hint, tab.loads()], ['open/blocked', 'unknown', 2]);
+  await tab.event('the scheduled reload');
+  assert.deepEqual([tab.now(), tab.loads()], ['blocked/blocked', 2]);
+});
+
 test('a slow blocked app keeps the bar when it has loaded after all', async () => {
   const tab = await blockedTab();
   await tab.event('Try again');
@@ -508,29 +523,64 @@ test('a fresh page asks whether the app knows HomePort again, and loads it when 
   assert.deepEqual([back.now(), back.loads()], ['open/', 1]);
 });
 
-test('a touch the phone takes away ends the drag once the server has started it, and never the next one', () => {
+// admin-drag.js with one row (and the page beside it), and MudBlazor's server slow to mark the row: "marked" says it has.
+const dragPage = () => {
   const document = new Element();
   document.documentElement = { toggleAttribute() {} };
   const row = new Element();
-  let dragging = false;
-  let timer = null;
-  const ended = [];
-  Object.assign(row, { isConnected: true, closest: () => row, classList: { contains: () => dragging }, dispatchEvent: event => ended.push(event) });
+  const beside = Object.assign(new Element(), { closest: () => null });
+  const page = { marked: false, ended: [], timer: null };
+  Object.assign(row, { isConnected: true, closest: () => row, classList: { contains: () => page.marked },
+    dispatchEvent: event => { page.ended.push(event); page.marked = false; document.dispatch('dragend', { target: row }); } });
   vm.runInContext(source('admin-drag.js'), vm.createContext({ document, window: {}, Element,
     MouseEvent: class { constructor(type, options) { Object.assign(this, options, { type }); } },
-    setTimeout: callback => { timer = callback; return 1; }, clearTimeout: () => { timer = null; } }));
+    setTimeout: callback => { page.timer = callback; return 1; }, clearTimeout: () => { page.timer = null; } }));
+  page.on = (name, target = row) => document.dispatch(name, { target, touches: [{}] });
+  page.beside = beside;
+  page.wait = () => { const timer = page.timer; page.timer = null; timer?.(); };
+  return page;
+};
 
-  document.dispatch('touchcancel', { target: row });
-  assert.equal(ended.length, 0);
-  dragging = true;
-  timer();
+test('a touch the phone takes away ends the drag once the server has started it', () => {
+  const page = dragPage();
+  page.on('touchstart');
+  page.on('touchcancel');
+  page.wait();
+  assert.equal(page.ended.length, 0);
+  page.marked = true;
+  page.wait();
   // Blazor only passes on a drag event that has a dataTransfer.
-  assert.deepEqual(ended.map(event => [event.type, event.bubbles, typeof event.dataTransfer]), [['dragend', true, 'object']]);
+  assert.deepEqual(page.ended.map(event => [event.type, event.bubbles, typeof event.dataTransfer]), [['dragend', true, 'object']]);
+});
 
-  dragging = false;
-  document.dispatch('touchcancel', { target: row });
-  document.dispatch('touchstart', { target: row });
-  assert.equal(timer, null);
+test("a long press that becomes the browser's own drag goes on after the touch is cancelled", () => {
+  for (const order of [['dragstart', 'touchcancel'], ['touchcancel', 'dragstart']]) {
+    const page = dragPage();
+    page.on('touchstart');
+    page.marked = true;
+    order.forEach(name => page.on(name));
+    page.wait();
+    assert.equal(page.ended.length, 0, order.join());
+
+    // Its own end is the end of it: the next touch that is taken away ends its drag again.
+    page.on('dragend');
+    page.on('touchstart');
+    page.on('touchcancel');
+    page.wait();
+    assert.equal(page.ended.length, 1, order.join());
+  }
+});
+
+test('only a new drag keeps a cancelled one from being ended', () => {
+  for (const [name, ends] of [['touchstart beside', 1], ['pointerdown', 1], ['touchstart', 0], ['dragstart', 0]]) {
+    const page = dragPage();
+    page.on('touchstart');
+    page.on('touchcancel');
+    page.on(name.split(' ')[0], name.endsWith('beside') ? page.beside : undefined);
+    page.marked = true;
+    page.wait();
+    assert.equal(page.ended.length, ends, name);
+  }
 });
 
 test('the error bar takes the focus itself, so typing on and Enter keep the page, and one Tab gets to Reload', () => {

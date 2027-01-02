@@ -40,7 +40,7 @@
 
         @if (string.IsNullOrWhiteSpace(Options.PublicUrl))
         {
-            <MudAlert Severity="Severity.Warning" Class="mb-4">Set <code>HomePort__PublicUrl</code> before turning the gate on: it sends people to HomePort's sign-in page there.</MudAlert>
+            <MudAlert Severity="Severity.Warning" Class="hp-gate-note mb-4">Set <code>HomePort__PublicUrl</code> before turning the gate on: it sends people to HomePort's sign-in page there.</MudAlert>
         }
 
         @if (_apps is not null)

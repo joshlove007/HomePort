@@ -340,6 +340,7 @@ public sealed class FramePolicyShellTests : IClassFixture<HomePortFactory>
         Assert.Contains("aria-label=\"Hint Refuses\" data-frame-hint=\"blocked\"", html, StringComparison.Ordinal);
         Assert.Contains("<h2 data-hp-reason=\"blocked\" hidden>Hint Refuses can't be shown inside HomePort</h2>", System.Net.WebUtility.HtmlDecode(html), StringComparison.Ordinal);
         Assert.DoesNotContain("data-frame-recheck", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-hp-show-anyway data-hp-reason=\"down local blocked\"", html, StringComparison.Ordinal);
         Assert.DoesNotContain("src=\"https://hint-refuses", html.Replace("data-src=", "data-x=", StringComparison.Ordinal), StringComparison.Ordinal);
         Assert.Contains("aria-label=\"Hint Fine\"", html, StringComparison.Ordinal);
         Assert.DoesNotContain("aria-label=\"Hint Fine\" data-frame-hint", html, StringComparison.Ordinal);
@@ -361,6 +362,7 @@ public sealed class FramePolicyShellTests : IClassFixture<HomePortFactory>
 
             // portal.js runs the frame check again for this pane (it still shows the card until the check passes).
             Assert.Contains("aria-label=\"Recheck Refuses\" data-frame-hint=\"blocked\" data-frame-recheck=\"true\"", html, StringComparison.Ordinal);
+            Assert.Contains("data-hp-show-anyway data-hp-reason=\"down local blocked\"", html, StringComparison.Ordinal);
             Assert.Contains("aria-label=\"Recheck Fine\" data-tab-id=", html, StringComparison.Ordinal);
         }
         finally

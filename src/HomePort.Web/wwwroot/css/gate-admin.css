@@ -291,7 +291,7 @@
 
 .hp-gate-table code,
 .hp-gate-table .mud-table-cell[data-label="Web address"],
-.hp-gate-note .mud-alert-message {
+.hp-gate-note :is(code, .mud-alert-message) {
   overflow-wrap: anywhere;
 }
 
@@ -311,6 +311,11 @@
 
   .hp-gate-table .mud-table-cell[data-label="Where the app listens"] {
     min-width: 9rem;
+  }
+
+  /* Room for its longest usual word, so only a long name breaks inside one. */
+  .hp-gate-table .mud-table-cell[data-label="Who gets in"] {
+    min-width: 5rem;
   }
 
   .hp-gate-table .mud-table-cell[data-label="Who gets in"] .mud-chip {

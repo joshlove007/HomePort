@@ -47,7 +47,8 @@
                 <a class="hp-button-text" href="@EditHref(Tab)">Edit tab</a>
             }
         </div>
-        <button type="button" class="hp-link-button" data-hp-show-anyway data-hp-reason="down local">Show the page anyway</button>
+        @* A Co-Admin's Try again has HomePort check a blocked app first, and that check can be wrong. Everyone else's just loads it. *@
+        <button type="button" class="hp-link-button" data-hp-show-anyway data-hp-reason="@(CanEdit ? "down local blocked" : "down local")">Show the page anyway</button>
     </div>
 </div>
 @* Over an app HomePort can't check (on this computer, say: Tabs/TabReachability.cs says "unknown"), the page shows as
