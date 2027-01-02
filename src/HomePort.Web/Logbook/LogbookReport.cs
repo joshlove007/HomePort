@@ -25,6 +25,9 @@ internal abstract record LogbookReport
     /// <summary>HomePort's note that a source replaced its key.</summary>
     internal sealed record Rotated : LogbookReport;
 
+    /// <summary>HomePort's note that a source ended its own connection.</summary>
+    internal sealed record Disconnected : LogbookReport;
+
     public static LogbookReport? Of(LogbookEntry entry)
     {
         if (entry.KeyId.Length == 0)
@@ -34,6 +37,7 @@ internal abstract record LogbookReport
                 LogbookSilence.SilentType => new Silent(ReadLastHeard(entry.Body)),
                 LogbookSilence.HeardType => new Heard(),
                 LogbookRotation.RotatedType => new Rotated(),
+                LogbookSources.DisconnectedType => new Disconnected(),
                 _ => null,
             };
         }

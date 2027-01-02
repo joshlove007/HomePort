@@ -64,6 +64,7 @@ public sealed partial class LogbookPageTests(HomePortFactory factory) : IClassFi
     [InlineData(LogbookSilence.SilentType, """{"lastHeard":"never"}""", "Rigging stopped reporting. HomePort hasn't heard from it since you approved it.")]
     [InlineData(LogbookSilence.HeardType, "{}", "Rigging is reporting again.")]
     [InlineData(LogbookRotation.RotatedType, """{"keyId":"k","generation":2}""", "Rigging replaced the key it signs its events with.")]
+    [InlineData(LogbookSources.DisconnectedType, """{"note":"Rigging disconnected itself"}""", "Rigging disconnected itself, so its events and alerts don't arrive here any more. If nobody did that in Rigging, check it, then pair it again with a new token.")]
     public async Task HomePorts_own_notes_are_sentences_too(string type, string data, string sentence) =>
         await SaysAsync(await AddAsync(type, "warning", null, JsonElement.Parse(data), own: true), sentence);
 

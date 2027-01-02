@@ -42,6 +42,9 @@
     case LogbookReport.Rotated:
         <text>@App replaced the key it signs its events with.</text>
         break;
+    case LogbookReport.Disconnected:
+        <text>@App disconnected itself, so its events and alerts don't arrive here any more. If nobody did that in @App, check it, then pair it again with a new token.</text>
+        break;
 }
 
 @code {
