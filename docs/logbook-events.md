@@ -822,7 +822,7 @@ value of its own) per hour, so one install can't silence another's alerts: the f
 next 60 minutes are only counted, and the next one sent after that says how many were held. At most 10 ordinary
 alert notifications go out per source within any 60 minutes, over all its types and subjects. The one that reaches the limit
 says that further ordinary ones are only kept in the Logbook until there's room again, which is within
-an hour. The next notification that goes out after that says how many weren't sent. If the source sends no more alerts,
+an hour. The next ordinary one that goes out after that says how many weren't sent. If the source sends no more alerts,
 no notification with that number follows.
 
 **Critical events.** An event with `critical` and without `delivered` is always sent, through every security alert
