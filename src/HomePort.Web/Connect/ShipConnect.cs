@@ -327,6 +327,13 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
             return Refused(manifest.Error!);
         }
 
+        // The page can be opened with any address, and the manifest only says what the app at it is (Dock's id). Everything after this
+        // goes by this manifest, so nothing else is asked or docked from here.
+        if (app.Id != ShipAppId)
+        {
+            return Refused($"The app at {ship} isn't a SHIP, so HomePort can't connect it here. Check the address. Any other app is docked under Tabs.");
+        }
+
         // The manifest says whether this SHIP has the exchange (C29 §2), and nothing else does.
         var docks = app.Origin == ship && app.PairingPath is not null;
         var docked = await DockedAsync(db, store, ship, cancellationToken);
@@ -829,7 +836,7 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
             attempt.RemovableTab = attempt.AddedTab;
         }
 
-        // Over first: what comes after may fail, and then nobody may go on with it.
+        // Over first: what comes after may fail, and then nobody may go on with it, but AuditAsync goes on trying.
         await EndAsync(attempt, text);
         await AuditAsync(attempt, action, audit);
 
@@ -1408,12 +1415,31 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
 
     private static string Count(int number, string one, string many) => $"{number.ToString("N0", CultureInfo.InvariantCulture)} {(number == 1 ? one : many)}";
 
+    /// <summary>
+    /// Writes the entry. Once the attempt has ended nobody can try again, so then an entry that can't be written is tried again by
+    /// itself: it may be what raises the security alert.
+    /// </summary>
     private async Task AuditAsync(ShipConnectAttempt attempt, string action, string detail)
     {
-        await using var scope = scopes.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
-        Audit(db, attempt.Admin, action, detail);
-        await db.SaveChangesAsync(CancellationToken.None);
+        var (admin, at) = (attempt.Admin, time.GetUtcNow().UtcDateTime);
+        try
+        {
+            await WriteAsync();
+        }
+        catch (Exception exception) when (attempt.Ended is not null)
+        {
+            LogNotWritten(logger, action, exception.GetType().Name);
+            attempts.Later.Add(WriteAsync, () => LogGivenUp(logger, action));
+        }
+
+        // Only who, when and these words: nothing of the attempt is kept for it.
+        async Task WriteAsync()
+        {
+            await using var scope = scopes.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+            AdminAudit.Add(db, admin, at, action, detail);
+            await db.SaveChangesAsync(CancellationToken.None);
+        }
     }
 
     private void Audit(HomePortDb db, CurrentUser caller, string action, string detail) => AdminAudit.Add(db, caller, time, action, detail);
@@ -1429,4 +1455,10 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
 
     [LoggerMessage(EventId = 1460, Level = LogLevel.Error, Message = "Connecting SHIP stopped with an error in HomePort ({Error})")]
     private static partial void LogFailed(ILogger logger, string error);
+
+    [LoggerMessage(EventId = 1462, Level = LogLevel.Warning, Message = "HomePort couldn't write '{Action}' to the audit log ({Error}), and tries again")]
+    private static partial void LogNotWritten(ILogger logger, string action, string error);
+
+    [LoggerMessage(EventId = 1463, Level = LogLevel.Error, Message = "HomePort gave up writing '{Action}' to the audit log, so no alert comes for it. Look at SHIP's audit log too")]
+    private static partial void LogGivenUp(ILogger logger, string action);
 }

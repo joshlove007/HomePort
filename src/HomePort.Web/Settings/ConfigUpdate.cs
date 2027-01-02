@@ -248,6 +248,12 @@ internal static class ConfigUpdate
         var after = OidcAdminRights.Holding(before, saved);
         foreach (var (id, provider) in after.Providers.Where(p => p.Value != saved.Providers[p.Key]))
         {
+            if (saved.Providers[id].Damaged)
+            {
+                // As the shared settings' page: a copy no longer says that it only stands in, and would be saved over what can still be read.
+                return AdminWrite.Damaged;
+            }
+
             await store.SaveAsync(OidcProviderSettings.SectionFor(id), provider, cancellationToken);
         }
 

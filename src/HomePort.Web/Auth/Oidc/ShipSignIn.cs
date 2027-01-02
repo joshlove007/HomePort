@@ -251,6 +251,12 @@ internal static class ShipSignIn
         }
 
         var provider = config.GetProvider(OidcPresets.Ship);
+        if (provider.Damaged)
+        {
+            // This page doesn't show everything a repair decides, such as the pinned keys.
+            return "The stored SHIP sign-in settings can't be read. Check and save them on SHIP's page under Admin > Single sign-on first.";
+        }
+
         var secrets = services.GetRequiredService<SecretStore>();
         var typed = Typed(request);
         if (typed.Length == 0 && provider.ClientSecretFile.Trim().Length == 0 &&

@@ -219,6 +219,8 @@ If they name another address by then, or none, HomePort throws the secret away, 
 security alert. The SHIP tab stays as an ordinary docked app. When this attempt added it, and nobody changed it since,
 **Remove this tab** on the page deletes it, as **Delete** under Tabs does.
 
+Only SHIP can be connected here. For another app's address the page says that it isn't a SHIP, and asks it for nothing more.
+
 While HomePort can't read its single sign-on settings, what's saved about following SHIP, or which apps are docked,
 **Connect SHIP** changes nothing and says which of them it is. When that happens halfway, **Try again** goes on once
 they're repaired.

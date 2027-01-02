@@ -14,6 +14,9 @@ internal static class AdminAudit
     public static void Add(HomePortDb db, CurrentUser caller, TimeProvider time, string action, string detail, string? via = null) =>
         Write(db, caller, time.GetUtcNow().UtcDateTime, action, detail, via);
 
+    /// <summary>The same for something that happened <paramref name="at"/> an earlier time.</summary>
+    public static void Add(HomePortDb db, CurrentUser caller, DateTime at, string action, string detail) => Write(db, caller, at, action, detail, via: null);
+
     /// <summary>
     /// Adds the entry for a change made through <paramref name="call"/>: who (the token's owner for a token, the approving
     /// Admin for a plan) and through what (<see cref="AdminVia.Stamp"/>, so the log says which token, plan or channel made

@@ -7,7 +7,7 @@ namespace HomePort.Web.Auth.Oidc;
 /// <param name="WithHeld">What it would be with the waiting ones, set only when one of their groups has such a mapping.</param>
 internal readonly record struct MappedLevel(int? Group, int? WithHeld = null)
 {
-    /// <summary>The mappings it came from, so what waits by the time it's saved can be looked at again (<see cref="Holding"/>).</summary>
+    /// <summary>Everything the provider sent, with the mappings it came from, so what waits by the time it's saved can be looked at again (<see cref="Holding"/>).</summary>
     public IReadOnlyList<MappedMatch>? Matches { get; init; }
 
     /// <summary>Which of <see cref="Matches"/> counts (<see cref="OidcSettings.GroupMappingMode"/>).</summary>
@@ -29,16 +29,22 @@ internal readonly record struct MappedLevel(int? Group, int? WithHeld = null)
     }
 
     public static MappedLevel Of(IReadOnlyList<MappedMatch> matches, string mode) =>
-        Of(matches.Select(m => (m.Group, m.Held)), mode) with { Matches = matches, Mode = mode };
+        Of(matches.Where(m => m.Group is not null).Select(m => (m.Group!.Value, m.Held)), mode) with { Matches = matches, Mode = mode };
 
     /// <summary>
     /// The same with the mappings that wait now: a sign-in can take minutes (the two-factor code), and one held meanwhile doesn't
     /// count for it. One that waited when it began goes on waiting for it.
     /// </summary>
     /// <param name="now">The mappings there are by now: one that came meanwhile and waits finds people too.</param>
-    public MappedLevel Holding(Func<string, bool> holds, Dictionary<string, int> now) =>
-        Matches is null || Mode is null ? this
-            : Of([.. Matches.Select(m => m with { Held = m.Held || m.Keys.Concat(GroupMapper.Keys(now, m.Sent)).Any(holds) })], Mode);
+    public MappedLevel Holding(Func<string, bool> holds, Dictionary<string, int> now)
+    {
+        return Matches is null || Mode is null ? this
+            : Of([.. Matches.Select(m => Now(m, GroupMapper.Keys(now, m.Sent)))], Mode);
+
+        // One that nothing found when the sign-in began still gives nothing, but a mapping that waits for it by now keeps the level.
+        MappedMatch Now(MappedMatch match, IReadOnlyList<string> keys) =>
+            match.Held || match.Keys.Concat(keys).Any(holds) ? match with { Held = true, Group = match.Group ?? now[keys[0]] } : match;
+    }
 
     /// <summary>
     /// The group for an account that's in <paramref name="current"/> now, or null to leave it there. A waiting mapping changes
@@ -56,12 +62,12 @@ internal readonly record struct MappedLevel(int? Group, int? WithHeld = null)
     }
 }
 
-/// <summary>One of somebody's groups that a mapping finds.</summary>
+/// <summary>One of somebody's groups, whether or not a mapping finds it.</summary>
 /// <param name="Sent">The group as the provider sent it. Only kept in memory until the sign-in is done, never logged or sent to the browser.</param>
 /// <param name="Keys">Every mapping that finds it, the one that counts first (<see cref="GroupMapper.Keys"/>).</param>
-/// <param name="Group">What that one gives.</param>
+/// <param name="Group">What that one gives; null when none finds it.</param>
 /// <param name="Held">One of them waited for an Admin.</param>
-internal sealed record MappedMatch(string Sent, IReadOnlyList<string> Keys, int Group, bool Held)
+internal sealed record MappedMatch(string Sent, IReadOnlyList<string> Keys, int? Group, bool Held)
 {
     // The generated one would print the group's name.
     public override string ToString() => nameof(MappedMatch);
