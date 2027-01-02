@@ -663,7 +663,7 @@ internal sealed partial class SecurityAlertSender(
     internal static async Task<int> PruneAsync(HomePortDb db, TimeProvider time, DateTime from, CancellationToken cancellationToken)
     {
         var cutoff = from - Keep;
-        var undatedUpTo = await UndatedEntries.UpToAsync(db, time, "alerts", db.SecurityAlertDeliveries.Where(d => d.Time < UndatedEntries.First).Select(d => d.Id), from, Keep, cancellationToken);
+        var undatedUpTo = await UndatedEntries.UpToAsync(db, time, "alerts", db.SecurityAlertDeliveries.Where(d => d.Time < UndatedEntries.First).Select(d => d.Id), Keep, cancellationToken);
         return await db.SecurityAlertDeliveries.Where(d => d.Time < cutoff && (d.Time >= UndatedEntries.First || d.Id <= undatedUpTo)).ExecuteDeleteAsync(cancellationToken);
     }
 

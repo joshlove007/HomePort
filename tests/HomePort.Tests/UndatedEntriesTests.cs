@@ -6,6 +6,8 @@ using HomePort.Web.Plugins.Chat;
 using HomePort.Web.Plugins.HealthChecks;
 using HomePort.Web.SecurityAlerts;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace HomePort.Tests;
 
@@ -19,6 +21,26 @@ public sealed class UndatedEntriesTests : IDisposable
 
     public static TheoryData<string> Kinds => ["audit", "logbook", "chat", "healthchecks", "alerts"];
 
+    public static TheoryData<string, int, int, int> WrongClocks
+    {
+        get
+        {
+            var data = new TheoryData<string, int, int, int>();
+            foreach (var kind in Kinds)
+            {
+                data.Add(kind, 0, 0, 0);
+                data.Add(kind, -100, 0, 3);
+                data.Add(kind, -100, 10, 13);
+                data.Add(kind, 100, 5, 500);
+                data.Add(kind, 100, 5, 10);
+                data.Add(kind, 7000, 0, 10);
+                data.Add(kind, -100, 27, 32);
+            }
+
+            return data;
+        }
+    }
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     public void Dispose() => _factory.Dispose();
@@ -31,53 +53,102 @@ public sealed class UndatedEntriesTests : IDisposable
         await AddAsync(kind, "undated too", UndatedEntries.FirstChat.AddSeconds(-1));
         await AddAsync(kind, "old", Start.AddDays(-31));
 
-        await CleanUpAsync(kind, Start);
+        await DailyAsync(kind, 0, 1);
         Assert.Equal(["undated", "undated too"], await LeftAsync(kind));
 
         // Written by a start without a clock on the way: it has its own period.
         await AddAsync(kind, "later", NoClock);
-        await CleanUpAsync(kind, Start.AddDays(29.9));
+        await DailyAsync(kind, 2, 29);
         Assert.Equal(["later", "undated", "undated too"], await LeftAsync(kind));
 
-        await CleanUpAsync(kind, Start.AddDays(30));
+        await DailyAsync(kind, 30, 30);
         Assert.Equal(["later"], await LeftAsync(kind));
 
-        await CleanUpAsync(kind, Start.AddDays(31));
-        await CleanUpAsync(kind, Start.AddDays(60.9));
+        await DailyAsync(kind, 31, 60);
         Assert.Equal(["later"], await LeftAsync(kind));
-        await CleanUpAsync(kind, Start.AddDays(61));
+        await DailyAsync(kind, 61, 61);
         Assert.Empty(await LeftAsync(kind));
     }
 
-    /// <summary>A server that's off for long cleans up as of the start before. What it only sees now still gets its whole period.</summary>
+    /// <summary>
+    /// With the guard, a look a day, and a clock that's wrong by <paramref name="off"/> days from day <paramref name="wrong"/>
+    /// until day <paramref name="right"/>. The guard believes one that stays wrong.
+    /// </summary>
     [Theory]
-    [MemberData(nameof(Kinds))]
-    public async Task Their_period_begins_when_they_are_seen_also_when_ages_count_from_an_earlier_start(string kind)
+    [MemberData(nameof(WrongClocks))]
+    public async Task A_clock_thats_set_doesnt_end_their_period(string kind, int off, int wrong, int right)
     {
         await AddAsync(kind, "undated", NoClock);
+        var clock = new Clock();
+        using var guard = Guard(clock);
+        var day = 0;
+        for (; day < 60; day++)
+        {
+            clock.Now = Start.AddDays(day + (day >= wrong && day < right ? off : 0));
+            await LookAsync(kind, guard, clock);
+            if ((await LeftAsync(kind)).Count == 0)
+            {
+                break;
+            }
 
-        await CleanUpAsync(kind, Start.AddDays(60), from: Start);
-        await CleanUpAsync(kind, Start.AddDays(61));
-        await CleanUpAsync(kind, Start.AddDays(89));
-        // By the clock it's over, but not as of the start before.
-        await CleanUpAsync(kind, Start.AddDays(95), from: Start.AddDays(80));
-        Assert.Equal(["undated"], await LeftAsync(kind));
+            clock.Run(TimeSpan.FromDays(1));
+        }
 
-        await CleanUpAsync(kind, Start.AddDays(95));
-        Assert.Empty(await LeftAsync(kind));
+        // The first look only starts the guard, and each time the clock is set it waits for a day or two.
+        Assert.InRange(day, 31, 36);
     }
 
-    [Fact]
-    public async Task A_period_that_began_by_a_clock_that_ran_ahead_begins_again()
+    /// <summary>On for an evening a week: longer, but they do go.</summary>
+    [Theory]
+    [MemberData(nameof(Kinds))]
+    public async Task A_server_thats_rarely_on_keeps_them_longer_but_not_forever(string kind)
     {
-        await AddAsync("audit", "undated", NoClock);
-        await CleanUpAsync("audit", Start.AddYears(20));
+        await AddAsync(kind, "undated", NoClock);
+        var week = 0;
+        for (; week < 60 && (await LeftAsync(kind)).Count > 0; week++)
+        {
+            var clock = new Clock { Now = Start.AddDays(7 * week) };
+            using var guard = Guard(clock);
+            clock.Run(CleanUpGuard.FirstRun);
+            await LookAsync(kind, guard, clock);
+        }
 
-        await CleanUpAsync("audit", Start);
-        await CleanUpAsync("audit", Start.AddDays(29));
-        Assert.Equal(["undated"], await LeftAsync("audit"));
-        await CleanUpAsync("audit", Start.AddDays(30));
-        Assert.Empty(await LeftAsync("audit"));
+        Assert.InRange(week, 15, 20);
+    }
+
+    [Theory]
+    [MemberData(nameof(Kinds))]
+    public async Task A_stop_between_noting_the_time_and_deleting_loses_nothing(string kind)
+    {
+        await AddAsync(kind, "undated", NoClock);
+        await DailyAsync(kind, 0, 29);
+        var table = await _factory.QueryAsync(db => Task.FromResult(db.Model.FindEntityType(Entity(kind))!.GetTableName()!));
+        await SqlAsync($"CREATE TRIGGER stop BEFORE DELETE ON \"{table}\" BEGIN SELECT RAISE(ABORT, 'stopped'); END");
+        await Assert.ThrowsAnyAsync<Exception>(() => DailyAsync(kind, 30, 30));
+        Assert.Equal(["undated"], await LeftAsync(kind));
+
+        // Came after the stop: not part of that period.
+        await SqlAsync("DROP TRIGGER stop");
+        await AddAsync(kind, "later", NoClock);
+        await DailyAsync(kind, 30, 30);
+
+        Assert.Equal(["later"], await LeftAsync(kind));
+    }
+
+    [Theory]
+    [MemberData(nameof(Kinds))]
+    public async Task Two_looks_at_the_same_moment_count_once(string kind)
+    {
+        await AddAsync(kind, "undated", NoClock);
+        for (var day = 0; day < 30; day++)
+        {
+            await DailyAsync(kind, day, day);
+            await DailyAsync(kind, day, day);
+        }
+
+        Assert.Equal(["undated"], await LeftAsync(kind));
+        await DailyAsync(kind, 30, 30);
+        Assert.Empty(await LeftAsync(kind));
     }
 
     [Fact]
@@ -85,7 +156,7 @@ public sealed class UndatedEntriesTests : IDisposable
     {
         await AddAsync("chat", "imported", new DateTime(2021, 5, 1, 0, 0, 0, DateTimeKind.Utc));
 
-        await CleanUpAsync("chat", Start);
+        await DailyAsync("chat", 0, 0);
 
         Assert.Empty(await LeftAsync("chat"));
     }
@@ -103,9 +174,26 @@ public sealed class UndatedEntriesTests : IDisposable
             await db.SaveChangesAsync(Ct);
         });
 
-        await CleanUpAsync("logbook", Start);
+        await DailyAsync("logbook", 0, 0);
 
         Assert.Equal(["received without one, new", "sender without a clock, new"], await LeftAsync("logbook"));
+    }
+
+    [Fact]
+    public async Task Many_received_without_a_clock_go_in_batches_each_with_its_audit_entry()
+    {
+        await _factory.UpdateAsync(async db =>
+        {
+            db.LogbookEntries.AddRange(Enumerable.Range(0, 2500).Select(i => Logbook($"old {i}", Start.AddDays(-31), NoClock)));
+            db.LogbookEntries.AddRange(Logbook("undated", NoClock, NoClock), Logbook("old, received with one", Start.AddDays(-31), Start.AddDays(-31)));
+            await db.SaveChangesAsync(Ct);
+        });
+
+        await DailyAsync("logbook", 0, 0);
+
+        Assert.Equal(["undated"], await LeftAsync("logbook"));
+        Assert.Equal(["1", "1000", "1000", "500"], await _factory.QueryAsync(async db =>
+            (await db.AuditLog.Where(a => a.Action == "logbook.prune").OrderBy(a => a.Id).Select(a => a.Detail!).ToListAsync(Ct)).Select(detail => detail.Split(' ')[0]).ToList()));
     }
 
     private Task AddAsync(string kind, string name, DateTime time) => _factory.UpdateAsync(async db =>
@@ -127,11 +215,29 @@ public sealed class UndatedEntriesTests : IDisposable
         Severity = "info", Body = "{}"u8.ToArray(), KeyId = "k", Signature = "s",
     };
 
-    // Everything is kept for 30 days here. Each time in a context of its own, as after a restart.
-    private Task CleanUpAsync(string kind, DateTime now, DateTime? from = null) => _factory.UpdateAsync(async db =>
+    private async Task DailyAsync(string kind, int first, int last)
     {
-        var time = new At(now);
-        var since = from ?? now;
+        for (var day = first; day <= last; day++)
+        {
+            var clock = new Clock { Now = Start.AddDays(day) };
+            await CleanUpAsync(kind, clock, clock.Now);
+        }
+    }
+
+    private CleanUpGuard Guard(Clock clock) =>
+        new(_factory.Services.GetRequiredService<IServiceScopeFactory>(), clock, NullLogger<CleanUpGuard>.Instance);
+
+    private async Task LookAsync(string kind, CleanUpGuard guard, Clock clock)
+    {
+        if (await guard.CountFromAsync(Ct) is { } from)
+        {
+            await CleanUpAsync(kind, clock, from);
+        }
+    }
+
+    // Everything is kept for 30 days here. Each time in a context of its own, as after a restart.
+    private Task CleanUpAsync(string kind, Clock time, DateTime since) => _factory.UpdateAsync(async db =>
+    {
         var store = new SettingsStore(db, time);
         await store.SaveAsync(AuditSettings.Section, new AuditSettings { RetentionDays = 30 }, Ct);
         await store.SaveAsync(LogbookSettings.Section, new LogbookSettings { RetentionDays = 30 }, Ct);
@@ -145,6 +251,17 @@ public sealed class UndatedEntriesTests : IDisposable
         };
     });
 
+    private Task SqlAsync(string sql) => _factory.UpdateAsync(db => db.Database.ExecuteSqlRawAsync(sql, Ct));
+
+    private static Type Entity(string kind) => kind switch
+    {
+        "audit" => typeof(AuditEntry),
+        "logbook" => typeof(LogbookEntry),
+        "chat" => typeof(ChatMessage),
+        "healthchecks" => typeof(HealthCheckResult),
+        _ => typeof(SecurityAlertDelivery),
+    };
+
     private Task<List<string>> LeftAsync(string kind) => _factory.QueryAsync(db => (kind switch
     {
         "audit" => db.AuditLog.Where(a => a.Action == "test").Select(a => a.Detail!),
@@ -154,8 +271,19 @@ public sealed class UndatedEntriesTests : IDisposable
         _ => db.SecurityAlertDeliveries.Select(d => d.Detail!),
     }).Order().ToListAsync(Ct));
 
-    private sealed class At(DateTime now) : TimeProvider
+    private sealed class Clock : TimeProvider
     {
-        public override DateTimeOffset GetUtcNow() => new(now);
+        private TimeSpan _ran;
+
+        public DateTime Now { get; set; } = Start;
+
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+        public override DateTimeOffset GetUtcNow() => new(Now);
+
+        // Setting the clock doesn't move it.
+        public override long GetTimestamp() => _ran.Ticks;
+
+        public void Run(TimeSpan time) => (Now, _ran) = (Now + time, _ran + time);
     }
 }

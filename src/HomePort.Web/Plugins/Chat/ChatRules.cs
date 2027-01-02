@@ -151,7 +151,7 @@ internal static class ChatRules
 
         var keep = TimeSpan.FromDays(settings.RetentionDays);
         var cutoff = from - keep;
-        var undatedUpTo = await UndatedEntries.UpToAsync(db, time, "chat", db.ChatMessages.Where(m => m.Time < UndatedEntries.FirstChat).Select(m => m.Id), from, keep, cancellationToken);
+        var undatedUpTo = await UndatedEntries.UpToAsync(db, time, "chat", db.ChatMessages.Where(m => m.Time < UndatedEntries.FirstChat).Select(m => m.Id), keep, cancellationToken);
         return await db.ChatMessages.Where(m => m.Time < cutoff && (m.Time >= UndatedEntries.FirstChat || m.Id <= undatedUpTo)).ExecuteDeleteAsync(cancellationToken);
     }
 

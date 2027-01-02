@@ -76,7 +76,7 @@ internal sealed partial class HealthChecksRunner(PluginHttp http, HomePortDb db,
     {
         var keep = TimeSpan.FromDays(30);
         var cutoff = from - keep;
-        var undatedUpTo = await UndatedEntries.UpToAsync(db, time, "healthchecks", db.HealthCheckResults.Where(r => r.Time < UndatedEntries.First).Select(r => r.Id), from, keep, cancellationToken);
+        var undatedUpTo = await UndatedEntries.UpToAsync(db, time, "healthchecks", db.HealthCheckResults.Where(r => r.Time < UndatedEntries.First).Select(r => r.Id), keep, cancellationToken);
         return await db.HealthCheckResults.Where(r => r.Time < cutoff && (r.Time >= UndatedEntries.First || r.Id <= undatedUpTo)).ExecuteDeleteAsync(cancellationToken);
     }
 

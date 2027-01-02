@@ -56,7 +56,7 @@ internal sealed partial class AuditRetention(IServiceScopeFactory scopes, CleanU
         var now = time.GetUtcNow().UtcDateTime;
         var keep = TimeSpan.FromDays(Math.Min(days, AuditSettings.MaxRetentionDays));
         var cutoff = from - keep;
-        var undatedUpTo = await UndatedEntries.UpToAsync(db, time, "audit", db.AuditLog.Where(a => a.Time < UndatedEntries.First).Select(a => a.Id), from, keep, cancellationToken);
+        var undatedUpTo = await UndatedEntries.UpToAsync(db, time, "audit", db.AuditLog.Where(a => a.Time < UndatedEntries.First).Select(a => a.Id), keep, cancellationToken);
         var total = 0;
         int deleted;
         do

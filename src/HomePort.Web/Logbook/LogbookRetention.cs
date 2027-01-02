@@ -55,33 +55,40 @@ internal sealed partial class LogbookRetention(IServiceScopeFactory scopes, Clea
         var keep = TimeSpan.FromDays(days);
         var cutoff = from - keep;
         var undatedUpTo = await UndatedEntries.UpToAsync(db, time, "logbook",
-            db.LogbookEntries.Where(e => e.Received < UndatedEntries.First && e.Time < UndatedEntries.First).Select(e => e.Id), from, keep, cancellationToken);
-        // By Received, so its index bounds the search. Those received without a clock apart, so the batches don't read past all that stay.
+            db.LogbookEntries.Where(e => e.Received < UndatedEntries.First && e.Time < UndatedEntries.First).Select(e => e.Id), keep, cancellationToken);
+        // By Received, so its index bounds the search.
         var old = db.LogbookEntries.Where(e => e.Received >= UndatedEntries.First && e.Received < cutoff && e.Time < cutoff);
-        var receivedWithoutClock = db.LogbookEntries.Where(e => e.Received < UndatedEntries.First && e.Time < cutoff && (e.Time >= UndatedEntries.First || e.Id <= undatedUpTo));
-        var total = await DeleteAsync(old);
-        // Looked for first, outside a write.
-        return await receivedWithoutClock.AnyAsync(cancellationToken) ? total + await DeleteAsync(receivedWithoutClock) : total;
-
-        async Task<int> DeleteAsync(IQueryable<LogbookEntry> entries)
+        var (total, deleted) = (0, 0);
+        do
         {
-            var (all, deleted) = (0, 0);
-            do
+            deleted = await DeleteAsync(old.OrderBy(e => e.Received).ThenBy(e => e.Id).Take(BatchSize));
+            total += deleted;
+        }
+        while (deleted == BatchSize);
+
+        // Those received without a clock are looked up once, outside a write: finding them reads past all that stay.
+        var receivedWithoutClock = await db.LogbookEntries
+            .Where(e => e.Received < UndatedEntries.First && e.Time < cutoff && (e.Time >= UndatedEntries.First || e.Id <= undatedUpTo))
+            .Select(e => e.Id).ToListAsync(cancellationToken);
+        foreach (var ids in receivedWithoutClock.Chunk(BatchSize))
+        {
+            total += await DeleteAsync(db.LogbookEntries.Where(e => ids.Contains(e.Id)));
+        }
+
+        return total;
+
+        async Task<int> DeleteAsync(IQueryable<LogbookEntry> batch)
+        {
+            await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+            var count = await batch.ExecuteDeleteAsync(cancellationToken);
+            if (count > 0)
             {
-                await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-                deleted = await entries.OrderBy(e => e.Received).ThenBy(e => e.Id).Take(BatchSize).ExecuteDeleteAsync(cancellationToken);
-                if (deleted > 0)
-                {
-                    db.AuditLog.Add(new AuditEntry { Time = now, Action = "logbook.prune", Detail = $"{deleted} entry(ies) older than {days} day(s)" });
-                    await db.SaveChangesAsync(cancellationToken);
-                }
-
-                await transaction.CommitAsync(cancellationToken);
-                all += deleted;
+                db.AuditLog.Add(new AuditEntry { Time = now, Action = "logbook.prune", Detail = $"{count} entry(ies) older than {days} day(s)" });
+                await db.SaveChangesAsync(cancellationToken);
             }
-            while (deleted == BatchSize);
 
-            return all;
+            await transaction.CommitAsync(cancellationToken);
+            return count;
         }
     }
 
