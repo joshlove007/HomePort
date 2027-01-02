@@ -13,6 +13,9 @@ public sealed class AuditTests
 {
     private static readonly DateTime Now = new(2026, 12, 18, 12, 0, 0, DateTimeKind.Utc);
 
+    // For what's pruned: entries from a year before Now are from before HomePort, so they have no real date (UndatedEntries).
+    private static readonly DateTime Later = Now.AddYears(2);
+
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
     [Theory]
@@ -180,7 +183,7 @@ public sealed class AuditTests
     {
         using var factory = new HomePortFactory();
 
-        var plan = await factory.QueryAsync(db => PlanAsync(db, AuditRetention.PruneBatch(db, Now)));
+        var plan = await factory.QueryAsync(db => PlanAsync(db, AuditRetention.PruneBatch(db, Later, 0)));
 
         Assert.True(plan.Any(step => step.StartsWith("SEARCH ", StringComparison.Ordinal) && step.Contains("IX_AuditLog_Time (Time<?)", StringComparison.Ordinal)), string.Join(" | ", plan));
         Assert.DoesNotContain(plan, step => step.StartsWith("SCAN ", StringComparison.Ordinal));
@@ -274,9 +277,9 @@ public sealed class AuditTests
     {
         using var factory = new HomePortFactory();
         await SaveRetentionAsync(factory, 30);
-        await SeedAsync(factory, [.. Enumerable.Range(0, AuditRetention.BatchSize * 2 + 500).Select(_ => Entry(-31, null, null, "test.old")), Entry(-29, null, null, "test.recent")]);
+        await SeedAsync(factory, [.. Enumerable.Range(0, AuditRetention.BatchSize * 2 + 500).Select(_ => Old(-31, "test.old")), Old(-29, "test.recent")]);
 
-        var deleted = await factory.QueryAsync(db => AuditRetention.PruneAsync(db, new FixedClock(Now), Now, Cancel));
+        var deleted = await factory.QueryAsync(db => AuditRetention.PruneAsync(db, new FixedClock(Later), Later, Cancel));
 
         Assert.Equal(AuditRetention.BatchSize * 2 + 500, deleted);
         var left = await factory.QueryAsync(db => db.AuditLog.OrderBy(a => a.Id).ToListAsync(Cancel));
@@ -284,8 +287,8 @@ public sealed class AuditTests
         Assert.Equal(["1000 entry(ies) older than 30 day(s)", "1000 entry(ies) older than 30 day(s)", "500 entry(ies) older than 30 day(s)"], left.Skip(1).Select(a => a.Detail));
 
         // The 29-day-old entry goes once it passes 30 days.
-        Assert.Equal(0, await factory.QueryAsync(db => AuditRetention.PruneAsync(db, new FixedClock(Now.AddHours(12)), Now.AddHours(12), Cancel)));
-        Assert.Equal(1, await factory.QueryAsync(db => AuditRetention.PruneAsync(db, new FixedClock(Now.AddDays(2)), Now.AddDays(2), Cancel)));
+        Assert.Equal(0, await factory.QueryAsync(db => AuditRetention.PruneAsync(db, new FixedClock(Later.AddHours(12)), Later.AddHours(12), Cancel)));
+        Assert.Equal(1, await factory.QueryAsync(db => AuditRetention.PruneAsync(db, new FixedClock(Later.AddDays(2)), Later.AddDays(2), Cancel)));
     }
 
     [Fact]
@@ -293,7 +296,7 @@ public sealed class AuditTests
     {
         using var factory = new HomePortFactory();
         await SaveRetentionAsync(factory, 30);
-        await SeedAsync(factory, [.. Enumerable.Range(0, AuditRetention.BatchSize * 2 + 500).Select(_ => Entry(-31, null, null, "test.old"))]);
+        await SeedAsync(factory, [.. Enumerable.Range(0, AuditRetention.BatchSize * 2 + 500).Select(_ => Old(-31, "test.old"))]);
         using var stop = new CancellationTokenSource();
         var options = new DbContextOptionsBuilder<HomePortDb>()
             .UseSqlite($"Data Source={factory.DatabasePath};Pooling=False")
@@ -302,7 +305,7 @@ public sealed class AuditTests
 
         await using (var db = new HomePortDb(options))
         {
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => AuditRetention.PruneAsync(db, new FixedClock(Now), Now, stop.Token));
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => AuditRetention.PruneAsync(db, new FixedClock(Later), Later, stop.Token));
         }
 
         var left = await factory.QueryAsync(db => db.AuditLog.ToListAsync(Cancel));
@@ -320,12 +323,12 @@ public sealed class AuditTests
     public async Task Pruning_keeps_365_days_by_default_and_everything_at_zero()
     {
         using var factory = new HomePortFactory();
-        await SeedAsync(factory, Entry(-366, null, null, "test.year"), Entry(-364, null, null, "test.kept"));
+        await SeedAsync(factory, Old(-366, "test.year"), Old(-364, "test.kept"));
 
-        Assert.Equal(1, await factory.QueryAsync(db => AuditRetention.PruneAsync(db, new FixedClock(Now), Now, Cancel)));
+        Assert.Equal(1, await factory.QueryAsync(db => AuditRetention.PruneAsync(db, new FixedClock(Later), Later, Cancel)));
 
         await SaveRetentionAsync(factory, 0);
-        Assert.Equal(0, await factory.QueryAsync(db => AuditRetention.PruneAsync(db, new FixedClock(Now.AddYears(5)), Now.AddYears(5), Cancel)));
+        Assert.Equal(0, await factory.QueryAsync(db => AuditRetention.PruneAsync(db, new FixedClock(Later.AddYears(5)), Later.AddYears(5), Cancel)));
     }
 
     [Fact]
@@ -487,6 +490,8 @@ public sealed class AuditTests
 
     private static AuditEntry Entry(double days, int? userId, string? username, string action, string? detail = null) =>
         new() { Time = Now.AddDays(days), UserId = userId, Username = username, Action = action, Detail = detail };
+
+    private static AuditEntry Old(double days, string action) => new() { Time = Later.AddDays(days), Action = action };
 
     private static DateOnly Day(int days) => DateOnly.FromDateTime(Now.AddDays(days));
 

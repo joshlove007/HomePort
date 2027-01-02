@@ -109,6 +109,48 @@ internal sealed class FakeIdp : HttpMessageHandler
     /// <summary>The discovery document never answers.</summary>
     public bool DiscoveryHangs { get; set; }
 
+    /// <summary>
+    /// From now on no discovery document is answered before this many were asked for. Who gives up on the first and asks the next
+    /// one then gets all of them in the end, because giving up doesn't end a request: <see cref="DiscoveryApart"/> shows that.
+    /// With <paramref name="hold"/>, they aren't answered before that has ended either.
+    /// </summary>
+    public void AnswerDiscoveryTogether(int requests, Task? hold = null) => _together = new(requests, hold ?? Task.CompletedTask);
+
+    /// <summary>How long after the first of them the last one was asked for, or null when they weren't all.</summary>
+    public TimeSpan? DiscoveryApart => _together is { All.Task.IsCompletedSuccessfully: true } together ? together.All.Task.Result : null;
+
+    private Together? _together;
+
+    private sealed class Together(int requests, Task hold)
+    {
+        public Task Hold => hold;
+
+        private readonly Lock _lock = new();
+        private int _asked;
+        private long _first;
+
+        public TaskCompletionSource<TimeSpan> All { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task<TimeSpan> AskedAsync(CancellationToken cancellationToken)
+        {
+            lock (_lock)
+            {
+                _asked++;
+                if (_asked == 1)
+                {
+                    _first = System.Diagnostics.Stopwatch.GetTimestamp();
+                }
+
+                if (_asked == requests)
+                {
+                    All.TrySetResult(System.Diagnostics.Stopwatch.GetElapsedTime(_first));
+                }
+            }
+
+            return All.Task.WaitAsync(cancellationToken);
+        }
+    }
+
     /// <summary>How often a discovery document was asked for.</summary>
     public int DiscoveryRequests => _discoveryRequests;
 
@@ -175,6 +217,12 @@ internal sealed class FakeIdp : HttpMessageHandler
         if (url.AbsolutePath.EndsWith("/.well-known/openid-configuration", StringComparison.Ordinal))
         {
             Interlocked.Increment(ref _discoveryRequests);
+            if (_together is { } together)
+            {
+                await together.AskedAsync(cancellationToken);
+                await together.Hold.WaitAsync(cancellationToken);
+            }
+
             if (DiscoveryHangs)
             {
                 await Task.Delay(Timeout.Infinite, cancellationToken);
