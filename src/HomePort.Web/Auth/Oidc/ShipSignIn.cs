@@ -111,7 +111,7 @@ internal static class ShipSignIn
 
     /// <summary>As below, or one that Connect SHIP set up for the SHIP it still points at.</summary>
     internal static bool PointsAtShip(OidcProviderSettings provider, string? discoveryUrl, IEnumerable<string> addresses) =>
-        (provider.ConnectedShip is { } ship && Origin(discoveryUrl) == ship) || PointsAtShip(provider.Name, discoveryUrl, addresses);
+        (provider.ConnectedShip is { } ship && PointsAtShip(string.Empty, discoveryUrl, [ship])) || PointsAtShip(provider.Name, discoveryUrl, addresses);
 
     /// <summary>
     /// A provider that's called SHIP, or whose discovery document is where SHIP serves it on one of SHIP's addresses (the
