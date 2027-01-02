@@ -76,7 +76,10 @@ internal sealed class ShipConnectAttempt
 
     public required DateTime Created { get; init; }
 
-    public required string TabName { get; init; }
+    public required string TabName { get; set; }
+
+    /// <summary>SHIP had a docked tab when this began, which is being approved again.</summary>
+    public bool WasDocked { get; init; }
 
     /// <summary>Whether this asks for sign-in at all, or only docks.</summary>
     public required bool AsksSignIn { get; init; }

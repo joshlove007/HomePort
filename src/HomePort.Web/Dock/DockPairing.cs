@@ -67,6 +67,9 @@ internal sealed class DockPairing(TimeProvider time)
         public PendingDock Pending => pending;
 
         public DockTurn Turn { get; set; } = DockTurn.Open;
+
+        /// <summary>The app's answer came in time (<see cref="Answered"/>).</summary>
+        public bool Answered { get; set; }
     }
 
     /// <summary>Stores a pairing for <paramref name="admin"/> and returns its <c>state</c>.</summary>
@@ -113,6 +116,29 @@ internal sealed class DockPairing(TimeProvider time)
             }
 
             return (turn, entry.Pending);
+        }
+    }
+
+    /// <summary>
+    /// The app's answer is here, and what has to come before docking may take a while: from now on only <see cref="KeptFor"/>
+    /// counts. False when it came too late.
+    /// </summary>
+    public bool Answered(string? state, CurrentUser caller)
+    {
+        if (Find(state, caller) is not { } entry)
+        {
+            return true;
+        }
+
+        lock (entry)
+        {
+            if (TurnOf(entry) == DockTurn.Over)
+            {
+                return false;
+            }
+
+            entry.Answered = true;
+            return true;
         }
     }
 
@@ -249,7 +275,7 @@ internal sealed class DockPairing(TimeProvider time)
         }
     }
 
-    private DockTurn TurnOf(Entry entry) => entry.Turn == DockTurn.Open && Now - entry.Pending.Created > Lifetime ? DockTurn.Over : entry.Turn;
+    private DockTurn TurnOf(Entry entry) => entry.Turn == DockTurn.Open && !entry.Answered && Now - entry.Pending.Created > Lifetime ? DockTurn.Over : entry.Turn;
 
     private DateTime Now => time.GetUtcNow().UtcDateTime;
 

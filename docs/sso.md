@@ -187,9 +187,17 @@ It needs https on both sides, two names under one domain of your own (`home.exam
 HomePort open at its public address. HomePort connects to one SHIP at a time. Nobody becomes an Admin or Co-Admin by
 connecting: group mappings that would do that are held back. HomePort shows each one with the people in the group, on the
 result page, under Groups and on the SHIP and single sign-on pages, and it counts only once you tick it and choose **Allow**.
-Changing the mapping or saving the provider doesn't let it go. Until then it's as if
-the mapping wasn't there, except that whoever is an Admin or Co-Admin already stays one. HomePort needs SHIP's people for that list, so connect with **People and groups**. Your
-other ways to sign in stay as they are.
+Changing the mapping or saving the provider doesn't let it go. Until then it gives nobody its level, and whoever is an
+Admin or Co-Admin already stays what they are. HomePort needs SHIP's people for that list, so connect with **People and
+groups**. Your other ways to sign in stay as they are.
+
+For now every such mapping stays held back, and the page says why: SHIP's list has each group's name, but not the text it
+sends for the group at sign-in, which can also be the group's path in the directory. HomePort doesn't guess who is meant. A
+later SHIP will say it. Until then, give people their level under Users, or take people from SHIP and choose the group
+there. It also stays held back when HomePort reads groups from another claim than `groups`.
+
+A held-back mapping belongs to the SHIP you connected. When you point the provider at another address or client, HomePort
+asks, with the groups' names, whether they may make people Admins there. They count only after you say yes.
 
 The approval holds for 2 minutes and works once. HomePort's server must be able to open SHIP's address. When SHIP's
 answer names another SHIP, or SHIP says the approval was used before, HomePort saves nothing and raises a security alert.

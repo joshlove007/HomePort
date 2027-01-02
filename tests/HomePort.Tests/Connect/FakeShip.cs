@@ -46,6 +46,8 @@ internal sealed class FakeShip : HttpMessageHandler, IAsyncDisposable
     /// <summary>Breaks the connection after SHIP did its work.</summary>
     public bool LoseAnswer { get; set; }
 
+    public string ContentType { get; set; } = "application/json";
+
     /// <summary>Changes a good answer.</summary>
     public Action<Dictionary<string, object?>>? Change { get; set; }
 
@@ -154,9 +156,15 @@ internal sealed class FakeShip : HttpMessageHandler, IAsyncDisposable
             await during();
         }
 
-        return LoseAnswer
-            ? throw new HttpRequestException("The connection broke.")
-            : new(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(answer), Encoding.UTF8, "application/json") };
+        if (LoseAnswer)
+        {
+            throw new HttpRequestException("The connection broke.");
+        }
+
+        var content = new StringContent(JsonSerializer.Serialize(answer), Encoding.UTF8);
+        content.Headers.Remove("Content-Type");
+        content.Headers.TryAddWithoutValidation("Content-Type", ContentType);
+        return new(HttpStatusCode.OK) { Content = content };
     }
 
     public async ValueTask DisposeAsync()

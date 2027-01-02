@@ -30,14 +30,17 @@ internal static class OidcAdminRights
     public static async Task<string?> QuestionAsync(
         HomePortDb db, SettingsStore store, Func<OidcConfig, OidcConfig> change, CancellationToken cancellationToken, bool whileFollowing = false)
     {
-        // While HomePort follows SHIP, SHIP's groups decide and none of this counts until that stops.
-        if (!whileFollowing && await ShipMode.IsOnAsync(db, cancellationToken))
+        var before = await OidcConfig.LoadAsync(store, cancellationToken);
+        var after = change(before);
+        // While HomePort follows SHIP, SHIP's groups decide and none of this counts until that stops. A mapping that waits is only
+        // let go by an answer, so that's asked now too.
+        if (!whileFollowing && await ShipMode.IsOnAsync(db, cancellationToken) &&
+            OidcPresets.All.All(p => before.GetProvider(p.Id).HeldGroups is not { Count: > 0 } held || held.All(after.GetProvider(p.Id).Holds)))
         {
             return null;
         }
 
-        var before = await OidcConfig.LoadAsync(store, cancellationToken);
-        return Question(before, change(before), await db.Groups.AsNoTracking().ToListAsync(cancellationToken));
+        return Question(before, after, await db.Groups.AsNoTracking().ToListAsync(cancellationToken));
     }
 
     /// <summary>
@@ -270,11 +273,18 @@ internal static class OidcAdminRights
     public static OidcProviderSettings AsSaved(OidcPreset preset, OidcProviderSettings stored, OidcProviderSettings form)
     {
         var saved = FormSnapshot.Copy(form);
-        saved.HeldGroups = stored.HeldGroups;
+        (saved.HeldGroups, saved.HeldFor) = LetGo(preset, stored, form).Count > 0 ? ([], null) : (stored.HeldGroups, stored.HeldFor);
         saved.SecretConnected = stored.SecretConnected;
         ForgetTrust(preset, stored, saved, default);
         return saved;
     }
+
+    /// <summary>
+    /// The groups <paramref name="stored"/> holds back that saving <paramref name="next"/> would let go: they were held for a SHIP
+    /// that <paramref name="next"/> doesn't point at. Only once an Admin said yes to the question, which names those that give rights.
+    /// </summary>
+    public static IReadOnlyList<string> LetGo(OidcPreset preset, OidcProviderSettings stored, OidcProviderSettings next) =>
+        stored is { HeldGroups: { Count: > 0 } held, HeldFor: { } from } && from != TargetText(preset, next) ? held : [];
 
     /// <summary>The names from <see cref="ForgetTrust"/> as a list in a sentence.</summary>
     public static string Listed(IReadOnlyList<string> off) => Join([.. off], "and");

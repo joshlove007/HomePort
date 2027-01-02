@@ -76,6 +76,7 @@ internal sealed partial class ShipSync : IDisposable
     {
         services.AddSingleton<ShipSync>();
         services.AddSingleton<ShipRoles>();
+        services.AddSingleton<Oidc.ShipClaimValues>();
         services.AddHostedService<ShipSyncWorker>();
     }
 

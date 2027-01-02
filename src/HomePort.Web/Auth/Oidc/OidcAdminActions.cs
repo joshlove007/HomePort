@@ -147,9 +147,10 @@ internal static class OidcAdminActions
     /// </summary>
     /// <param name="loaded">What the caller's form started from, when that may be older than what's saved now.</param>
     /// <param name="forgotten">Hears what was switched off with a new address, tenant or client (<see cref="OidcAdminRights.ForgetTrust"/>), if anything.</param>
+    /// <param name="agreed">As the other overload takes it.</param>
     public static async Task<string?> SaveProviderAsync(
         IServiceScopeFactory scopes, CurrentUser caller, string providerId, OidcProviderSettings submitted, string? secret, Confirmation confirmation,
-        CancellationToken cancellationToken, Action<IReadOnlyList<string>>? forgotten = null, OidcProviderSettings? loaded = null)
+        CancellationToken cancellationToken, Action<IReadOnlyList<string>>? forgotten = null, OidcProviderSettings? loaded = null, IReadOnlyList<string>? agreed = null)
     {
         IReadOnlyList<string> off = [];
         var error = await InScopeAsync(scopes, async (db, services) => await KeepingAWayInAsync(db, services, await FileOfAsync(db, services, caller, providerId, submitted, cancellationToken), async () =>
@@ -159,7 +160,7 @@ internal static class OidcAdminActions
                 return AdminOnly;
             }
 
-            return (await SaveProviderAsync(AdminCall.ForPage(services, caller), providerId, submitted, secret, confirmation, cancellationToken, loaded, names => off = names))?.Message;
+            return (await SaveProviderAsync(AdminCall.ForPage(services, caller), providerId, submitted, secret, confirmation, cancellationToken, loaded, names => off = names, agreed: agreed))?.Message;
         }, cancellationToken));
         // Only now it's sure: the last-way-in check may still have taken the save back.
         if (error is null)
@@ -178,9 +179,10 @@ internal static class OidcAdminActions
     /// <param name="forgotten">Hears what this save switches off. It's only sure once the caller's transaction is committed.</param>
     /// <param name="hold">Mapped groups to hold back from now on, besides those held already (<see cref="OidcProviderSettings.HeldGroups"/>).</param>
     /// <param name="connected"><paramref name="secret"/> is one Connect SHIP got (<see cref="OidcProviderSettings.SecretConnected"/>).</param>
+    /// <param name="agreed">The held groups (<see cref="OidcAdminRights.LetGo"/>) the Admin was asked about and said yes to; null when nothing was asked. Without it none that makes an Admin or Co-Admin goes.</param>
     public static async Task<AdminError?> SaveProviderAsync(
         AdminCall call, string providerId, OidcProviderSettings submitted, string? secret, Confirmation? confirmation, CancellationToken cancellationToken,
-        OidcProviderSettings? loaded = null, Action<IReadOnlyList<string>>? forgotten = null, IReadOnlyList<string>? hold = null, bool connected = false)
+        OidcProviderSettings? loaded = null, Action<IReadOnlyList<string>>? forgotten = null, IReadOnlyList<string>? hold = null, IReadOnlyList<string>? agreed = null, bool connected = false)
     {
         if (!KnownClientAuth(providerId, submitted.ClientAuth))
         {
@@ -239,7 +241,27 @@ internal static class OidcAdminActions
         submitted = FormSnapshot.Copy(submitted);
         // The form doesn't say what's held: one from before a connect would let it all go. A name stays held without its
         // mapping too, so taking the mapping away and adding it again isn't a way around HeldMappings.
-        submitted.HeldGroups = [.. (stored.HeldGroups ?? []).Concat(hold ?? []).Distinct(StringComparer.OrdinalIgnoreCase)];
+        // Pointed at something else than the SHIP they were held for, the yes to the ordinary question lets them go. Without a
+        // question they only go when none of them makes an Admin or Co-Admin: the question comes with the change that would.
+        var preset = OidcPresets.Find(providerId)!;
+        var letGo = hold is null ? OidcAdminRights.LetGo(preset, stored, submitted) : [];
+        if (letGo.Count > 0)
+        {
+            var rights = OidcAdminRights.AdminMappings((await OidcConfig.LoadAsync(store, cancellationToken)).With(providerId, submitted), providerId,
+                await call.Db.Groups.AsNoTracking().ToListAsync(cancellationToken)).Select(m => m.Group);
+            if (letGo.Intersect(rights, StringComparer.OrdinalIgnoreCase).Except(agreed ?? [], StringComparer.OrdinalIgnoreCase).Any())
+            {
+                if (agreed is not null)
+                {
+                    return new(StatusCodes.Status409Conflict, HeldChanged);
+                }
+
+                letGo = [];
+            }
+        }
+
+        submitted.HeldGroups = letGo.Count > 0 ? [] : [.. (stored.HeldGroups ?? []).Concat(hold ?? []).Distinct(StringComparer.OrdinalIgnoreCase)];
+        submitted.HeldFor = submitted.HeldGroups.Count == 0 ? null : hold is null ? stored.HeldFor : OidcAdminRights.TargetText(preset, submitted);
         // Nor does it say where the secret came from. Another client or address forgets it in ForgetTrust.
         submitted.SecretConnected = submitted.ClientSecretFile == stored.ClientSecretFile && submitted.IsPublicClient == stored.IsPublicClient ? stored.SecretConnected : null;
         var off = OidcAdminRights.ForgetTrust(OidcPresets.Find(providerId)!, stored, submitted,
@@ -271,6 +293,11 @@ internal static class OidcAdminActions
         AdminAudit.Add(call.Db, call.Caller, call.Time, ProviderAction, $"{providerId} settings saved" + (secretChanged ? ", with a new client secret" : string.Empty) +
             CredentialBindings.AuditWords(section, stored, submitted) +
             (off.Count > 0 ? "; switched off with it: " + OidcAdminRights.Listed(off) : string.Empty));
+        if (letGo.Count > 0)
+        {
+            AdminAudit.Add(call.Db, call.Caller, call.Time, AdminGroupsAction, $"{providerId}: group mappings that waited count with the new address or client: {string.Join(", ", letGo)}");
+        }
+
         if (submitted.LinkAdmins && !stored.LinkAdmins)
         {
             AdminAudit.Add(call.Db, call.Caller, call.Time, LinkAdminsAction, $"{providerId} may link admin accounts automatically");
@@ -280,6 +307,8 @@ internal static class OidcAdminActions
         forgotten?.Invoke(off);
         return null;
     }
+
+    public const string HeldChanged = "Group mappings that wait for an Admin changed meanwhile, so nothing was saved. Save again to see what this would do.";
 
     private static AdminError Invalid(string message) => new(StatusCodes.Status422UnprocessableEntity, message);
 

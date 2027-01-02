@@ -23,17 +23,17 @@ internal readonly record struct MappedLevel(int? Group, int? WithHeld = null)
     }
 
     /// <summary>
-    /// The group for an account that's in <paramref name="current"/> now, or null to leave it there. The hold only keeps people
-    /// from becoming an Admin or Co-Admin: whoever is one already doesn't lose that by it.
+    /// The group for an account that's in <paramref name="current"/> now, or null to leave it there. A waiting mapping changes
+    /// nobody, up or down: who is an Admin or Co-Admin stays what they are, and nobody else gets less because another mapping
+    /// decides for now.
     /// </summary>
     public int? For(int current)
     {
-        if (WithHeld is not { } full || !GroupLevels.Allows(current, GroupLevels.CoAdmin))
+        if (WithHeld is null)
         {
             return Group;
         }
 
-        // Better without the waiting ones too, or less even with them: that has nothing to do with the hold.
-        return Group < current ? Group : full > current ? full : null;
+        return !GroupLevels.Allows(current, GroupLevels.CoAdmin) && Group < current ? Group : null;
     }
 }

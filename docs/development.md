@@ -1233,7 +1233,12 @@ an ordinary Dock pairing, and one call from server to server for the sign-in reg
   registration and takes it back. After that, whatever fails says so with `ShipConnectAttempt.OldSecret`.
 - Group mappings that would make Admins or Co-Admins go into the provider's `heldGroups` and count for nothing until an
   Admin allows each (`Auth/Oidc/HeldMappings`). Sign-in applies that to whatever groups SHIP
-  sends, asked for or not, and neither saving the provider nor removing the mapping lets one go.
+  sends, asked for or not, and neither saving the provider nor removing the mapping lets one go. While one matches somebody,
+  sign-in lowers nobody and makes no change to an Admin or Co-Admin (`MappedLevel`). `heldFor` is the address and client they
+  were held for. At any other, the ordinary question about Admin rights names them, and its yes lets them go.
+- `Auth/Oidc/ShipClaimValues` is the only place that says which texts SHIP's `groups` claim sends for a group of its feed.
+  The feed doesn't have them yet, so it answers null and nothing can be allowed. Never compare names instead.
+  The list of people uses the same matching as sign-in (`GroupMapper.Find`).
 - `ConnectedSecrets` audits once, which alerts, when SHIP answers `invalid_client` to a secret Connect got: at a sign-in
   (`OidcFlow.AskAsync`) or a people read (`ShipFeed`). `OidcProviderSettings.SecretConnected` says it's Connect's: the time
   the stored secret was written, so any later write of the secret makes it somebody's own. What was told is in the settings section

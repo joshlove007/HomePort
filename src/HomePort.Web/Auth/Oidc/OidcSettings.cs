@@ -90,6 +90,12 @@ internal sealed class OidcProviderSettings
     /// </summary>
     public List<string>? HeldGroups { get; set; } = [];
 
+    /// <summary>
+    /// HomePort's own: the address and client <see cref="HeldGroups"/> were held for (<see cref="OidcAdminRights.TargetText"/>).
+    /// At any other, the ordinary question about Admin rights decides, and its yes lets them go (<see cref="OidcAdminRights.LetGo"/>).
+    /// </summary>
+    public string? HeldFor { get; set; }
+
     /// <summary><see cref="UpdateGlobal"/>, <see cref="UpdateOn"/> or <see cref="UpdateOff"/>.</summary>
     public string UpdateGroupsOnLogin { get; set; } = UpdateGlobal;
 
