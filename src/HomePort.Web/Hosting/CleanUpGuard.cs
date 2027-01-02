@@ -6,7 +6,8 @@ namespace HomePort.Web.Hosting;
 /// Asked before anything is deleted for its age (audit and Logbook entries, chat messages, HealthChecks results, sent alerts), because a server whose clock is wrong (often
 /// just after it starts) would take new ones for old, and deleting can't be undone. It keeps the time it was last asked, and
 /// compares how far the clock went since with the time HomePort was really running, by a timer that setting the clock doesn't
-/// move. When the differences together come to more than <see cref="MaxGap"/>, either way, nothing is deleted until HomePort
+/// move. It adds the differences up, and when the clock is more than <see cref="MaxGap"/> ahead of the furthest back it has been
+/// (so a step back never hides the steps ahead after it), or as much behind the furthest ahead, nothing is deleted until HomePort
 /// has run for <see cref="Wait"/>, over several starts if need be. A server
 /// that was really off for a week only cleans up a day later. One that's never on for that long
 /// cleans up as of an earlier start: a clock that only went on since then was right enough.
@@ -51,9 +52,13 @@ internal sealed partial class CleanUpGuard(IServiceScopeFactory scopes, TimeProv
             if (state.Looked is { } before)
             {
                 state.Gap += now - before - ran;
+                state.Lowest = state.Gap < state.Lowest ? state.Gap : state.Lowest;
+                state.Highest = state.Gap > state.Highest ? state.Gap : state.Highest;
                 state.Ran += ran;
             }
 
+            // How far ahead of an entry's time the clock can be now, and how far behind.
+            var (ahead, behind) = (state.Gap - state.Lowest, state.Highest - state.Gap);
             if (state is { CountFrom: not null, SinceStart: false })
             {
                 // Saved before the guard kept how a wait began, so it can come from a clock that jumped: the wait begins again.
@@ -64,16 +69,15 @@ internal sealed partial class CleanUpGuard(IServiceScopeFactory scopes, TimeProv
                 // Never asked before: nothing to compare the clock with yet.
                 StartWait(null, first);
             }
-            else if (first && state.SinceStart && state.Gap > MaxGap && state.WaitingSince is { } start && looked - start >= -ClockAhead.Slack)
+            else if (first && state.SinceStart && ahead > MaxGap && state.WaitingSince is { } start && looked - start >= -ClockAhead.Slack)
             {
                 // Off for days in all before the wait was over, and the clock only went on since it began.
                 StartWait(start, true);
             }
-            else if (state.Gap.Duration() > MaxGap)
+            else if (ahead > MaxGap || behind > MaxGap)
             {
-                var gap = state.Gap;
                 StartWait(null, first);
-                LogWaiting(logger, looked, now, Math.Round(gap.TotalDays, 1));
+                LogWaiting(logger, looked, now, Math.Round((ahead > MaxGap ? ahead : -behind).TotalDays, 1));
             }
             // A little early counts: the callers' day can be a moment shorter than the clock's.
             else if (state.WaitingSince is not null && state.Ran >= Wait - ClockAhead.Slack)
@@ -88,7 +92,8 @@ internal sealed partial class CleanUpGuard(IServiceScopeFactory scopes, TimeProv
             return state.WaitingSince is null ? now : state.CountFrom;
 
             void StartWait(DateTime? countFrom, bool sinceStart) =>
-                (state.CountFrom, state.WaitingSince, state.SinceStart, state.Gap, state.Ran) = (countFrom, now, sinceStart, TimeSpan.Zero, TimeSpan.Zero);
+                (state.CountFrom, state.WaitingSince, state.SinceStart, state.Gap, state.Lowest, state.Highest, state.Ran) =
+                (countFrom, now, sinceStart, TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero);
         }
         finally
         {
@@ -118,6 +123,12 @@ internal sealed class CleanUpClock
 
     /// <summary>How much further the clock went than HomePort ran, since the last wait began: off, asleep, or the clock was set.</summary>
     public TimeSpan Gap { get; set; }
+
+    /// <summary>The least <see cref="Gap"/> has been since then: entries from that time have the earliest times.</summary>
+    public TimeSpan Lowest { get; set; }
+
+    /// <summary>The most it has been since then.</summary>
+    public TimeSpan Highest { get; set; }
 
     /// <summary>How long HomePort ran since the last wait began, as far as it was asked.</summary>
     public TimeSpan Ran { get; set; }

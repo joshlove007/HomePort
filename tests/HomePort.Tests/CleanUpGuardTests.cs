@@ -291,6 +291,101 @@ public sealed class CleanUpGuardTests : IDisposable
         Assert.NotNull(await LookAsync(14.5));
     }
 
+    [Theory]
+    [InlineData(-1.5, 3.0)]
+    [InlineData(-1.5, 1.9, 1.5)]
+    [InlineData(-1.0, -0.9, 1.5, 1.5)]
+    public async Task A_step_back_does_not_hide_the_steps_ahead_after_it(params double[] jumps)
+    {
+        await TrustedAsync();
+        Assert.NotNull(await JumpAsync(jumps[0]));
+        foreach (var jump in jumps[1..^1])
+        {
+            _clock.Run(TimeSpan.FromDays(1));
+            Assert.NotNull(await JumpAsync(jump));
+        }
+
+        _clock.Run(TimeSpan.FromDays(1));
+        Assert.Null(await JumpAsync(jumps[^1]));
+    }
+
+    [Fact]
+    public async Task A_clock_that_is_put_right_again_and_again_never_waits()
+    {
+        await TrustedAsync();
+        for (var i = 0; i < 30; i++)
+        {
+            _clock.Run(TimeSpan.FromHours(20));
+            Assert.NotNull(await JumpAsync(i % 2 == 0 ? -1.5 : 1.5));
+        }
+
+        Assert.Empty(_log.Written);
+    }
+
+    // Whatever the clock does, an entry only goes more than two days early after a refusal and a day of running with a clock
+    // that kept to within two days. By a start from before (two wrong starts), none made since that start goes at all.
+    [Fact]
+    public async Task No_order_of_jumps_makes_an_entry_go_more_than_two_days_early()
+    {
+        var most = CleanUpGuard.MaxGap + TimeSpan.FromMinutes(5);
+        var (deleting, waiting) = (0, 0);
+        for (var seed = 0; seed < 40; seed++)
+        {
+            var random = new Random(seed);
+            await SavedAsync(new { });
+            _guard.Dispose();
+            _clock.Now = Start;
+            _guard = Started();
+            var (ran, off, refused) = (TimeSpan.Zero, TimeSpan.Zero, -1);
+            // One entry per look, made right after it: when by the clock, how wrong that was, and how long HomePort had run.
+            var made = new List<(DateTime Stamp, TimeSpan Off, TimeSpan Ran)>();
+            for (var look = 0; look < 50; look++)
+            {
+                if (random.Next(8) == 0)
+                {
+                    _guard.Dispose();
+                    _guard = Started();
+                }
+
+                var time = TimeSpan.FromDays(random.Next(4) == 0 ? random.NextDouble() : 1);
+                var jump = TimeSpan.FromDays(random.Next(3) == 0 ? 0 : (random.NextDouble() * (random.Next(4) == 0 ? 8 : 4)) - (random.Next(4) == 0 ? 4 : 2));
+                _clock.Run(time);
+                (ran, off) = (ran + time, off + jump);
+                var from = await JumpAsync(jump.TotalDays);
+                if (from is null)
+                {
+                    (refused, waiting) = (look, waiting + 1);
+                }
+                else if (from == _clock.Now)
+                {
+                    deleting++;
+                    for (var i = 0; i < made.Count; i++)
+                    {
+                        // Back to where it had run for a day: how low the clock was since.
+                        var since = made.FindLastIndex(entry => ran - entry.Ran >= CleanUpGuard.Wait - TimeSpan.FromMinutes(5));
+                        var waited = i < refused && since >= i && made[since..].TrueForAll(entry => off - entry.Off <= most);
+                        Assert.True(off - made[i].Off <= most || waited, $"Seed {seed}, look {look}: the entry of look {i} is {(off - made[i].Off).TotalDays:0.0} days early");
+                    }
+                }
+                else
+                {
+                    Assert.All(made.Where(entry => entry.Stamp >= from), entry => Assert.True(from - entry.Stamp <= most));
+                    Assert.Contains(made, entry => entry.Stamp == from);
+                }
+
+                made.Add((_clock.Now, off, ran));
+            }
+        }
+
+        Assert.True(deleting > 200 && waiting > 200, $"{deleting} looks deleted and {waiting} waited");
+    }
+
+    private Task<DateTime?> JumpAsync(double days)
+    {
+        _clock.Now += TimeSpan.FromDays(days);
+        return CleanUpAsync();
+    }
+
     [Fact]
     public async Task What_was_missing_before_a_wait_was_over_still_counts_after_it()
     {
