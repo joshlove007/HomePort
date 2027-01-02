@@ -3,12 +3,19 @@
 
 @* Instead of the form, while what's stored can't be read (ReadableWhenDamaged): says so, and starts again from what's left. *@
 <MudAlert Severity="Severity.Warning" Class="mb-4" id="@($"hp-unreadable-{Section.Replace('.', '-')}")">
+    @if (ChildContent is not null)
+    {
+        @ChildContent
+    }
+    else
+    {
     <p>
         The saved settings for @Name can't be read, so it's off.@(Settings.Lost is { Count: > 0 } ? $" {HomePort.Web.Admin.SettingsRepair.Names(Settings)}" : null)
         Restore a backup from before, or set it up again: that keeps what can still be read and starts with strict choices for the
         rest. A saved key or password isn't sent to an address that can't be read. You type it again
         with the address, also when only the certificate options can't be read.
     </p>
+    }
     @if (Caller.GroupId == GroupLevels.Admin)
     {
         <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mt-2" OnClick="SetUpAsync" Disabled="_busy">Set it up again</MudButton>
@@ -29,6 +36,10 @@
 
     [Parameter, EditorRequired]
     public TSettings Settings { get; set; } = default!;
+
+    /// <summary>What to say instead, for settings that aren't about an address and a password.</summary>
+    [Parameter]
+    public RenderFragment? ChildContent { get; set; }
 
     /// <summary>What the box that asks to confirm it's you says about it.</summary>
     [Parameter, EditorRequired]

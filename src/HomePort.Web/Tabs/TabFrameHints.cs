@@ -22,9 +22,21 @@ public sealed class TabFrameHints
     /// <summary>Tab id to the hash of the portal origin and address found blocked.</summary>
     public Dictionary<int, string> Blocked { get; set; } = [];
 
-    /// <summary>For the portal: read once per page, then ask <see cref="IsBlocked"/> per tab.</summary>
-    public static Task<TabFrameHints> LoadAsync(SettingsStore settings, CancellationToken cancellationToken) =>
-        settings.GetAsync<TabFrameHints>(Section, cancellationToken);
+    /// <summary>
+    /// For the portal: read once per page, then ask <see cref="IsBlocked"/> per tab. Hints that can't be read are none: they're only
+    /// what the last checks found, and the next one starts them again.
+    /// </summary>
+    public static async Task<TabFrameHints> LoadAsync(SettingsStore settings, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await settings.GetCheckedAsync<TabFrameHints>(Section, cancellationToken);
+        }
+        catch (Exception exception) when (exception is System.Text.Json.JsonException or InvalidOperationException)
+        {
+            return new TabFrameHints();
+        }
+    }
 
     /// <summary>The tab's current address was checked for a portal on <paramref name="portal"/> and can't be framed there.</summary>
     public bool IsBlocked(Tab tab, Uri portal) => Blocked.TryGetValue(tab.Id, out var hash) && hash == Hash(portal, tab.Url);

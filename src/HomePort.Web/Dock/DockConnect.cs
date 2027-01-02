@@ -353,6 +353,11 @@ internal static class DockConnect
             return AdminsOnly;
         }
 
+        if ((await DockApps.LoadAsync(services.GetRequiredService<SettingsStore>(), cancellationToken)).Damaged)
+        {
+            return new AdminError(StatusCodes.Status409Conflict, DockApps.CantBeRead);
+        }
+
         await DockApps.UpdateAsync(db, services.GetRequiredService<SettingsStore>(), apps =>
         {
             if (!apps.Apps.Remove(tabId, out var dock))

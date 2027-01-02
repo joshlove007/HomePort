@@ -216,6 +216,54 @@ public sealed class TrustedTokenTests(GateApiFixture fixture) : IClassFixture<Ga
         Assert.False(await Factory.QueryAsync(db => db.AuditLog.AnyAsync(a => a.Via == $"api:{id}" && a.Action == ApiTokenTrust.AppliedAction, Cancel)));
     }
 
+    /// <summary>While the docked apps can't be read, any tab may have a pairing an Admin granted.</summary>
+    [Fact]
+    public async Task A_tokens_change_to_a_tab_that_may_be_docked_needs_approval()
+    {
+        var (token, _) = await WiringTokenAsync(trusted: true);
+        var (app, name, tabId, before) = (Unique("maybe") + ".example.com", Unique("maybe"), 0, (string?)null);
+        await Factory.UpdateAsync(async db =>
+        {
+            var tab = new Tab { Name = name, Url = $"https://{app}/", Type = TabType.Iframe, Owner = ItemOwner.Rigging, Enabled = true, GroupId = GroupLevels.User };
+            db.Tabs.Add(tab);
+            await db.SaveChangesAsync(Cancel);
+            tabId = tab.Id;
+            before = await db.Settings.Where(s => s.Name == DockApps.Section).Select(s => s.Json).SingleOrDefaultAsync(Cancel);
+        });
+        await StoreAsync("""{"apps":7}""");
+        try
+        {
+            foreach (var body in new[] { $$"""{ "url": "https://{{app}}/other" }""", """{ "group": "Guest" }""", """{ "enabled": false }""" })
+            {
+                using var refused = await SendAsync(HttpMethod.Patch, $"/tabs/{tabId}", token, body);
+                Assert.Equal((body, "auth.high-risk"), (body, await CodeAsync(refused)));
+            }
+
+            using var deleted = await SendAsync(HttpMethod.Delete, $"/tabs/{tabId}", token);
+            Assert.Equal("auth.high-risk", await CodeAsync(deleted));
+            using var gate = await SendAsync(HttpMethod.Post, "/gate/import?preview=false", token, Import(Unique("new") + ".example.com", """ "mode": "open" """));
+            Assert.Equal("auth.high-risk", await CodeAsync(gate));
+
+            // What a pairing has nothing to do with is its own as before.
+            using var renamed = await SendAsync(HttpMethod.Patch, $"/tabs/{tabId}", token, $$"""{ "name": "{{name}}-2" }""");
+            Assert.Equal(HttpStatusCode.OK, renamed.StatusCode);
+        }
+        finally
+        {
+            await StoreAsync(before);
+        }
+
+        Task StoreAsync(string? json) => Factory.UpdateAsync(async db =>
+        {
+            await db.Settings.Where(s => s.Name == DockApps.Section).ExecuteDeleteAsync(Cancel);
+            if (json is not null)
+            {
+                db.Settings.Add(new SettingsSection { Name = DockApps.Section, Json = json, Updated = DateTime.UtcNow });
+                await db.SaveChangesAsync(Cancel);
+            }
+        });
+    }
+
     [Theory]
     [InlineData("/categories", """{ "name": "Media", "image": "plugins/images/tabs/x.png" }""")]
     [InlineData("/gate/import?preview=false", """{ "format": "homeport-gate/1.1", "apps": [{ "host": "late.example.com", "upstream": "http://192.168.0.29" }] }""")]

@@ -49,6 +49,25 @@
     return;
 }
 
+@if (_unreadableDocks is { } left)
+{
+    <SetUpAgain TSettings="HomePort.Web.Dock.DockApps" Name="docked apps" Section="@HomePort.Web.Dock.DockApps.Section" Settings="left"
+                Why="Setting docking up again brings back the docked apps that can still be read." Done="OnDockingRepairedAsync">
+        <p>
+            The saved docked apps can't be read, so nothing is docked now. The tabs are still here and open like any other. Restore a
+            backup from before, or set it up again.
+            @if (_comeBack.Count > 0)
+            {
+                <text>That brings back @string.Join(", ", _comeBack). Every other app has to be docked again, one behind the gate too.</text>
+            }
+            else
+            {
+                <text>None of them can be read on its own, so you dock each app again after that.</text>
+            }
+        </p>
+    </SetUpAgain>
+}
+
 @if (_tabs is null)
 {
     <div class="hp-list" aria-busy="true" aria-label="Loading tabs">
@@ -209,6 +228,9 @@ else
     private List<Group> _groups = [];
     private HashSet<int> _docked = [];
     private HomePort.Web.Dock.DockApps _docks = new();
+    // What's left of them while they can't be read, and the tabs that are in it.
+    private HomePort.Web.Dock.DockApps? _unreadableDocks;
+    private List<string> _comeBack = [];
     private string? _query;
 
     // The editor to open, once the address is the list's own again: a dialog closes when the address changes, and the
@@ -293,6 +315,10 @@ else
             await db.Categories.AsNoTracking().OrderBy(c => c.Order).ThenBy(c => c.Id).ToListAsync(),
             await db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync()));
         _docks = await ReadAsync(db => HomePort.Web.Dock.DockApps.LoadAsync(new SettingsStore(db, Time), CancellationToken.None));
+        _unreadableDocks = _docks.Damaged
+            ? await ReadAsync(db => new SettingsStore(db, Time).GetToRepairAsync<HomePort.Web.Dock.DockApps>(HomePort.Web.Dock.DockApps.Section, CancellationToken.None))
+            : null;
+        _comeBack = [.. _tabs.Where(t => _unreadableDocks?.Apps.TryGetValue(t.Id, out var dock) == true && !dock.Gated && HomePort.Web.Dock.DockApps.Applies(t, dock)).Select(t => t.Name)];
         _docked = [.. _tabs.Where(t => _docks.Apps.TryGetValue(t.Id, out var dock) && HomePort.Web.Dock.DockApps.Applies(t, dock)).Select(t => t.Id)];
         await using (var scope = Scopes.CreateAsyncScope())
         {
@@ -301,6 +327,13 @@ else
 
         _lastRead = [.. _tabs.Select(t => t.Copy())];
         _container?.Refresh();
+    }
+
+    private async Task OnDockingRepairedAsync()
+    {
+        // The gate notes what it serves, and what's left of tabs that are gone goes.
+        await Gate.ReloadAsync(CancellationToken.None);
+        await LoadAsync();
     }
 
     private protected override void ShowLastRead()

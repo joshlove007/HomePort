@@ -1,4 +1,6 @@
 using System.Data;
+using System.Globalization;
+using System.Text.Json;
 using HomePort.Data;
 using Microsoft.EntityFrameworkCore;
 
@@ -76,12 +78,41 @@ public sealed class DockApp
 /// The docked tabs, by tab id, in the settings section <see cref="Section"/> (a handful of apps, so no table of their
 /// own). An entry only counts while its tab exists and still opens the entry's origin; every change drops entries whose
 /// tab is gone, so one can't outlive its tab.
+/// <para>While one of them can't be read nothing is docked: the tabs stay, as ordinary ones. What's stored stays too, until an Admin
+/// sets docking up again on the Tabs page.</para>
 /// </summary>
-public sealed class DockApps
+public sealed class DockApps : ReadableWhenDamaged
 {
     public const string Section = "tabs.dock";
 
+    /// <summary>Why nothing can be docked or undocked now.</summary>
+    internal const string CantBeRead = "The saved docked apps can't be read, so nothing is docked and this can't be changed. An Admin can repair that on the Tabs page.";
+
     public Dictionary<int, DockApp> Apps { get; set; } = [];
+
+    protected override bool IsWhole(JsonElement stored) => Has(stored, nameof(Apps));
+
+    protected override void KeepEntries(JsonElement stored)
+    {
+        foreach (var field in stored.EnumerateObject().Where(field => field.Name.Equals(nameof(Apps), StringComparison.OrdinalIgnoreCase) && field.Value.ValueKind == JsonValueKind.Object))
+        {
+            foreach (var entry in field.Value.EnumerateObject())
+            {
+                // Whole ones only: an app with a part missing could come back with other rights than an Admin gave it.
+                if (int.TryParse(entry.Name, NumberStyles.None, CultureInfo.InvariantCulture, out var id) && entry.Value.ValueKind == JsonValueKind.Object &&
+                    SettingsStore.LostFields(entry.Value.GetRawText(), typeof(DockApp)) is { Count: 0 } && entry.Value.Deserialize<DockApp>(JsonSerializerOptions.Web) is { Origin.Length: > 0 } app)
+                {
+                    Apps[id] = app;
+                }
+            }
+        }
+
+        // Nobody noted meanwhile whether the gate stopped or started serving them (DockGate.RecordRoutesAsync).
+        foreach (var app in Apps.Values.Where(app => app.Gated))
+        {
+            (app.GatedChanged, app.GatedPaused) = (true, true);
+        }
+    }
 
     public static Task<DockApps> LoadAsync(SettingsStore settings, CancellationToken cancellationToken) =>
         settings.GetAsync<DockApps>(Section, cancellationToken);
@@ -126,6 +157,11 @@ public sealed class DockApps
     internal static async Task<string?> ConflictAsync(HomePortDb db, SettingsStore settings, DockManifest manifest, int tabId, CancellationToken cancellationToken)
     {
         var apps = await LoadAsync(settings, cancellationToken);
+        if (apps.Damaged)
+        {
+            return CantBeRead;
+        }
+
         var ids = apps.Apps.Where(entry => entry.Value.Origin == manifest.Origin).Select(entry => entry.Key).ToList();
         var tabs = await db.Tabs.AsNoTracking().Where(t => ids.Contains(t.Id)).ToListAsync(cancellationToken);
         foreach (var tab in tabs.Where(t => Applies(t, apps.Apps[t.Id])))
@@ -153,7 +189,7 @@ public sealed class DockApps
     /// <summary>
     /// Reads the section, applies <paramref name="change"/> (true when it changed something), drops entries of tabs that
     /// no longer exist and saves, in a write transaction taken before the read (as <c>TabFrameHints</c> does), or in the
-    /// caller's when there is one.
+    /// caller's when there is one. While they can't be read there's nothing to change, so what's stored stays.
     /// </summary>
     internal static async Task UpdateAsync(HomePortDb db, SettingsStore settings, Func<DockApps, Task<bool>> change, CancellationToken cancellationToken)
     {

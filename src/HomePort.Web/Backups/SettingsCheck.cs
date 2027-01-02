@@ -12,7 +12,7 @@ namespace HomePort.Web.Backups;
 /// Checks a restored database's settings with the types HomePort reads them as, so a section that is valid JSON but
 /// doesn't fit its class (<c>gate</c> with <c>"proxyEnabled": "bad"</c>) is refused before the restore rather than
 /// stopping HomePort when something reads it at startup. The known sections are the settings classes' own
-/// <c>Section</c> constants (every <c>…Settings</c> class with one); sections with names made at run time
+/// <c>Section</c> constants (every <c>…Settings</c> class with one, and every <see cref="CheckedSettings"/>); sections with names made at run time
 /// (<c>portal.user.&lt;id&gt;</c>) are left to the code that reads them, except single sign-on's providers.
 /// </summary>
 internal static class SettingsCheck
@@ -289,7 +289,7 @@ internal static class SettingsCheck
             .Distinct()
             .SelectMany(assembly => assembly.GetTypes())
             .Where(type => type is { IsClass: true, IsAbstract: false, IsGenericTypeDefinition: false } &&
-                type.Name.EndsWith("Settings", StringComparison.Ordinal) && type.GetConstructor(Type.EmptyTypes) is not null)
+                (type.Name.EndsWith("Settings", StringComparison.Ordinal) || IsChecked(type)) && type.GetConstructor(Type.EmptyTypes) is not null)
             .Select(type => (Type: type, Field: type.GetField("Section", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)))
             .Where(pair => pair.Field is { IsLiteral: true } && pair.Field.FieldType == typeof(string))
             .ToLookup(pair => (string)pair.Field!.GetRawConstantValue()!, pair => pair.Type, StringComparer.Ordinal);

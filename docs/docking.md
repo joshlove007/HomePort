@@ -58,6 +58,16 @@ opening the page SHIP sends you back to changes nothing by itself.
 to the hosts it may be shown in. Then press **Dock <App>**: HomePort runs the same final check. For an app that has a
 pairing page but already allows HomePort, **<App> already allows HomePort** does that without pairing.
 
+## When the docked apps can't be read
+
+After an edit of the database by hand, say. HomePort then docks nothing: the tabs stay and open like any other, and what's stored
+stays as it is, so you can still restore a backup from before. Until it's repaired no app can be docked or undocked, a gated app keeps
+its place on the gate, and a trusted token needs an approval to delete a tab or change an app on the gate.
+
+To repair it, an Admin opens **Admin > Tabs** and chooses **Set it up again**. The page names the apps that come back: those whose
+own entry can still be read, with what you allowed them. Dock every other app again, and each one that was docked through the gate,
+since HomePort couldn't keep track of the gate meanwhile.
+
 ## Later
 
 Open the tab in **Admin > Tabs** (docked tabs say **Docked** in the list):

@@ -192,7 +192,7 @@ public sealed class RepairByAnyRoadTests : IDisposable
             "AuditRetention.cs",
             // What it reminded of, and what it sent: HomePort's own notes.
             "CredentialReminders.cs", "ShuckStopSettings.cs",
-            // Apps docking themselves and the hints about their frames. What can't be read stops them before they save.
+            // Docked apps that can't be read are never saved over there. The hints about frames are HomePort's own, and start again.
             "DockApps.cs", "TabFrameHints.cs",
             // Only tries the import, and never commits.
             "GateImport.cs",

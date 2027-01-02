@@ -1,4 +1,6 @@
+using System.Collections.Concurrent;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization.Metadata;
@@ -13,6 +15,9 @@ namespace HomePort.Data;
 /// </summary>
 public sealed partial class SettingsStore(HomePortDb db, TimeProvider time, ILogger<SettingsStore>? logger = null) : IIdentitySettingsStore
 {
+    // Which version of a section each HomePort (its logger) has said it about.
+    private static readonly ConditionalWeakTable<ILogger, ConcurrentDictionary<string, string>> Said = [];
+
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     // For a CheckedSettings.
@@ -58,7 +63,9 @@ public sealed partial class SettingsStore(HomePortDb db, TimeProvider time, ILog
         }
         catch (JsonException exception) when (settings is ReadableWhenDamaged)
         {
-            if (logger is not null)
+            // Some are read for every page, and it's the same news each time.
+            if (logger is not null && Said.GetOrCreateValue(logger) is var logged &&
+                (logged.TryGetValue(section, out var said) ? said != stored.Version && logged.TryUpdate(section, stored.Version, said) : logged.TryAdd(section, stored.Version)))
             {
                 LogDamaged(logger, exception, section);
             }
@@ -117,7 +124,7 @@ public sealed partial class SettingsStore(HomePortDb db, TimeProvider time, ILog
             var type = Whole.GetTypeInfo(strict.GetType());
             HashSet<string> missing = new(StringComparer.OrdinalIgnoreCase), lost = new(StringComparer.OrdinalIgnoreCase);
             var settings = (ReadableWhenDamaged)Filled(document.RootElement, JsonSerializer.SerializeToNode(strict, type)!.AsObject(), type, missing, lost).Deserialize(type)!;
-            settings.PutTogether(missing, lost);
+            settings.PutTogether(document.RootElement, missing, lost);
             return settings;
         }
         catch (Exception exception) when (exception is JsonException or InvalidOperationException)

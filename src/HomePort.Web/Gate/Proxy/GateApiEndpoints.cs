@@ -698,7 +698,14 @@ internal static class GateApiEndpoints
         var store = new SettingsStore(call.Db, call.Time);
         var gate = await store.GetAsync<GateSettings>(GateSettings.Section, cancellationToken);
         var (jellyfin, _, _) = await Sso.Jellyfin.JellyfinHandoff.HostAsync(store, cancellationToken);
-        var docked = (await Dock.DockApps.LoadAsync(store, cancellationToken)).Apps.Values
+        var docks = await Dock.DockApps.LoadAsync(store, cancellationToken);
+        if (docks.Damaged)
+        {
+            // Any of them may be docked.
+            return true;
+        }
+
+        var docked = docks.Apps.Values
             .Select(dock => Uri.TryCreate(dock.Origin, UriKind.Absolute, out var origin) ? GateSettings.NormalizeHostName(origin.HostName()) : null)
             .ToHashSet();
         // A tab whose address has variables could send a viewer's values ({komga} is a session cookie) to this app.

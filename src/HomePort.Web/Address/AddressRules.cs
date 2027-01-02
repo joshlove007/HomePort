@@ -214,6 +214,11 @@ internal static class AddressRules
 
         var gated = await db.GatedApps.AsNoTracking().Where(app => app.PathPrefix == null).Select(app => new { Name = "a gated app", app.Host }).ToListAsync(cancellationToken);
         var docks = await DockApps.LoadAsync(store, cancellationToken);
+        if (docks.Damaged)
+        {
+            warnings.Add("The saved docked apps can't be read, so HomePort can't tell what this changes for them. Set docking up again on the Tabs page first.");
+        }
+
         var docked = (await db.Tabs.AsNoTracking().ToListAsync(cancellationToken))
             .Where(tab => docks.Apps.TryGetValue(tab.Id, out var dock) && DockApps.Applies(tab, dock))
             .Select(tab => (tab.Name, Host: GateSettings.NormalizeHostName(new Uri(docks.Apps[tab.Id].Origin).HostName())))

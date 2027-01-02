@@ -77,6 +77,11 @@ internal static class TabRisk
     /// </summary>
     public static bool RestoresDock(Tab before, Tab after, DockApp? dock) => Docked(before, dock) is null && Docked(after, dock) is not null;
 
+    /// <summary>Changes what a Dock pairing goes by: how the tab opens, its address or its frame.</summary>
+    public static bool TouchesDock(Tab before, Tab after) =>
+        before.Type != after.Type || before.Url != after.Url || before.LocalUrl != after.LocalUrl || before.IframeSecurity != after.IframeSecurity ||
+        before.IframeSandbox != after.IframeSandbox || before.IframeAllow != after.IframeAllow || before.IframeReferrerPolicy != after.IframeReferrerPolicy;
+
     private static DockedTab? Docked(Tab tab, DockApp? dock) =>
         dock is not null && DockApps.Applies(tab, dock) && DockManifest.FromSnapshot(dock.Manifest, dock.Origin) is { } manifest
             ? new DockedTab(dock, manifest)

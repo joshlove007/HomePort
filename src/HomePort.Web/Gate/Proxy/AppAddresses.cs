@@ -386,11 +386,15 @@ internal static class AppAddresses
         HomePortDb db, IServiceProvider services, CurrentUser caller, TimeProvider time, Tab tab, AppAddressRequest request,
         Func<ConfirmGroup, CancellationToken, Task<AdminError?>> confirm, string? via = null)
     {
-        if (tab.Id != 0 && tab.Type == TabType.Iframe &&
-            await Dock.DockApps.FindAsync(services.GetRequiredService<SettingsStore>(), tab.Id, CancellationToken.None) is { Gated: true } dock &&
-            Dock.DockApps.Applies(tab, dock))
+        if (tab.Id != 0 && tab.Type == TabType.Iframe)
         {
-            return await SyncGatedAsync(db, caller, time, tab, via);
+            var docks = await Dock.DockApps.LoadAsync(services.GetRequiredService<SettingsStore>(), CancellationToken.None);
+            // While that can't be read, any tab with an app may be docked through the gate. Its app stays as it is, and only follows who sees the tab.
+            if ((docks.Damaged && await db.GatedApps.AnyAsync(app => app.TabId == tab.Id)) ||
+                (docks.Apps.GetValueOrDefault(tab.Id) is { Gated: true } dock && Dock.DockApps.Applies(tab, dock)))
+            {
+                return await SyncGatedAsync(db, caller, time, tab, via);
+            }
         }
 
         var plan = await PlanAsync(db, services, tab, request);

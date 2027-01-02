@@ -437,6 +437,8 @@ internal static class TabsApiEndpoints
         }
 
         TabRules.NormalizeFrameSecurity(edited);
+        // While the docked apps can't be read, any tab in a frame may have a pairing an Admin granted.
+        var mayBeDocked = context.Docks.Damaged && (before.Type == TabType.Iframe || edited.Type == TabType.Iframe);
         var refused = (sent.Contains("name") ? await TabRules.CheckNameAsync(db, edited.Name, edited.Id, cancellationToken) : null)
             ?? (sent.Contains("url") || sent.Contains("localUrl") || edited.Type != before.Type ? TabRules.CheckUrls(edited) : null)
             ?? (sent.Contains("image") ? TabRules.CheckImage(edited.Image) : null)
@@ -445,7 +447,7 @@ internal static class TabsApiEndpoints
             ?? TabRules.CheckDocked(before, edited, current.Docked)
             // An Admin's Dock pairing reaches whoever sees the tab, so trust doesn't widen a docked one.
             ?? (!TabRisk.ShowsToMore(before, edited) ? null
-                : current.Docked ? call.HighRisk("Showing a tab to more people", Refusal("Showing a tab to more people"))
+                : current.Docked || mayBeDocked ? call.HighRisk("Showing a tab to more people", Refusal("Showing a tab to more people"))
                 : HighRisk(call, "Showing a tab to more people"))
             ?? (TabRisk.LoosensFrame(before, edited, await PortalAsync(call, cancellationToken), context.Docks.Apps.GetValueOrDefault(id))
                 ? HighRisk(call, "Loosening a tab's frame security") : null)
@@ -456,6 +458,8 @@ internal static class TabsApiEndpoints
             ?? (call.OnlyTrusted && (TabRisk.RestoresDock(edited, before, context.Docks.Apps.GetValueOrDefault(id)) ||
                     (current.Docked && before.Enabled && !edited.Enabled))
                 ? call.HighRisk("Switching off a tab's Dock pairing", Refusal("Switching off a tab's Dock pairing")) : null)
+            ?? (mayBeDocked && (TabRisk.TouchesDock(before, edited) || (call.OnlyTrusted && before.Enabled && !edited.Enabled))
+                ? call.HighRisk("Changing a tab that may be docked", Refusal("Changing a tab that may be docked, while the docked apps can't be read,")) : null)
             ?? VariableRisk(call, before, edited)
             ?? await MayTakeDefaultAsync(call, edited, cancellationToken)
             ?? await TabSites.CheckAsync(db, call.Services.GetRequiredService<HomePortOptions>(), TabSites.Changed(edited, before), token => call.ConfirmAsync(ConfirmGroup.Apps, token), cancellationToken);
@@ -537,7 +541,8 @@ internal static class TabsApiEndpoints
 
         var settings = call.Services.GetRequiredService<SettingsStore>();
         // Deleting forgets a Dock pairing an Admin granted, so a trusted token needs approval for it.
-        if (call.OnlyTrusted && await DockApps.FindAsync(settings, tab.Id, cancellationToken) is not null &&
+        // So does any tab while nobody can tell which ones have a pairing.
+        if (call.OnlyTrusted && await DockApps.LoadAsync(settings, cancellationToken) is var docks && (docks.Damaged || docks.Apps.ContainsKey(tab.Id)) &&
             call.HighRisk("Deleting a tab with a Dock pairing", Refusal("Deleting a tab with a Dock pairing")) is { } paired)
         {
             return (false, paired);
