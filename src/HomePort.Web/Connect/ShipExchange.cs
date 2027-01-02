@@ -30,7 +30,7 @@ internal enum ExchangeResult
     /// <summary>The two versions don't fit.</summary>
     Unfit,
 
-    /// <summary>An answer that isn't what the contract says (<see cref="ExchangeAnswer.Word"/> names the part).</summary>
+    /// <summary>A <c>200</c> that isn't what the contract says (<see cref="ExchangeAnswer.Word"/> names the part).</summary>
     Mismatch,
 }
 
@@ -105,7 +105,7 @@ internal sealed class ShipExchange(DockFetchSettings settings, TimeProvider time
             // Only SHIP's own 429 says the code is as it was; a proxy in between may have sent this one.
             (HttpStatusCode.TooManyRequests, _) => new(ExchangeResult.Lost),
             ({ } code, _) when (int)code is >= 400 and < 500 => new(ExchangeResult.Unfit, $"status {Number((int)code)}"),
-            ({ } code, _) when (int)code is > 200 and < 300 => new(ExchangeResult.Mismatch, "status"),
+            ({ } code, _) when (int)code is > 200 and < 300 => new(ExchangeResult.Unfit, $"status {Number((int)code)}"),
             _ => new(ExchangeResult.Lost),
         };
     }

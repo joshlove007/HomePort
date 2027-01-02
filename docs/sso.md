@@ -199,12 +199,16 @@ there. It also stays held back when HomePort reads groups from another claim tha
 A held-back mapping belongs to the SHIP you connected. It stays with a new client at the same SHIP. When you
 point the provider at another address, HomePort names the groups and the level each gives, and asks whether they may count
 there. Only what it named counts after your yes. If the address was changed another way, the button next to the mapping asks.
+If someone changes the settings behind that question before your yes, such as whether people's groups are updated at
+sign-in, nothing is saved and HomePort asks again.
 
 When HomePort is shown inside another page, **Connect SHIP** goes on in a tab of its own, because SHIP's approval has to be
 there.
 
-The approval holds for 2 minutes and works once. HomePort's server must be able to open SHIP's address. When SHIP's
-answer names another SHIP, or SHIP says the approval was used before, HomePort saves nothing and raises a security alert.
+The approval holds for 2 minutes and works once. HomePort's server must be able to open SHIP's address. When another
+SHIP answers, when SHIP's answer doesn't match what HomePort asked for, or when SHIP says the approval was used before,
+HomePort connects nothing, docking included. Start again then. A SHIP tab you had before stays. The first and the last
+also raise a security alert. After any other problem with sign-in, docking goes on.
 If HomePort's public address changes in between, SHIP's admin has to allow it again. When signing in with SHIP works
 already, HomePort keeps it as it is, unless you ask for a new one. A new one means a new secret in SHIP, so the old one stops. If that goes wrong halfway, signing in with SHIP may
 stop until you connect again. Other ways to sign in aren't affected.

@@ -481,6 +481,83 @@ public sealed partial class OidcAssuranceTests : IDisposable
         Assert.Equal(expected, (await GroupAndNameAsync(alice.Id)).Item1);
     }
 
+    [Theory]
+    [InlineData("asked again by the provider")]
+    [InlineData("set up after a refusal")]
+    public async Task A_mapping_held_while_the_second_step_is_done_there_changes_nobody(string how)
+    {
+        var again = how == "asked again by the provider";
+        void Rules(OidcProviderSettings p) =>
+            (p.UpdateGroupsOnLogin, p.TwoFactorAcr) = (OidcProviderSettings.UpdateOn, again ? "urn:example:acr:mfa" : string.Empty);
+        await ConfigureAdminsRequiredAsync(Rules);
+        _test.Idp.Claims["groups"] = new[] { "Staff" };
+        using (var first = _test.Client())
+        {
+            using var linked = await _test.SignInAsync(first);
+        }
+
+        _test.Idp.Claims["groups"] = new[] { "Owners" };
+        _test.Idp.Claims["amr"] = new[] { "pwd" };
+        using var client = _test.Client();
+        using var asked = await _test.SignInAsync(client);
+        Assert.Equal(again ? HttpStatusCode.Redirect : HttpStatusCode.OK, asked.StatusCode);
+
+        // Connect SHIP holds it while they set up or do their second step.
+        await ConfigureAdminsRequiredAsync(p =>
+        {
+            Rules(p);
+            p.HeldGroups = ["Owners"];
+        });
+        _test.Idp.Claims["amr"] = new[] { "mfa" };
+        _test.Idp.Claims["acr"] = "urn:example:acr:mfa";
+        using var done = again ? await CallbackAsync(client, asked.Headers.Location!) : await _test.SignInAsync(client);
+
+        Assert.Equal("http://localhost/", done.Headers.Location!.ToString());
+        Assert.Equal(GroupLevels.User, await _test.WithDbAsync(db => db.Users.Select(u => u.GroupId).SingleAsync(Ct)));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Confirming_its_you_at_the_provider_changes_no_level(bool held)
+    {
+        // For setting up a second step in HomePort, say. The groups in the answer count for nothing, whether or not their mapping waits.
+        void Rules(OidcProviderSettings p) => p.UpdateGroupsOnLogin = OidcProviderSettings.UpdateOn;
+        await ConfigureAdminsRequiredAsync(Rules);
+        _test.Idp.Claims["groups"] = new[] { "Staff" };
+        using var client = _test.Client();
+        using (await _test.SignInAsync(client))
+        {
+        }
+
+        await EarlierAsync();
+        using var start = await client.GetAsync(new Uri("/oidc/keycloak/confirm?signins=1&rd=%2Faccount%2Fsecurity", UriKind.Relative), Ct);
+        Assert.StartsWith(FakeIdp.Issuer + "/authorize", start.Headers.Location!.OriginalString, StringComparison.Ordinal);
+        if (held)
+        {
+            await ConfigureAdminsRequiredAsync(p =>
+            {
+                Rules(p);
+                p.HeldGroups = ["Owners"];
+            });
+            await EarlierAsync();
+        }
+
+        _test.Idp.Claims["groups"] = new[] { "Owners" };
+        _test.Idp.Claims["amr"] = new[] { "mfa" };
+        using var back = await CallbackAsync(client, start.Headers.Location!);
+
+        Assert.Equal("/account/security", back.Headers.Location!.OriginalString);
+        Assert.Equal(GroupLevels.User, await _test.WithDbAsync(db => db.Users.Select(u => u.GroupId).SingleAsync(Ct)));
+
+        // Linked, and the settings saved, before the session began: otherwise it couldn't confirm anything.
+        Task EarlierAsync() => _test.WithDbAsync(async db =>
+        {
+            await db.ExternalLogins.ExecuteUpdateAsync(l => l.SetProperty(x => x.Linked, DateTime.UtcNow.AddDays(-1)), Ct);
+            return await db.Settings.ExecuteUpdateAsync(s => s.SetProperty(x => x.Updated, DateTime.UtcNow.AddDays(-1)), Ct);
+        });
+    }
+
     [Fact]
     public async Task A_mapping_held_before_the_level_is_saved_counts_nowhere()
     {

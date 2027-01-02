@@ -17,7 +17,9 @@ internal sealed record LetGoMapping(string ProviderId, string Group, int Level)
 }
 
 /// <summary>What an Admin is asked, and which waiting mappings its words name: a yes is about those and no others.</summary>
-internal sealed record RightsQuestion(string Text, IReadOnlyList<LetGoMapping> LetGo);
+/// <param name="Effect">Everything the words come from, for every provider they're about. A yes counts only while it's the same (<see cref="OidcAdminRights.StillMeans"/>).</param>
+/// <param name="TurnsOn">The change turns single sign-on on too.</param>
+internal sealed record RightsQuestion(string Text, IReadOnlyList<LetGoMapping> LetGo, string Effect, bool TurnsOn);
 
 /// <summary>
 /// The question the single sign-on pages ask before a save that can make more people Admins or Co-Admins, as Directory groups
@@ -66,6 +68,7 @@ internal static class OidcAdminRights
         var asked = new List<(string Provider, Rules Rules)>();
         var letGo = new List<LetGoMapping>();
         var unsaid = new List<LetGoMapping>();
+        var effects = new List<string>();
         foreach (var (preset, provider) in after.UsableProviders())
         {
             var next = Rules.Of(preset, provider, after.Global, groups);
@@ -83,6 +86,12 @@ internal static class OidcAdminRights
                 {
                     unsaid.Add(letGo[^1]);
                 }
+            }
+
+            if ((asked.Count > 0 && asked[^1].Rules == next) || letGo.Exists(m => m.ProviderId == preset.Id))
+            {
+                // With every mapping, as sign-in goes by what it's sent, and which of them go on waiting.
+                effects.Add(Rules.Of(preset, provider, after.Global, groups, withHeld: true).Describe(provider.Holds));
             }
         }
 
@@ -124,11 +133,31 @@ internal static class OidcAdminRights
 
         if (asked.Count == 0 && !letGo.Exists(m => Privileged(m.Level)))
         {
-            return new($"With these settings, {Join(parts, "and")}. Only confirm if that's meant.", letGo);
+            return Question($"With these settings, {Join(parts, "and")}. Only confirm if that's meant.");
         }
 
         var others = links.Count > 0 || unsaid.Count > 0 || mapped.Any(m => m.Updates) ? string.Empty : " People who already have an account keep their group.";
-        return new($"With these settings, {Join(parts, "and")}.{others} Admins control all of HomePort and Co-Admins most of it: only confirm if you trust them with that.", letGo);
+        return Question($"With these settings, {Join(parts, "and")}.{others} Admins control all of HomePort and Co-Admins most of it: only confirm if you trust them with that.");
+
+        RightsQuestion Question(string text) => new(text, letGo, JsonSerializer.Serialize<string[]>([text, .. effects]), after.Global.Enabled && !before.Global.Enabled);
+    }
+
+    /// <summary>
+    /// Whether the change an Admin said yes to would still do exactly what <paramref name="agreed"/> said, from the settings as they
+    /// are inside the write. Everything is compared, not only the mappings that wait: somebody may have switched on group
+    /// updates, say, while the question was open.
+    /// </summary>
+    /// <param name="after">As for <see cref="Ask"/>; single sign-on itself may still be off when the change turns it on.</param>
+    public static bool StillMeans(RightsQuestion agreed, OidcConfig before, OidcConfig after, IReadOnlyList<Group> groups)
+    {
+        if (agreed.TurnsOn)
+        {
+            var global = FormSnapshot.Copy(after.Global);
+            global.Enabled = true;
+            after = after with { Global = global };
+        }
+
+        return Ask(before, after, groups)?.Effect == agreed.Effect;
     }
 
     /// <summary>
@@ -311,13 +340,16 @@ internal static class OidcAdminRights
         ? $"{section}: switched off {Listed(off)}, because you trusted that at another address, tenant or client than Organizr's. Turn it on again on the provider's page if you trust this one too."
         : null;
 
-    /// <summary><paramref name="form"/> as a save over <paramref name="stored"/> leaves it, but for when.</summary>
-    public static OidcProviderSettings AsSaved(OidcPreset preset, OidcProviderSettings stored, OidcProviderSettings form)
+    /// <summary><paramref name="form"/> as a save over <paramref name="stored"/> leaves it after a yes, but for when.</summary>
+    /// <param name="loaded">What the form started from, as the save takes it (<see cref="ForgetTrust(OidcPreset, OidcProviderSettings, OidcProviderSettings, DateTime, OidcProviderSettings?)"/>).</param>
+    public static OidcProviderSettings AsSaved(OidcPreset preset, OidcProviderSettings stored, OidcProviderSettings form, OidcProviderSettings? loaded = null)
     {
         var saved = FormSnapshot.Copy(form);
+        // As the save does: User attributes is a page of its own.
+        (saved.Attributes, saved.PinnedKeys) = (stored.Attributes, OidcKeyPins.Normalize(form.PinnedKeys));
         (saved.HeldGroups, saved.HeldFor) = LetGo(preset, stored, form).Count > 0 ? ([], null) : (stored.HeldGroups, stored.HeldFor);
         saved.SecretConnected = stored.SecretConnected;
-        ForgetTrust(preset, stored, saved, default);
+        ForgetTrust(preset, stored, saved, default, loaded);
         return saved;
     }
 
@@ -360,6 +392,26 @@ internal static class OidcAdminRights
                 shared.GroupMappingMode, provider.ShouldUpdateGroups(shared), shared.AutoCreateUsers, GroupMappingRows.GroupSignInGives(null, shared.DefaultGroupId, groups),
                 provider.LinkAdmins && (trustsNames || shared.LinkExistingUsers), JsonSerializer.Serialize(provider.Attributes));
         }
+
+        /// <summary>All of it in one text, to compare (records compare their lists by reference), with the mappings that <paramref name="held"/> says wait.</summary>
+        public string Describe(Func<string, bool> held) => JsonSerializer.Serialize(new
+        {
+            Reads.Provider,
+            Target = new[] { Reads.Target.Item1, Reads.Target.Item2, Reads.Target.Item3 },
+            Reads.Claim,
+            Reads.Scopes,
+            Reads.IdTokenOnly,
+            Reads.TrustsNames,
+            Reads.FindsByEmail,
+            Pins = Pins.Order(StringComparer.Ordinal),
+            Mappings = Levels.OrderBy(m => m.Group, StringComparer.Ordinal).Select(m => new { m.Group, m.Level, Id = Table[m.Group], Held = held(m.Group) }),
+            Mode,
+            Updates,
+            Creates,
+            Default,
+            LinksAdmins,
+            Attributes,
+        });
 
         /// <summary>The mapped groups whose people get admin rights, and the level.</summary>
         public IEnumerable<(string Group, int Level)> Mapped => !Updates && !Creates ? [] : Levels.Where(row => Privileged(row.Level));

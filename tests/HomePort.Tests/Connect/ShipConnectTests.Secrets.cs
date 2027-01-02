@@ -265,9 +265,10 @@ public sealed partial class ShipConnectTests
         var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
         await using var writing = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, Ct);
 
-        // Somebody else holds the write lock all along.
-        await _app.App.Services.GetRequiredService<ConnectedSecrets>().RefusedAsync(OidcPresets.Ship, secret).WaitAsync(TimeSpan.FromSeconds(3), Ct);
+        // Somebody else holds the write lock all along, so asking for it would fail and be logged.
+        await _app.App.Services.GetRequiredService<ConnectedSecrets>().RefusedAsync(OidcPresets.Ship, secret);
 
+        Assert.DoesNotContain(_app.Logs.Entries, entry => entry.Message.Contains("couldn't note whether SHIP accepts its secret", StringComparison.Ordinal));
         Assert.Single(await RefusalsAsync());
     }
 }

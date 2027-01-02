@@ -150,7 +150,7 @@ internal static class OidcAdminActions
     /// <param name="agreed">As the other overload takes it.</param>
     public static async Task<string?> SaveProviderAsync(
         IServiceScopeFactory scopes, CurrentUser caller, string providerId, OidcProviderSettings submitted, string? secret, Confirmation confirmation,
-        CancellationToken cancellationToken, Action<IReadOnlyList<string>>? forgotten = null, OidcProviderSettings? loaded = null, IReadOnlyList<LetGoMapping>? agreed = null)
+        CancellationToken cancellationToken, Action<IReadOnlyList<string>>? forgotten = null, OidcProviderSettings? loaded = null, RightsQuestion? agreed = null)
     {
         IReadOnlyList<string> off = [];
         var error = await InScopeAsync(scopes, async (db, services) => await KeepingAWayInAsync(db, services, await FileOfAsync(db, services, caller, providerId, submitted, cancellationToken), async () =>
@@ -179,10 +179,13 @@ internal static class OidcAdminActions
     /// <param name="forgotten">Hears what this save switches off. It's only sure once the caller's transaction is committed.</param>
     /// <param name="hold">Mapped groups to hold back from now on, besides those held already (<see cref="OidcProviderSettings.HeldGroups"/>).</param>
     /// <param name="connected"><paramref name="secret"/> is one Connect SHIP got (<see cref="OidcProviderSettings.SecretConnected"/>).</param>
-    /// <param name="agreed">The mappings the question named and the Admin said yes to (<see cref="RightsQuestion.LetGo"/>). No other stops waiting.</param>
+    /// <param name="agreed">
+    /// The question the Admin said yes to, if there was one. Nothing is saved when this save would do anything else by now
+    /// (<see cref="OidcAdminRights.StillMeans"/>), and no mapping stops waiting that it didn't name.
+    /// </param>
     public static async Task<AdminError?> SaveProviderAsync(
         AdminCall call, string providerId, OidcProviderSettings submitted, string? secret, Confirmation? confirmation, CancellationToken cancellationToken,
-        OidcProviderSettings? loaded = null, Action<IReadOnlyList<string>>? forgotten = null, IReadOnlyList<string>? hold = null, IReadOnlyList<LetGoMapping>? agreed = null, bool connected = false)
+        OidcProviderSettings? loaded = null, Action<IReadOnlyList<string>>? forgotten = null, IReadOnlyList<string>? hold = null, RightsQuestion? agreed = null, bool connected = false)
     {
         if (!KnownClientAuth(providerId, submitted.ClientAuth))
         {
@@ -241,20 +244,19 @@ internal static class OidcAdminActions
         submitted = FormSnapshot.Copy(submitted);
         // The form doesn't say what's held: one from before a connect would let it all go. A name stays held without its
         // mapping too, so taking the mapping away and adding it again isn't a way around HeldMappings.
-        // Pointed at something else than the SHIP they were held for, a yes lets go of those its question named, with the level it
-        // named. Any other goes on waiting.
+        // Pointed at something else than the SHIP they were held for, a yes lets go of those its question named. Any other goes on waiting.
         var preset = OidcPresets.Find(providerId)!;
-        var letGo = hold is null ? OidcAdminRights.LetGo(preset, stored, submitted).Where(g => agreed?.Any(a => a.Is(providerId, g)) == true).ToList() : [];
-        if (letGo.Count > 0)
+        if (agreed is not null)
         {
-            var levels = OidcAdminRights.AllMappings((await OidcConfig.LoadAsync(store, cancellationToken)).With(providerId, submitted), providerId,
-                await call.Db.Groups.AsNoTracking().ToListAsync(cancellationToken));
-            if (!letGo.All(g => levels.Any(m => agreed!.Contains(new(providerId, m.Group, m.Level)) && m.Group.Equals(g, StringComparison.OrdinalIgnoreCase))))
+            var now = await OidcConfig.LoadAsync(store, cancellationToken);
+            if (!OidcAdminRights.StillMeans(agreed, now, now.With(providerId, OidcAdminRights.AsSaved(preset, stored, submitted, loaded)),
+                    await call.Db.Groups.AsNoTracking().ToListAsync(cancellationToken)))
             {
                 return new(StatusCodes.Status409Conflict, HeldChanged);
             }
         }
 
+        var letGo = hold is null && agreed is not null ? OidcAdminRights.LetGo(preset, stored, submitted).Where(g => agreed.LetGo.Any(a => a.Is(providerId, g))).ToList() : [];
         submitted.HeldGroups = [.. (stored.HeldGroups ?? []).Concat(hold ?? []).Except(letGo).Distinct(StringComparer.OrdinalIgnoreCase)];
         submitted.HeldFor = submitted.HeldGroups.Count == 0 ? null : hold is null ? stored.HeldFor : OidcAdminRights.AddressText(preset, submitted);
         // Nor does it say where the secret came from. Another client or address forgets it in ForgetTrust.
@@ -290,7 +292,7 @@ internal static class OidcAdminActions
             (off.Count > 0 ? "; switched off with it: " + OidcAdminRights.Listed(off) : string.Empty));
         if (letGo.Count > 0)
         {
-            AdminAudit.Add(call.Db, call.Caller, call.Time, AdminGroupsAction, $"{providerId}: group mappings that waited count at the new address: {string.Join(", ", letGo.Select(g => $"{g} (level {agreed!.First(a => a.Is(providerId, g)).Level})"))}");
+            AdminAudit.Add(call.Db, call.Caller, call.Time, AdminGroupsAction, $"{providerId}: group mappings that waited count at the new address: {string.Join(", ", letGo.Select(g => $"{g} (level {agreed!.LetGo.First(a => a.Is(providerId, g)).Level})"))}");
         }
 
         if (submitted.LinkAdmins && !stored.LinkAdmins)
@@ -303,7 +305,7 @@ internal static class OidcAdminActions
         return null;
     }
 
-    public const string HeldChanged = "Group mappings that wait for an Admin changed meanwhile, so nothing was saved. Save again to see what this would do.";
+    public const string HeldChanged = "The settings this question was about changed meanwhile, so nothing was saved. Try again to see what it would do now.";
 
     private static AdminError Invalid(string message) => new(StatusCodes.Status422UnprocessableEntity, message);
 
