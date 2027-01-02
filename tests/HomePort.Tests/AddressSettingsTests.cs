@@ -1,11 +1,8 @@
 using System.Net;
-using System.Text;
 using System.Text.Json;
 using HomePort.Data;
 using HomePort.Web.Address;
 using HomePort.Web.Admin;
-using HomePort.Web.AdminApi;
-using HomePort.Web.ApiTokens;
 using HomePort.Web.Auth;
 using HomePort.Web.Backups;
 using HomePort.Web.Gate.Proxy;
@@ -14,6 +11,7 @@ using HomePort.Web.Https;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace HomePort.Tests;
 
@@ -455,6 +453,540 @@ public sealed class AddressSettingsTests : IDisposable
     {
         await using var scope = factory.Services.CreateAsyncScope();
         return (await scope.ServiceProvider.GetRequiredService<HomePortDb>().Settings.AsNoTracking().FirstOrDefaultAsync(s => s.Name == "sample", Ct))?.Json;
+    }
+
+    public static TheoryData<string> Damages =>
+    [
+        "not json", "7", "null", "[]", "{}", """{"saved":7}""", """{"pending":7}""", """{"pending":{}}""",
+        """{"formerCookieDomains":[]}""", """{"other":1}""",
+        """{"saved":{"publicUrl":"https://bad.example.com","frameAncestors":[null]},"pending":{"previous":null}}""",
+    ];
+
+    // Something was saved before, so going back isn't the same as going to Compose. Another setting is tried on top.
+    private static async Task<string> TryOnTopAsync(HomePortFactory factory, CurrentUser admin)
+    {
+        await factory.UpdateAsync(async db =>
+        {
+            db.Settings.Add(new SettingsSection { Name = AddressSettings.Section, Json = """{"saved":{"frameAncestors":["https://dash.example.com"]}}""", Updated = Start.UtcDateTime });
+            db.Settings.Add(new SettingsSection { Name = "sample", Json = """{"text":"one"}""", Updated = Start.UtcDateTime });
+            await db.SaveChangesAsync(Ct);
+        });
+        await factory.Services.GetRequiredService<AddressChanges>().RefreshAsync(Ct);
+        Assert.Null(await TrySampleAsync(factory, admin, "two"));
+        return (await RowAsync(factory)).Pending!.Id;
+    }
+
+    private static Task DamageAsync(HomePortFactory factory, string json) => factory.UpdateAsync(db =>
+        db.Settings.Where(s => s.Name == AddressSettings.Section).ExecuteUpdateAsync(s => s.SetProperty(row => row.Json, json), Ct));
+
+    [Theory]
+    [MemberData(nameof(Damages))]
+    public async Task A_change_is_still_undone_in_time_when_its_row_can_t_be_read_any_more(string damaged)
+    {
+        var sample = new SampleSetting();
+        using var factory = SampleFactory(sample);
+        var admin = await AdminAsync(factory);
+        var id = await TryOnTopAsync(factory, admin);
+        await DamageAsync(factory, damaged);
+
+        // It goes on waiting: nothing changes, nothing else starts, and it can't be kept.
+        await TickAsync(factory);
+        Assert.Contains("two", sample.Json, StringComparison.Ordinal);
+        Assert.Equal(["https://dash.example.com"], Options(factory).FrameAncestors);
+        Assert.Equal("address.pending", (await TrySampleAsync(factory, admin, "three"))!.Code);
+        Assert.Equal("settings.unreadable", (await ConfirmAsync(factory, admin, id))!.Code);
+
+        Clock(factory).Advance(AddressSettings.ConfirmWithin);
+        await TickAsync(factory);
+        Assert.Contains("one", sample.Json, StringComparison.Ordinal);
+        Assert.Contains("one", await SampleRowAsync(factory), StringComparison.Ordinal);
+        Assert.Equal(["https://dash.example.com"], Options(factory).FrameAncestors);
+        var row = await RowAsync(factory);
+        Assert.Null(row.Pending);
+        Assert.Equal(["https://dash.example.com"], row.Saved.FrameAncestors);
+        Assert.Null(row.Saved.PublicUrl);
+        Assert.Contains("couldn't be read", await factory.QueryAsync(db => db.AuditLog.Where(a => a.Action == AddressChanges.UndoAction).Select(a => a.Detail).SingleAsync(Ct)), StringComparison.Ordinal);
+        Assert.NotEqual("address.pending", (await TrySampleAsync(factory, admin, "four"))?.Code);
+    }
+
+    [Theory]
+    [MemberData(nameof(Damages))]
+    public async Task A_change_can_be_undone_by_hand_when_its_row_can_t_be_read_any_more(string damaged)
+    {
+        var sample = new SampleSetting();
+        using var factory = SampleFactory(sample);
+        var admin = await AdminAsync(factory);
+        var id = await TryOnTopAsync(factory, admin);
+        await DamageAsync(factory, damaged);
+        var changes = factory.Services.GetRequiredService<AddressChanges>();
+        await changes.RefreshAsync(Ct);
+
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            Assert.Null(await AdminWrite.RunAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), () => AddressChanges.UndoAsync(AdminCall.ForPage(scope.ServiceProvider, admin), id, Ct), Ct));
+        }
+
+        await changes.RefreshAsync(Ct);
+        Assert.Contains("one", sample.Json, StringComparison.Ordinal);
+        Assert.Contains("one", await SampleRowAsync(factory), StringComparison.Ordinal);
+        Assert.Equal(["https://dash.example.com"], Options(factory).FrameAncestors);
+        Assert.Null((await RowAsync(factory)).Pending);
+    }
+
+    /// <summary>It's the way in for somebody who is locked out, so nothing that waited may undo it.</summary>
+    [Theory]
+    [InlineData("Off")]
+    [InlineData("Testing")]
+    public async Task Reset_https_holds_when_the_row_of_a_waiting_change_can_t_be_read(string tried)
+    {
+        const string Before = """{"state":"On","port":5862,"address":"127.0.0.1"}""";
+        using var factory = SampleFactory(new SampleSetting());
+        await TryOnTopAsync(factory, await AdminAsync(factory));
+        var row = (await RowAsync(factory))!;
+        row.Pending!.Sections.Add(new SectionBefore { Section = HttpsSettings.Section, Json = Before });
+        await factory.UpdateAsync(async db =>
+        {
+            db.Settings.Add(new SettingsSection { Name = HttpsSettings.Section, Json = $$"""{"state":"{{tried}}","port":5862,"address":{{(tried == "Off" ? "null" : "\"127.0.0.1\"")}}}""", Updated = Start.UtcDateTime });
+            await db.SaveChangesAsync(Ct);
+            await new SettingsStore(db, TimeProvider.System).SaveAsync(AddressSettings.Section, row, Ct);
+        });
+        await TickAsync(factory);
+        await DamageAsync(factory, "not json");
+        await TickAsync(factory);
+        Assert.Equal(0, await AdminCommands.RunAsync(AdminCommands.Parse(["reset-https"])!, factory.Services, TextReader.Null, TextWriter.Null));
+
+        await TickAsync(factory);
+        Assert.False(await IsOnAsync());
+        Clock(factory).Advance(AddressSettings.ConfirmWithin);
+        await TickAsync(factory);
+        Assert.False(await IsOnAsync());
+        var saved = HttpsSettings.Parse(await factory.QueryAsync(db => db.Settings.Where(s => s.Name == HttpsSettings.Section).Select(s => s.Json).SingleAsync(Ct)));
+        Assert.Equal((HttpsState.Off, null), (saved!.State, saved.Address));
+        // What the command didn't touch does go back.
+        Assert.Contains("one", await SampleRowAsync(factory), StringComparison.Ordinal);
+        Assert.Equal(["https://dash.example.com"], (await RowAsync(factory)).Saved.FrameAncestors);
+
+        async Task<bool> IsOnAsync()
+        {
+            await using var scope = factory.Services.CreateAsyncScope();
+            return await HttpsSettings.IsOnAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), factory.Services.GetRequiredService<AddressChanges>(), Ct);
+        }
+    }
+
+    // What HomePort's own https took over, in order.
+    private sealed class RecordedHttps(EdgeListeners edge) : ITriedSetting
+    {
+        public List<HttpsState> Taken { get; } = [];
+
+        public string Section => HttpsSettings.Section;
+
+        public Task ApplyAsync(string? json, CancellationToken cancellationToken)
+        {
+            Taken.Add(HttpsSettings.Parse(json)!.State);
+            return edge.ApplyAsync(json, cancellationToken);
+        }
+    }
+
+    public static MatrixTheoryData<string, string, string> NextChanges => new(
+        ["reset-address", "repaired"], ["address", "https", "address elsewhere", "https elsewhere"], ["kept", "time"]);
+
+    private static readonly string[] ResetOrders =
+        ["DTRTE", "DTRE", "DRTE", "DRE", "TRDTE", "RDTE", "RTDTE", "DTER", "DTFRTE", "DTRTFETTWT", "DRTFETTWT", "DRFETTWT", "DTFETRTWT", "DTFEWRT", "DTRTTE", "RTE", "RE", "ER"];
+
+    public static MatrixTheoryData<string, string> ResetsOverDamage => new(
+        ["reset-https, On, Testing", "reset-https, On, Off", "reset-https, Off, On", "reset-address, On, Off", "reset-address, Off, On"],
+        ["not json", "{}", """{"other":1}""", """{"formerCookieDomains":[]}""", """{"saved":{}}""", """{"saved":null}""", """{"pending":{}}"""]);
+
+    /// <summary>
+    /// Every order of a damaged row (D), the command (R), a look (T), the end of the time and a look (E), writes that fail from
+    /// here (F) and work again (W). From the command on, https is as the command leaves it: off after <c>reset-https</c>, and
+    /// as it was before the change, which nobody kept, from the first look after <c>reset-address</c>. A row that says nothing
+    /// about the change, or only half of it, reads like one with nothing to reset.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(ResetsOverDamage))]
+    public async Task A_reset_holds_in_every_order_of_damage_looks_failing_writes_and_the_end(string what, string damaged)
+    {
+        var (command, stateBefore, tried) = what.Split(", ") is [var one, var two, var three] ? (one, two, three) : default;
+        var (was, trying) = (Enum.Parse<HttpsState>(stateBefore), Enum.Parse<HttpsState>(tried));
+        var wrong = new List<string>();
+        foreach (var order in ResetOrders.Where(order => damaged == "not json" || order.Contains('D')))
+        {
+            using var data = new TempDirectory();
+            using var factory = new HomePortFactory
+            {
+                DataFolder = data.Path,
+                Settings = Compose,
+                TestServices = services => services.AddSingleton<TimeProvider>(new ManualTimers { StoppedAt = Start })
+                    .RemoveAll<ITriedSetting>().AddSingleton<RecordedHttps>().AddSingleton<ITriedSetting>(provider => provider.GetRequiredService<RecordedHttps>()),
+            };
+            var admin = await AdminAsync(factory);
+            var https = factory.Services.GetRequiredService<RecordedHttps>();
+            await factory.UpdateAsync(async db =>
+            {
+                await new SettingsStore(db, TimeProvider.System).SaveAsync(HttpsSettings.Section, new HttpsSettings { State = was, Port = 5862 }, Ct);
+                await new SettingsStore(db, TimeProvider.System).SaveAsync(AddressSettings.Section, new AddressSettings { Saved = new AddressValues { FrameAncestors = ["https://dash.example.com"] } }, Ct);
+            });
+            await TickAsync(factory);
+            await using (var scope = factory.Services.CreateAsyncScope())
+            {
+                Assert.Null(await AdminWrite.RunAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), () => factory.Services.GetRequiredService<AddressChanges>().TryAsync(
+                    AdminCall.ForPage(scope.ServiceProvider, admin), HttpsSettings.Section, new HttpsSettings { State = trying, Port = 5862 }, "https.update", "try", "old.example.com", null, checksConnection: false, Ct), Ct));
+            }
+
+            await TickAsync(factory);
+            var (reset, fails, before) = (false, false, command == "reset-https" ? HttpsState.Off : was);
+            foreach (var step in order + (order.Contains('F') && !order.Contains('W') ? "WTT" : "TT"))
+            {
+                https.Taken.Clear();
+                switch (step)
+                {
+                    case 'D':
+                        await DamageAsync(factory, damaged);
+                        break;
+                    case 'R':
+                        try
+                        {
+                            reset = await AdminCommands.RunAsync(AdminCommands.Parse([command])!, factory.Services, TextReader.Null, TextWriter.Null) == 0;
+                        }
+                        catch (DbUpdateException) when (fails)
+                        {
+                        }
+
+                        break;
+                    case 'F':
+                        fails = true;
+                        await factory.UpdateAsync(db => db.Database.ExecuteSqlRawAsync("CREATE TRIGGER refuse BEFORE UPDATE ON Settings WHEN NEW.Name = 'address' BEGIN SELECT RAISE(ABORT, 'no'); END", Ct));
+                        break;
+                    case 'W':
+                        fails = false;
+                        await factory.UpdateAsync(db => db.Database.ExecuteSqlRawAsync("DROP TRIGGER refuse", Ct));
+                        break;
+                    default:
+                        if (step == 'E')
+                        {
+                            Clock(factory).Advance(AddressSettings.ConfirmWithin);
+                        }
+
+                        try
+                        {
+                            await TickAsync(factory);
+                        }
+                        catch (DbUpdateException) when (fails)
+                        {
+                        }
+
+                        break;
+                }
+
+                if (reset && https.Taken.Exists(taken => taken != before))
+                {
+                    wrong.Add($"{order} at {step}: {string.Join(", ", https.Taken)}");
+                }
+            }
+
+            var saved = HttpsSettings.Parse(await factory.QueryAsync(db => db.Settings.Where(s => s.Name == HttpsSettings.Section).Select(s => s.Json).SingleAsync(Ct)))!.State;
+            var inUse = factory.Services.GetRequiredService<EdgeListeners>().Settings.State;
+            // A command that couldn't be written did nothing, and then the change was undone as always.
+            var end = reset ? before : was;
+            if ((saved, inUse) != (end, end) || (await RowAsync(factory)).Pending is not null)
+            {
+                wrong.Add($"{order}: in use {inUse}, saved {saved}");
+            }
+
+            // The addresses: gone after their reset (unless the row was damaged again before HomePort saw it), and what they were
+            // before the change after the other one.
+            var frames = string.Join(" ", (await RowAsync(factory)).Saved.FrameAncestors ?? []);
+            if (reset && (command == "reset-address" ? frames.Length > 0 && !order.Contains("RD", StringComparison.Ordinal) : order[0] == 'D' && !damaged.Contains("saved", StringComparison.Ordinal) && frames != "https://dash.example.com"))
+            {
+                wrong.Add($"{order}: frame sites {frames}");
+            }
+        }
+
+        Assert.Empty(wrong);
+    }
+
+    /// <summary>
+    /// The row of a waiting https change is damaged, and made whole again by the command or from outside. Before HomePort looks,
+    /// the next change starts: in this process, or in another one on the same data that knows nothing of the first.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(NextChanges))]
+    public async Task The_next_change_doesnt_take_over_what_nobody_kept_of_the_last(string repair, string next, string end)
+    {
+        HomePortFactory Create() => new()
+        {
+            DataFolder = _data.Path,
+            Settings = Compose,
+            TestServices = services => services.AddSingleton<TimeProvider>(new ManualTimers { StoppedAt = Start })
+                .RemoveAll<ITriedSetting>().AddSingleton<RecordedHttps>().AddSingleton<ITriedSetting>(provider => provider.GetRequiredService<RecordedHttps>()),
+        };
+        async Task<AdminError?> TryHttpsAsync(HomePortFactory at, CurrentUser by, HttpsState state)
+        {
+            await using var scope = at.Services.CreateAsyncScope();
+            var error = await AdminWrite.RunAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), () => at.Services.GetRequiredService<AddressChanges>().TryAsync(
+                AdminCall.ForPage(scope.ServiceProvider, by), HttpsSettings.Section, new HttpsSettings { State = state, Port = 5862 }, "https.update", "try", "old.example.com", null, checksConnection: false, Ct), Ct);
+            await at.Services.GetRequiredService<AddressChanges>().RefreshAsync(Ct);
+            return error;
+        }
+
+        using var factory = Create();
+        var admin = await AdminAsync(factory);
+        await factory.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync(HttpsSettings.Section, new HttpsSettings { State = HttpsState.On, Port = 5862 }, Ct));
+        await TickAsync(factory);
+        Assert.Null(await TryHttpsAsync(factory, admin, HttpsState.Off));
+        await DamageAsync(factory, "not json");
+        await TickAsync(factory);
+        if (repair == "reset-address")
+        {
+            Assert.Equal(0, await AdminCommands.RunAsync(AdminCommands.Parse([repair])!, factory.Services, TextReader.Null, TextWriter.Null));
+        }
+        else
+        {
+            await DamageAsync(factory, """{"saved":{"frameAncestors":["https://dash.example.com"]}}""");
+        }
+
+        using var other = next.EndsWith("elsewhere", StringComparison.Ordinal) ? Create() : null;
+        var at = other ?? factory;
+        var by = other is null ? admin : await AdminAsync(other);
+        Confirmed.Again(at.Services, by);
+        Assert.Null(next.StartsWith("https", StringComparison.Ordinal) ? await TryHttpsAsync(at, by, HttpsState.Testing)
+            : (await SaveAsync(at, by, Set(new AddressValues { FrameAncestors = ["https://next.example.com"] }))).Error);
+        await TickAsync(factory);
+
+        var id = (await RowAsync(factory)).Pending?.Id;
+        Assert.NotNull(id);
+        var https = factory.Services.GetRequiredService<EdgeListeners>();
+        Assert.Equal(next.StartsWith("https", StringComparison.Ordinal) ? HttpsState.Testing : HttpsState.On, https.Settings.State);
+        if (end == "kept")
+        {
+            Confirmed.Again(factory.Services, admin);
+            Assert.Null(await ConfirmAsync(factory, admin, id));
+        }
+        else
+        {
+            Clock(factory).Advance(AddressSettings.ConfirmWithin);
+        }
+
+        await TickAsync(factory);
+        await TickAsync(factory);
+
+        var expected = end == "kept" && next.StartsWith("https", StringComparison.Ordinal) ? HttpsState.Testing : HttpsState.On;
+        var saved = HttpsSettings.Parse(await factory.QueryAsync(db => db.Settings.Where(s => s.Name == HttpsSettings.Section).Select(s => s.Json).SingleAsync(Ct)))!.State;
+        Assert.Equal((expected, expected), (https.Settings.State, saved));
+        Assert.Null((await RowAsync(factory)).Pending);
+    }
+
+    /// <summary>Both commands write even then, and that shows nowhere: not in the audit log, and not in a change that waits.</summary>
+    [Fact]
+    public async Task A_reset_with_nothing_to_reset_says_so_and_leaves_a_waiting_change_alone()
+    {
+        using var factory = Factory();
+        var admin = await AdminAsync(factory);
+        foreach (var command in new[] { "reset-address", "reset-https", "reset-https", "reset-address" })
+        {
+            using var output = new StringWriter();
+            Assert.Equal(0, await AdminCommands.RunAsync(AdminCommands.Parse([command])!, factory.Services, TextReader.Null, output));
+            Assert.Contains("already", output.ToString(), StringComparison.Ordinal);
+            await TickAsync(factory);
+        }
+
+        Assert.Equal(Old, Options(factory).PublicUrl);
+        Assert.Null((await SaveAsync(factory, admin, Set(new AddressValues { PublicUrl = New }))).Error);
+        var id = (await RowAsync(factory)).Pending!.Id;
+        Assert.Equal(0, await AdminCommands.RunAsync(AdminCommands.Parse(["reset-https"])!, factory.Services, TextReader.Null, TextWriter.Null));
+        await TickAsync(factory);
+        Assert.Equal((id, New), ((await RowAsync(factory)).Pending?.Id, Options(factory).PublicUrl));
+        Assert.Null(await ConfirmAsync(factory, admin, id));
+        await TickAsync(factory);
+
+        Assert.Equal(New, Options(factory).PublicUrl);
+        Assert.Empty(await factory.AuditAsync(AddressChanges.ResetAction));
+        Assert.Empty(await factory.AuditAsync(HttpsAdmin.ResetAction));
+    }
+
+    /// <summary>A second HomePort on the same data (an update that overlaps) last saw the first change waiting.</summary>
+    [Fact]
+    public async Task A_kept_change_stays_when_another_homeport_missed_that_one_and_the_next()
+    {
+        HomePortFactory Create() => new()
+        {
+            DataFolder = _data.Path,
+            Settings = Compose,
+            TestServices = services => services.AddSingleton<TimeProvider>(new ManualTimers { StoppedAt = Start })
+                .RemoveAll<ITriedSetting>().AddSingleton<RecordedHttps>().AddSingleton<ITriedSetting>(provider => provider.GetRequiredService<RecordedHttps>()),
+        };
+        using var factory = Create();
+        var admin = await AdminAsync(factory);
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            Assert.Null(await AdminWrite.RunAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), () => factory.Services.GetRequiredService<AddressChanges>().TryAsync(
+                AdminCall.ForPage(scope.ServiceProvider, admin), HttpsSettings.Section, new HttpsSettings { State = HttpsState.Testing, Port = 5862 }, "https.update", "try", "old.example.com", null, checksConnection: false, Ct), Ct));
+        }
+
+        await TickAsync(factory);
+        using var other = Create();
+        await TickAsync(other);
+        Assert.Null(await ConfirmAsync(factory, admin, (await RowAsync(factory)).Pending!.Id));
+        Confirmed.Again(factory.Services, admin);
+        Assert.Null((await SaveAsync(factory, admin, Set(new AddressValues { FrameAncestors = ["https://dash.example.com"] }))).Error);
+        Assert.Null(await ConfirmAsync(factory, admin, (await RowAsync(factory)).Pending!.Id));
+
+        Clock(other).Advance(AddressSettings.ConfirmWithin);
+        for (var look = 0; look < 3; look++)
+        {
+            await TickAsync(other);
+        }
+
+        Assert.DoesNotContain(HttpsState.Off, other.Services.GetRequiredService<RecordedHttps>().Taken.SkipWhile(state => state == HttpsState.Off));
+        Assert.Equal(HttpsState.Testing, HttpsSettings.Parse(await factory.QueryAsync(db => db.Settings.Where(s => s.Name == HttpsSettings.Section).Select(s => s.Json).SingleAsync(Ct)))!.State);
+    }
+
+    /// <summary>What's in use all along, not only what's saved in the end: https mustn't come back for a moment either.</summary>
+    /// <param name="seen">HomePort read the rows again after the command.</param>
+    [Theory]
+    [InlineData("time", true, true)]
+    [InlineData("time", false, true)]
+    [InlineData("time", false, false)]
+    [InlineData("by hand", true, true)]
+    [InlineData("by hand", false, true)]
+    [InlineData("failing write", true, true)]
+    [InlineData("failing write", false, true)]
+    [InlineData("failing read", true, true)]
+    [InlineData("failing read", false, true)]
+    public async Task Https_stays_off_after_its_reset_however_a_waiting_change_ends(string end, bool seen, bool damaged)
+    {
+        using var factory = new HomePortFactory
+        {
+            DataFolder = _data.Path,
+            Settings = Compose,
+            TestServices = services => services.AddSingleton<TimeProvider>(new ManualTimers { StoppedAt = Start })
+                .RemoveAll<ITriedSetting>().AddSingleton<RecordedHttps>().AddSingleton<ITriedSetting>(provider => provider.GetRequiredService<RecordedHttps>()),
+        };
+        var admin = await AdminAsync(factory);
+        var changes = factory.Services.GetRequiredService<AddressChanges>();
+        var https = factory.Services.GetRequiredService<RecordedHttps>();
+        await factory.UpdateAsync(async db =>
+        {
+            db.Settings.Add(new SettingsSection { Name = HttpsSettings.Section, Json = """{"state":"On","port":5862,"address":"127.0.0.1"}""", Updated = Start.UtcDateTime });
+            await db.SaveChangesAsync(Ct);
+        });
+        await TickAsync(factory);
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            Assert.Null(await AdminWrite.RunAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), () => changes.TryAsync(AdminCall.ForPage(scope.ServiceProvider, admin),
+                HttpsSettings.Section, new HttpsSettings { State = HttpsState.Testing, Port = 5862, Address = "127.0.0.1" }, "https.update", "testing", "old.example.com", null, checksConnection: false, Ct), Ct));
+        }
+
+        await TickAsync(factory);
+        var id = (await RowAsync(factory)).Pending!.Id;
+        if (damaged)
+        {
+            await DamageAsync(factory, "not json");
+            await TickAsync(factory);
+        }
+
+        Assert.Equal(HttpsState.Testing, https.Taken[^1]);
+        https.Taken.Clear();
+        Assert.Equal(0, await AdminCommands.RunAsync(AdminCommands.Parse(["reset-https"])!, factory.Services, TextReader.Null, TextWriter.Null));
+        if (seen)
+        {
+            await TickAsync(factory);
+            Assert.Equal([HttpsState.Off], https.Taken);
+        }
+
+        const string Refuse = "CREATE TRIGGER refuse BEFORE UPDATE ON Settings BEGIN SELECT RAISE(ABORT, 'no'); END";
+        if (end == "by hand")
+        {
+            await using var scope = factory.Services.CreateAsyncScope();
+            Assert.Null(await AdminWrite.RunAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), () => AddressChanges.UndoAsync(AdminCall.ForPage(scope.ServiceProvider, admin), id, Ct), Ct));
+            await changes.RefreshAsync(Ct);
+        }
+        else
+        {
+            Clock(factory).Advance(AddressSettings.ConfirmWithin);
+        }
+
+        if (end == "failing read")
+        {
+            await SqlAsync("ALTER TABLE Settings RENAME TO Away");
+            await Assert.ThrowsAnyAsync<Exception>(() => TickAsync(factory));
+            await SqlAsync("ALTER TABLE Away RENAME TO Settings");
+            if (!seen)
+            {
+                // Nobody could know of the reset then. It wins as soon as the row can be read, whether or not it can be written.
+                https.Taken.Clear();
+                await SqlAsync(Refuse);
+                await Assert.ThrowsAnyAsync<Exception>(() => TickAsync(factory));
+                Assert.Equal([HttpsState.Off], https.Taken);
+                await SqlAsync("DROP TRIGGER refuse");
+            }
+        }
+        else if (end == "failing write")
+        {
+            await SqlAsync(Refuse);
+            await Assert.ThrowsAnyAsync<Exception>(() => TickAsync(factory));
+            await Assert.ThrowsAnyAsync<Exception>(() => TickAsync(factory));
+            Assert.Equal([HttpsState.Off], https.Taken);
+            await SqlAsync("DROP TRIGGER refuse");
+        }
+
+        await TickAsync(factory);
+        await TickAsync(factory);
+        Assert.Equal([HttpsState.Off], https.Taken.Distinct());
+        Assert.Equal(HttpsState.Off, factory.Services.GetRequiredService<EdgeListeners>().Settings.State);
+        Assert.Null((await RowAsync(factory)).Pending);
+        Assert.Equal(HttpsState.Off, HttpsSettings.Parse(await factory.QueryAsync(db => db.Settings.Where(s => s.Name == HttpsSettings.Section).Select(s => s.Json).SingleAsync(Ct)))!.State);
+
+        Task SqlAsync(string sql) => factory.UpdateAsync(db => db.Database.ExecuteSqlRawAsync(sql, Ct));
+    }
+
+    [Fact]
+    public async Task Reset_address_holds_when_the_row_of_a_waiting_change_can_t_be_read()
+    {
+        using var factory = SampleFactory(new SampleSetting());
+        await TryOnTopAsync(factory, await AdminAsync(factory));
+        await DamageAsync(factory, "not json");
+        await TickAsync(factory);
+        Assert.Equal(0, await AdminCommands.RunAsync(AdminCommands.Parse(["reset-address"])!, factory.Services, TextReader.Null, TextWriter.Null));
+        Clock(factory).Advance(AddressSettings.ConfirmWithin);
+        await TickAsync(factory);
+        await TickAsync(factory);
+
+        Assert.Empty(Options(factory).FrameAncestors);
+        var row = await RowAsync(factory);
+        Assert.Null(row.Pending);
+        Assert.True(row.Saved.IsEmpty);
+    }
+
+    [Fact]
+    public async Task Undoing_keeps_what_can_still_be_read_of_a_damaged_row()
+    {
+        var sample = new SampleSetting();
+        using var factory = SampleFactory(sample);
+        await TryOnTopAsync(factory, await AdminAsync(factory));
+        await DamageAsync(factory, """{"saved":7,"formerCookieDomains":[".kept.example.com"],"formerHttp":7,"later":{"a":1}}""");
+        Clock(factory).Advance(AddressSettings.ConfirmWithin);
+        await TickAsync(factory);
+
+        var row = await RowAsync(factory);
+        Assert.Equal(["https://dash.example.com"], row.Saved.FrameAncestors);
+        Assert.Equal([".kept.example.com"], row.FormerCookieDomains);
+        Assert.True(row.Other!.ContainsKey("later"));
+    }
+
+    [Fact]
+    public async Task A_row_that_was_readable_all_along_says_what_waits()
+    {
+        var sample = new SampleSetting();
+        using var factory = SampleFactory(sample);
+        var admin = await AdminAsync(factory);
+        await TryOnTopAsync(factory, admin);
+        // A whole row without a change, as another way to undo writes it, ends the wait.
+        await DamageAsync(factory, """{"saved":{"frameAncestors":["https://other.example.com"]}}""");
+        await TickAsync(factory);
+        Assert.Equal(["https://other.example.com"], Options(factory).FrameAncestors);
+        Assert.NotEqual("address.pending", (await TrySampleAsync(factory, admin, "three"))?.Code);
     }
 
     [Fact]
@@ -981,62 +1513,5 @@ public sealed class AddressSettingsTests : IDisposable
             _ = await db.Settings.AsNoTracking().ToListAsync(Ct);
             return (settings.Saved.PublicUrl, settings.Pending is null);
         }
-    }
-
-    [Fact]
-    public async Task The_api_needs_high_risk_and_leaves_confirming_to_a_person()
-    {
-        using var factory = new HomePortFactory();
-        var owner = await factory.AddUserAsync("address-api", GroupLevels.Admin);
-        var normal = await TokenAsync(factory, owner, AgentScopes.Read, AgentScopes.ConfigApply);
-        var high = await TokenAsync(factory, owner, AgentScopes.Read, AgentScopes.ConfigApply, AgentScopes.AdminHigh);
-        using var client = factory.AnonymousClient();
-
-        using var read = await SendAsync(client, HttpMethod.Get, normal);
-        var etag = read.Headers.ETag!.ToString();
-        Assert.Equal("compose", (await JsonAsync(read)).GetProperty("publicUrl").GetProperty("source").GetString());
-        using var refused = await SendAsync(client, HttpMethod.Patch, normal, """{"frameAncestors":["https://a.example.com"]}""");
-        Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
-        using var stale = await SendAsync(client, HttpMethod.Patch, high, """{"frameAncestors":["https://a.example.com"]}""", "\"stale\"");
-        Assert.Equal(HttpStatusCode.PreconditionFailed, stale.StatusCode);
-        using var invalid = await SendAsync(client, HttpMethod.Patch, high, """{"useCompose":["everything"]}""");
-        Assert.Equal(HttpStatusCode.UnprocessableEntity, invalid.StatusCode);
-        using var changed = await SendAsync(client, HttpMethod.Patch, high, """{"frameAncestors":["https://a.example.com"]}""", etag);
-        Assert.Equal(HttpStatusCode.OK, changed.StatusCode);
-        var view = await JsonAsync(changed);
-        Assert.Equal("saved", view.GetProperty("frameAncestors").GetProperty("source").GetString());
-        Assert.Equal(JsonValueKind.Object, view.GetProperty("pending").ValueKind);
-        Assert.Equal(["https://a.example.com"], Options(factory).FrameAncestors);
-        using var second = await SendAsync(client, HttpMethod.Patch, high, """{"useCompose":["frameAncestors"]}""");
-        Assert.Equal(HttpStatusCode.Conflict, second.StatusCode);
-
-        static async Task<JsonElement> JsonAsync(HttpResponseMessage response) => JsonElement.Parse(await response.Content.ReadAsStringAsync(Ct));
-    }
-
-    private static async Task<string> TokenAsync(HomePortFactory factory, User owner, params string[] scopes)
-    {
-        var token = ApiTokenRules.Generate();
-        await factory.UpdateAsync(async db =>
-        {
-            db.ApiTokens.Add(new ApiToken { Name = "address", Kind = ApiToken.KindAgent, TokenHash = ApiToken.HashOf(token), Scopes = ApiTokenScopes.Format(scopes), UserId = owner.Id, Created = DateTime.UtcNow, Expires = DateTime.UtcNow.AddHours(1) });
-            await db.SaveChangesAsync(Ct);
-        });
-        return token;
-    }
-
-    private static Task<HttpResponseMessage> SendAsync(HttpClient client, HttpMethod method, string token, string? body = null, string? etag = null)
-    {
-        var request = AdminApi.AdminApiTests.Request(method, "/api/admin/v1/address", token);
-        if (body is not null)
-        {
-            request.Content = new StringContent(body, Encoding.UTF8, "application/json");
-        }
-
-        if (etag is not null)
-        {
-            request.Headers.TryAddWithoutValidation("If-Match", etag);
-        }
-
-        return client.SendAsync(request, Ct);
     }
 }

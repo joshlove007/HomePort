@@ -1,7 +1,9 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using HomePort.Data;
 using HomePort.Web.Auth;
+using HomePort.Web.Backups;
 using HomePort.Web.Gate;
 using HomePort.Web.Gate.Proxy;
 using HomePort.Web.Hosting;
@@ -31,6 +33,14 @@ internal sealed class AddressValues
     /// <summary>A copy that can be changed on its own (the lists are replaced, never edited).</summary>
     public AddressValues Copy() => (AddressValues)MemberwiseClone();
 
+    /// <summary>A null in a stored list says nothing, and would stay in the way of every later change.</summary>
+    internal void DropNulls()
+    {
+        TrustedProxyNetworks?.RemoveAll(entry => entry is null);
+        FrameAncestors?.RemoveAll(entry => entry is null);
+        AdditionalHosts?.RemoveAll(entry => entry is null);
+    }
+
     /// <summary>These values, with <paramref name="compose"/> where one isn't set here.</summary>
     public AddressValues Over(AddressValues compose) => new()
     {
@@ -54,6 +64,18 @@ internal sealed class PendingAddress
 
     public string? By { get; set; }
 
+    /// <summary>The API token that started it by itself. Null for an Admin's, which includes a plan they approved.</summary>
+    public int? TokenId { get; set; }
+
+    /// <summary>That token's name, or that of the token whose plan an Admin approved.</summary>
+    public string? TokenName { get; set; }
+
+    /// <summary>The plan it came from; <see cref="By"/> approved it.</summary>
+    public string? PlanId { get; set; }
+
+    /// <summary>What changes in <see cref="Sections"/>, in words.</summary>
+    public string? Detail { get; set; }
+
     /// <summary>What was saved before, to go back to.</summary>
     public AddressValues Previous { get; set; } = new();
 
@@ -76,6 +98,49 @@ internal sealed class PendingAddress
 /// <summary>A public host HomePort used over plain http until it moved to https, which was confirmed at <see cref="Until"/>.</summary>
 internal sealed record FormerHttpHost(string Host, DateTime Until);
 
+/// <summary>What the stored address section is good for (<see cref="AddressSettings.ReadAsync"/>).</summary>
+internal enum AddressRowState
+{
+    /// <summary>It's whole, or there is none.</summary>
+    Readable,
+
+    /// <summary>It can't be read, and a change is known to be waiting: the settings are what HomePort last read.</summary>
+    DamagedWhileWaiting,
+
+    /// <summary>Some or all of it can't be read: the settings are what's left.</summary>
+    Damaged,
+}
+
+/// <param name="Json">As stored; null when there is no row.</param>
+internal sealed record AddressRow(AddressSettings Settings, string? Json, AddressRowState State);
+
+/// <summary>A change that waits, as HomePort last read it, for when its row can't be read any more.</summary>
+/// <param name="Json">The whole address section.</param>
+/// <param name="Tried">What the change wrote to its other sections (<see cref="PendingAddress.Sections"/>), as stored.</param>
+internal sealed record KnownTrial(string Json, IReadOnlyDictionary<string, string?> Tried);
+
+/// <summary>
+/// The address values as they're saved now, for a decision that stays. What HomePort runs on (<see cref="HomePortOptions.Address"/>)
+/// can be a few seconds behind, and includes a change that may still be undone.
+/// </summary>
+/// <param name="Settled">Without a change that's waiting: what rights go by.</param>
+/// <param name="Tried">With it; the same when none is.</param>
+internal sealed record AddressInForce(AddressSnapshot Settled, AddressSnapshot Tried)
+{
+    public IEnumerable<AddressSnapshot> Both => [Settled, Tried];
+
+    /// <summary>HomePort's own public host, now or when a waiting change ends.</summary>
+    public bool IsPortalHost(string? host) => host is not null && Both.Any(address => address.PortalHost == host);
+
+    public static async Task<AddressInForce> ReadAsync(HomePortDb db, HomePortOptions options, CancellationToken cancellationToken)
+    {
+        var settings = (await AddressSettings.ReadAsync(db, cancellationToken, options.KnownTrial)).Settings;
+        return new(
+            AddressSnapshot.From(options.Compose, new AddressSettings { Saved = settings.Settled }).Snapshot,
+            AddressSnapshot.From(options.Compose, new AddressSettings { Saved = settings.Saved }).Snapshot);
+    }
+}
+
 /// <summary>
 /// Settings section <c>address</c> (Admin &gt; Address and network, docs/deploy.md "Address and network"): one row, so the
 /// values and the change waiting to be confirmed are always saved together. Fields this version doesn't know are kept.
@@ -93,7 +158,12 @@ internal sealed class AddressSettings
     /// </summary>
     public static readonly TimeSpan ConfirmWithinOnceReached = TimeSpan.FromMinutes(5);
 
+    /// <summary>How long tokens wait, all of them, after a change one started by itself and nobody kept, so they can't be strung together.</summary>
+    public static readonly TimeSpan TokenPause = TimeSpan.FromMinutes(10);
+
     public const int MaxFormerCookieDomains = 5;
+
+    public const int MaxKept = 10;
 
     public AddressValues Saved { get; set; } = new();
 
@@ -104,6 +174,19 @@ internal sealed class AddressSettings
 
     /// <summary>Written when a move from http to https is confirmed: what was issued there until then doesn't count any more (<see cref="SessionCookie.PlainCounts"/>).</summary>
     public List<FormerHttpHost> FormerHttp { get; set; } = [];
+
+    /// <summary>When the last change that a token started by itself ended without being kept, for <see cref="TokenPause"/>.</summary>
+    public DateTime? TokenTrialEnded { get; set; }
+
+    /// <summary>
+    /// The last changes somebody kept (<see cref="PendingAddress.Id"/>), newest first, so one that ended in any other way is known
+    /// from one that was kept. More than one: another HomePort on this database can miss a few between two looks.
+    /// </summary>
+    public List<string> Kept { get; set; } = [];
+
+    /// <summary>The saved values without a waiting change.</summary>
+    [JsonIgnore]
+    public AddressValues Settled => Pending is { } pending ? pending.Previous ?? new AddressValues() : Saved;
 
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? Other { get; set; }
@@ -116,30 +199,40 @@ internal sealed class AddressSettings
     {
         foreach (var before in Pending?.Sections ?? [])
         {
-            var row = await db.Settings.FindAsync([before.Section], cancellationToken);
-            if (row is not null)
-            {
-                await db.Entry(row).ReloadAsync(cancellationToken);
-            }
+            await PutBackAsync(db, before, now, cancellationToken);
+        }
 
-            if (before.Json is null)
-            {
-                if (row is not null)
-                {
-                    db.Settings.Remove(row);
-                }
-            }
-            else if (row is null)
-            {
-                db.Settings.Add(new SettingsSection { Name = before.Section, Json = before.Json, Updated = now });
-            }
-            else
-            {
-                (row.Json, row.Updated) = (before.Json, now);
-            }
+        if (Pending?.TokenId is not null)
+        {
+            TokenTrialEnded = now;
         }
 
         Undo();
+    }
+
+    internal static async Task PutBackAsync(HomePortDb db, SectionBefore before, DateTime now, CancellationToken cancellationToken)
+    {
+        var row = await db.Settings.FindAsync([before.Section], cancellationToken);
+        if (row is not null)
+        {
+            await db.Entry(row).ReloadAsync(cancellationToken);
+        }
+
+        if (before.Json is null)
+        {
+            if (row is not null)
+            {
+                db.Settings.Remove(row);
+            }
+        }
+        else if (row is null)
+        {
+            db.Settings.Add(new SettingsSection { Name = before.Section, Json = before.Json, Updated = now });
+        }
+        else
+        {
+            (row.Json, row.Updated) = (before.Json, now);
+        }
     }
 
     /// <summary>Goes back to what was saved before the waiting change.</summary>
@@ -153,14 +246,32 @@ internal sealed class AddressSettings
     }
 
     /// <summary>
-    /// The saved section and its JSON, or an empty one (all Compose values) when there is none or it can't be read:
-    /// a damaged row must never keep HomePort from starting.
+    /// The saved section, or an empty one (all Compose values) when there is none or nothing of it can be read: a damaged row
+    /// must never keep HomePort from starting. While HomePort runs, <see cref="AddressChanges.ReadAsync"/> is the one to ask.
     /// </summary>
-    public static async Task<(AddressSettings Settings, string? Json, bool Readable)> ReadAsync(HomePortDb db, CancellationToken cancellationToken)
+    /// <param name="waiting">The change that's known to be waiting, when there is one.</param>
+    public static async Task<AddressRow> ReadAsync(HomePortDb db, CancellationToken cancellationToken, KnownTrial? waiting = null)
     {
         var json = await db.Settings.AsNoTracking().Where(s => s.Name == Section).Select(s => s.Json).FirstOrDefaultAsync(cancellationToken);
-        var (settings, readable) = Parse(json);
-        return (settings, json, readable);
+        var settings = Parse(json).Settings;
+        if (json is not null && waiting is not null && EndsNoWait(json))
+        {
+            settings = FromKnown(waiting.Json, json);
+            // Only what still holds what the change wrote goes back: the admin command may have changed it since.
+            foreach (var before in settings.Pending?.Sections.ToList() ?? [])
+            {
+                var now = await db.Settings.AsNoTracking().Where(s => s.Name == before.Section).Select(s => s.Json).FirstOrDefaultAsync(cancellationToken);
+                if (waiting.Tried.TryGetValue(before.Section, out var wrote) && wrote != now)
+                {
+                    settings.Pending!.Sections.Remove(before);
+                }
+            }
+
+            return new(settings, json, AddressRowState.DamagedWhileWaiting);
+        }
+
+        return json is null ? new(settings, json, AddressRowState.Readable)
+            : new(settings, json, SettingsCheck.CanBeRead(Section, json) ? AddressRowState.Readable : AddressRowState.Damaged);
     }
 
     internal static (AddressSettings Settings, bool Readable) Parse(string? json)
@@ -174,12 +285,16 @@ internal sealed class AddressSettings
         {
             var settings = (AddressSettings?)SettingsStore.Deserialize(json, typeof(AddressSettings)) ?? new AddressSettings();
             settings.Saved ??= new AddressValues();
-            settings.FormerCookieDomains ??= [];
+            settings.Saved.DropNulls();
+            settings.FormerCookieDomains = [.. (settings.FormerCookieDomains ?? []).Where(domain => domain is not null)];
             settings.FormerHttp = [.. (settings.FormerHttp ?? []).Where(former => former?.Host is not null)];
+            settings.Kept = [.. (settings.Kept ?? []).Where(id => id is not null)];
             if (settings.Pending is { } pending)
             {
-                pending.OldHosts ??= [];
-                pending.Sections ??= [];
+                pending.Previous ??= new AddressValues();
+                pending.Previous.DropNulls();
+                pending.OldHosts = [.. (pending.OldHosts ?? []).Where(host => host is not null)];
+                pending.Sections = [.. (pending.Sections ?? []).Where(section => section?.Section is not null)];
             }
 
             return (settings, true);
@@ -188,6 +303,56 @@ internal sealed class AddressSettings
         {
             return (new AddressSettings(), false);
         }
+    }
+
+    /// <summary>
+    /// Whether a change that waits goes on all the same: it only ends with a whole row that says so. HomePort itself always writes
+    /// Saved, and an id for Pending.
+    /// </summary>
+    internal static bool EndsNoWait(string json) =>
+        !SettingsCheck.CanBeRead(Section, json) || SettingsJson.ParseObject(json)?.Any(field => field.Key.Equals(nameof(Saved), StringComparison.OrdinalIgnoreCase)) != true ||
+        Parse(json).Settings.Pending is { Id.Length: 0 };
+
+    /// <summary>
+    /// The section as it was last read (<paramref name="known"/>), for when it's <paramref name="damaged"/> while a change waits. The
+    /// values and the change come from there, and so does whatever can't be read any more; the rest stays as it's stored now.
+    /// </summary>
+    private static AddressSettings FromKnown(string known, string damaged)
+    {
+        var settings = Parse(known).Settings;
+        if (SettingsJson.ParseObject(damaged) is not { } stored || SettingsCheck.LostFields(Section, damaged) is not { } lost)
+        {
+            return settings;
+        }
+
+        var left = new JsonObject();
+        foreach (var (name, value) in stored)
+        {
+            if (!lost.Contains(name) && !Is(name, nameof(Saved)) && !Is(name, nameof(Pending)))
+            {
+                left[name] = value?.DeepClone();
+            }
+        }
+
+        var (rest, readable) = Parse(left.ToJsonString());
+        if (!readable)
+        {
+            return settings;
+        }
+
+        settings.FormerCookieDomains = Has(nameof(FormerCookieDomains)) ? rest.FormerCookieDomains : settings.FormerCookieDomains;
+        settings.FormerHttp = Has(nameof(FormerHttp)) ? rest.FormerHttp : settings.FormerHttp;
+        settings.TokenTrialEnded = Has(nameof(TokenTrialEnded)) ? rest.TokenTrialEnded : settings.TokenTrialEnded;
+        settings.Kept = Has(nameof(Kept)) ? rest.Kept : settings.Kept;
+        foreach (var (name, value) in rest.Other ?? [])
+        {
+            (settings.Other ??= [])[name] = value;
+        }
+
+        return settings;
+
+        static bool Is(string name, string field) => name.Equals(field, StringComparison.OrdinalIgnoreCase);
+        bool Has(string field) => left.Any(one => Is(one.Key, field));
     }
 
     /// <summary>
@@ -272,6 +437,12 @@ internal sealed class AddressSnapshot
 
     /// <summary>A change waits to be confirmed.</summary>
     public bool Waiting { get; }
+
+    /// <summary>
+    /// HomePort had no public address before the waiting change, so it answered on any name and goes on doing that: nobody
+    /// can say which ones people use.
+    /// </summary>
+    public bool AnyNameWaiting => Waiting && _pendingHost is null;
 
     /// <summary>The old public address, only while a change waits (<see cref="PendingAddress.OldPublicUrl"/>).</summary>
     public string? PendingUrl { get; }

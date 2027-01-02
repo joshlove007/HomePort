@@ -350,10 +350,9 @@ internal static partial class SettingsApiEndpoints
     {
         var now = await read(call, cancellationToken);
         var next = await read(call, cancellationToken);
-        if (string.IsNullOrWhiteSpace(ifMatch) || ifMatch.Split(',', StringSplitOptions.TrimEntries).Contains("*"))
+        if (ETags.Missing(ifMatch) is { } missing)
         {
-            return (now, next, new AdminError(StatusCodes.Status428PreconditionRequired,
-                "Send the ETag of the settings you read in If-Match (not *), so you don't undo a change you haven't seen."));
+            return (now, next, missing);
         }
 
         if (ETags.Mismatch(ETagOf(now), ifMatch) is { } stale)

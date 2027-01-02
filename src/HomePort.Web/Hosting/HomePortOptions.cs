@@ -21,6 +21,7 @@ internal sealed class HomePortOptions
     private string? _publicUrl;
     private string? _cookieDomain;
     private AddressSnapshot? _address;
+    private KnownTrial? _knownTrial;
 
     /// <summary>
     /// Where the database, keys and backups live. The container image sets <c>/config</c>; when empty it's
@@ -105,6 +106,13 @@ internal sealed class HomePortOptions
     internal AddressSnapshot Address => Volatile.Read(ref _address) ?? AddressSnapshot.FromCompose(Compose);
 
     internal void Apply(AddressSnapshot address) => Volatile.Write(ref _address, address);
+
+    /// <summary>The address change that's waiting, kept by <see cref="AddressChanges"/>; null when none is.</summary>
+    internal KnownTrial? KnownTrial
+    {
+        get => Volatile.Read(ref _knownTrial);
+        set => Volatile.Write(ref _knownTrial, value);
+    }
 
     /// <summary>The trusted proxy the last forwarded request came through, for the admin page to show.</summary>
     internal IPAddress? LastProxy { get; set; }

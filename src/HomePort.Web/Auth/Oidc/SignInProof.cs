@@ -379,10 +379,15 @@ internal static class SignInProof
     /// what's remembered stays until <see cref="UsedUp"/>.
     /// </summary>
     public static async Task<AdminError?> RequireAndKeepAsync(
-        AdminCall call, ConfirmGroup group, string? code, string purpose, CancellationToken cancellationToken, ConfirmNeed need = ConfirmNeed.Any)
+        AdminCall call, ConfirmGroup group, string? code, string purpose, CancellationToken cancellationToken, ConfirmNeed need = ConfirmNeed.Any, bool justNow = false) =>
+        (await PassAndKeepAsync(call, group, code, purpose, need, cancellationToken, justNow)).Refused;
+
+    /// <summary>As <see cref="RequireAndKeepAsync"/>, with what that covers for the rest of the same change, as in <see cref="PassAsync"/>.</summary>
+    public static async Task<(AdminError? Refused, ConfirmChoice? Covers)> PassAndKeepAsync(
+        AdminCall call, ConfirmGroup group, string? code, string purpose, ConfirmNeed need, CancellationToken cancellationToken, bool justNow = false)
     {
         var settings = await StepUp.SettingsAsync(call.Services, cancellationToken);
-        return (await RequireAsync(call, settings, settings.ChoiceFor(group), new ConfirmAsk(group, need), code, purpose, cancellationToken)).Refused;
+        return await RequireAsync(call, settings, settings.ChoiceFor(group), new ConfirmAsk(group, need, justNow), code, purpose, cancellationToken);
     }
 
     /// <summary>Loosening the settings themselves asks every time, also while they say that nothing does.</summary>

@@ -54,6 +54,9 @@ internal sealed class HttpsSettings
     /// </summary>
     public List<string>? Tunnels { get; set; }
 
+    /// <summary>When the <c>admin</c> command turned it off: so what's saved differs from a change that was waiting, which can't undo it then.</summary>
+    public DateTime? ResetAt { get; set; }
+
     /// <summary>Fields a later version adds.</summary>
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? Other { get; set; }
@@ -80,10 +83,10 @@ internal sealed class HttpsSettings
     /// Whether https is on in the database, or was before a change that may still be undone. Read inside the write that
     /// depends on it.
     /// </summary>
-    public static async Task<bool> IsOnAsync(HomePortDb db, CancellationToken cancellationToken)
+    public static async Task<bool> IsOnAsync(HomePortDb db, AddressChanges changes, CancellationToken cancellationToken)
     {
         var json = await db.Settings.AsNoTracking().Where(s => s.Name == Section).Select(s => s.Json).FirstOrDefaultAsync(cancellationToken);
-        var waiting = (await AddressSettings.ReadAsync(db, cancellationToken)).Settings.Pending?.Sections.Find(section => section.Section == Section);
+        var waiting = (await changes.ReadAsync(db, cancellationToken)).Settings.Pending?.Sections.Find(section => section.Section == Section);
         return Parse(json)?.State == HttpsState.On || Parse(waiting?.Json)?.State == HttpsState.On;
     }
 

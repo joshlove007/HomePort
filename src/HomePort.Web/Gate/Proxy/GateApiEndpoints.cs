@@ -718,22 +718,23 @@ internal static class GateApiEndpoints
     /// </summary>
     private static async Task<bool> MayClaimAsync(AdminCall call, string host, CancellationToken cancellationToken)
     {
-        var options = call.Services.GetRequiredService<HomePortOptions>();
+        // By the values without a change that's waiting: the app would stay when that's undone. Names it adds are taken all the same.
+        var address = await Address.AddressInForce.ReadAsync(call.Db, call.Services.GetRequiredService<HomePortOptions>(), cancellationToken);
         var gate = await new SettingsStore(call.Db, call.Time).GetAsync<GateSettings>(GateSettings.Section, cancellationToken);
-        var portal = Uri.TryCreate(options.PublicUrl, UriKind.Absolute, out var url) && url.HostNameType == UriHostNameType.Dns ? url.HostName() : null;
+        var portal = Uri.TryCreate(address.Settled.PublicUrl, UriKind.Absolute, out var url) && url.HostNameType == UriHostNameType.Dns ? url.HostName() : null;
         // Never PublicUrl's parent: under duckdns.org or synology.me that would be other people's names.
-        var underOwnDomain = new[] { gate.AppDomain, options.CookieDomain, portal }
+        var underOwnDomain = new[] { gate.AppDomain, address.Settled.CookieDomain, portal }
             .Select(domain => GateSettings.NormalizeHostName(domain ?? string.Empty).TrimStart('.'))
             .Any(domain => domain.Contains('.', StringComparison.Ordinal) && host.EndsWith("." + domain, StringComparison.Ordinal));
         if (!underOwnDomain || UnknownHosts.IsLoopback(host) || System.Net.IPAddress.TryParse(host, out _) ||
-            options.AdditionalHosts.Any(name => GateSettings.NormalizeHostName(name ?? string.Empty) == host))
+            address.IsPortalHost(host) || address.Both.SelectMany(one => one.AdditionalHosts).Any(name => GateSettings.NormalizeHostName(name ?? string.Empty) == host))
         {
             return false;
         }
 
         var owner = call.OwnerScope;
         var tabs = await call.Db.Tabs.AsNoTracking().Where(t => t.Owner != owner).Select(t => new { t.Url, t.LocalUrl }).ToListAsync(cancellationToken);
-        return !tabs.SelectMany(tab => new[] { tab.Url, tab.LocalUrl }).Any(address => Tabs.TabUrls.CouldOpen(address, host));
+        return !tabs.SelectMany(tab => new[] { tab.Url, tab.LocalUrl }).Any(link => Tabs.TabUrls.CouldOpen(link, host));
     }
 
     /// <summary>

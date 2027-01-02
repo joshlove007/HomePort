@@ -24,6 +24,11 @@ internal static class PlanCommand
             return await AdminCommands.RefuseAsync(services, command, output, "There's no such plan.");
         }
 
+        if (PlansAdmin.IsAddressChange(PlanDocument.Parse(plan.Operations)))
+        {
+            return await AdminCommands.RefuseAsync(services, command, output, PlansAdmin.AddressOnPage.Message);
+        }
+
         foreach (var line in (plan.Text ?? "This plan has no description.").Split('\n'))
         {
             await output.WriteLineAsync(Safe(line));

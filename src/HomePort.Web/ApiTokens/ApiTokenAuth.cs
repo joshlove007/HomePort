@@ -188,7 +188,7 @@ internal static partial class ApiTokenAuth
         expires == ApiToken.Never && ApiTokensAdmin.NeverExpiresRefusal(kind, ApiTokenScopes.Parse(scopes), networks, trusted) is not null
             ? "it never expires, which its settings don't allow"
             : ownerScope is not null && ItemOwners.Parse(ownerScope) is null ? "its owner limit isn't one HomePort knows"
-            : kind != ApiToken.KindScript && ApiTokenScopes.Parse(scopes).Contains(AdminApi.AgentScopes.SigninWrite) ? "signin:write is only for a script's token" : null;
+            : kind != ApiToken.KindScript && ApiTokenScopes.Parse(scopes).FirstOrDefault(ApiTokensAdmin.IsForScripts) is { } scope ? $"{scope} is only for a script's token" : null;
 
     /// <summary>Whether <paramref name="address"/> is in one of the token's networks (any address when it has none).</summary>
     internal static bool AllowedFrom(string? networks, IPAddress? address)

@@ -77,7 +77,7 @@ internal sealed partial class UnknownHosts
     public bool IsKnown(HostString host)
     {
         var names = Current;
-        if (names.Address.PortalHost is not { } portalHost || _answer == UnknownHostAnswer.Allow)
+        if (names.Address.PortalHost is not { } portalHost || names.Address.AnyNameWaiting || _answer == UnknownHostAnswer.Allow)
         {
             return true;
         }
