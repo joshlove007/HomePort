@@ -58,6 +58,35 @@ public sealed class LogbookNotifierTests : IClassFixture<SecurityAlertsFixture>
     }
 
     [Fact]
+    public async Task Each_weakened_setting_is_notified_but_many_settings_cant_pass_the_hourly_limit()
+    {
+        await ChannelAsync();
+        var source = Source();
+        var proxies = await WeakenedAsync("trusted-proxies");
+        var confirm = await WeakenedAsync("confirm-its-you");
+        var again = await WeakenedAsync("trusted-proxies");
+        await DeliverAsync();
+
+        Assert.Equal(LogbookNotify.Sent, await StateAsync(proxies));
+        Assert.Equal(LogbookNotify.Sent, await StateAsync(confirm));
+        Assert.Equal(LogbookNotify.Held, await StateAsync(again));
+
+        // HomePort doesn't know a source's settings, so made-up ones pass the deduplication. The source's limit stops them.
+        var made = new List<long>();
+        for (var i = 0; i < 20; i++)
+        {
+            made.Add(await WeakenedAsync("setting-" + (char)('a' + i)));
+        }
+
+        var sent = await DeliverAsync();
+
+        Assert.Equal(LogbookNotifier.HourlyLimit - 2, sent.Count(a => made.Any(id => a.ThrottleKey == "logbook:" + id)));
+        Assert.Equal(LogbookNotify.Capped, await StateAsync(made[^1]));
+
+        Task<long> WeakenedAsync(string setting) => AddAsync(source, setting, type: LogbookEvent.WeakenedType);
+    }
+
+    [Fact]
     public async Task An_alert_sent_while_the_clock_ran_ahead_holds_nothing_back()
     {
         await ChannelAsync();
@@ -199,11 +228,12 @@ public sealed class LogbookNotifierTests : IClassFixture<SecurityAlertsFixture>
         await scope.ServiceProvider.GetRequiredService<SettingsStore>().SaveAsync(SecurityAlertSettings.Section, settings, Cancel);
     }
 
-    private async Task<long> AddAsync(string source, string subject, string? critical = null, LogbookNotify state = LogbookNotify.Pending)
+    private async Task<long> AddAsync(string source, string subject, string? critical = null, LogbookNotify state = LogbookNotify.Pending,
+        string type = "io.rigging.exposure.changed.v1")
     {
         var entry = new LogbookEntry
         {
-            Source = source, EventId = Guid.NewGuid().ToString("N"), Type = "io.rigging.exposure.changed.v1", Subject = subject,
+            Source = source, EventId = Guid.NewGuid().ToString("N"), Type = type, Subject = subject,
             Time = Now, Received = Now, Severity = "alert", Critical = critical, Body = "{\"data\":{}}"u8.ToArray(),
             KeyId = "k", Signature = "s", Notify = state, Notified = state == LogbookNotify.Queued ? Now : null,
         };

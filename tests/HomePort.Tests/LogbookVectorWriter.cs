@@ -172,47 +172,59 @@ public sealed class LogbookVectorWriter
 
     private void Weakened()
     {
-        var body = (JsonObject? data, string severity, string? subject, string? critical, bool delivered) =>
-            Body(LogbookEvent.WeakenedType, severity, data ?? Change(), subject, critical, delivered);
+        // The subject is the setting's fixed name, unless a case says otherwise.
+        string Event(JsonObject data, string severity = "alert", string? critical = null, bool delivered = false) =>
+            Body(LogbookEvent.WeakenedType, severity, data, data["setting"]?.GetValue<string>(), critical, delivered);
+        string About(string? subject) => Body(LogbookEvent.WeakenedType, "alert", Change(), subject);
 
-        Case("valid-security-weakened", "A weakened security setting is an alert; by is left out when no person changed it.", ["rigging-a"]);
-        Accept(body(Change(), "alert", null, null, false), notified: true, known: true);
+        Case("valid-security-weakened", "A weakened security setting is an alert whose subject is the setting's fixed name.", ["rigging-a"]);
+        Accept(Event(Change()), notified: true, known: true);
 
-        Case("security-weakened-without-by", "The same word before and after, and nobody to name.", ["rigging-a"]);
-        Accept(body(Change(by: null, before: "listed", after: "listed"), "alert", null, null, false), notified: true, known: true);
+        Case("security-weakened-without-by", "No person changed it, and the same word before and after.", ["rigging-a"]);
+        Accept(Event(Change(by: null, before: "listed", after: "listed")), notified: true, known: true);
 
         Case("security-weakened-delivered", "The source already delivered it.", ["rigging-a"]);
-        Accept(body(null, "alert", null, null, true), notified: false, known: true);
+        Accept(Event(Change(), delivered: true), notified: false, known: true);
 
         Case("security-weakened-longest", "Words of 64 characters and a name of 64 code points.", ["rigging-a"]);
         var longest = new string('a', 64);
-        Accept(body(Change(longest, string.Concat(Enumerable.Repeat("\U0001F600", 64)), longest, longest), "alert", null, null, false), notified: true, known: true);
+        Accept(Event(Change(longest, string.Concat(Enumerable.Repeat("\U0001F600", 64)), longest, longest)), notified: true, known: true);
 
-        Case("strict-security-weakened", "An alert with no subject or critical, and just its members.", ["rigging-a"]);
-        Invalid(body(null, "warning", null, null, false), "logbook");
-        Invalid(body(null, "alert", "rigging", null, false), "logbook");
-        Invalid(body(null, "alert", null, "tier0", false), "logbook");
+        Case("security-weakened-per-setting", "Two settings within an hour are both notified; the first one again is held.", ["rigging-a"]);
+        Accept(Event(Change()), notified: true, known: true);
+        Accept(Event(Change("confirm-its-you", before: "second-step", after: "password")), notified: true, known: true);
+        Accept(Event(Change()), notified: false, known: true);
+
+        Case("strict-security-weakened", "An alert without critical, and just its members.", ["rigging-a"]);
+        Invalid(Event(Change(), severity: "warning"), "logbook");
+        Invalid(Event(Change(), critical: "tier0"), "logbook");
         foreach (var missing in new[] { "setting", "before", "after" })
         {
             var data = Change();
             data.Remove(missing);
-            Invalid(body(data, "alert", null, null, false), "logbook");
+            Invalid(Body(LogbookEvent.WeakenedType, "alert", data, "trusted-proxies"), "logbook");
         }
 
         var extra = Change();
         extra["link"] = "/settings";
-        Invalid(body(extra, "alert", null, null, false), "logbook");
+        Invalid(Event(extra), "logbook");
+
+        Case("strict-security-weakened-subject", "The subject is exactly the setting: never missing, another setting, or with anything added.", ["rigging-a"]);
+        foreach (var subject in new[] { null, "confirm-its-you", "setting/trusted-proxies", "trusted-proxies/1", "trusted-proxies-", "trusted" })
+        {
+            Invalid(About(subject), "logbook");
+        }
 
         Case("strict-security-weakened-words", "Fixed words: letters joined by single hyphens, 64 at most. A name of 1 to 64 code points.", ["rigging-a"]);
         foreach (var word in new[] { "", new string('a', 65), "proxy2", "a.b", "a b", "Any", "-any", "any-", "a--b", "any\n" })
         {
-            Invalid(body(Change(after: word), "alert", null, null, false), "logbook");
+            Invalid(Event(Change(after: word)), "logbook");
         }
 
-        Invalid(body(Change(setting: "192.0.2.1"), "alert", null, null, false), "logbook");
-        Invalid(body(Change(before: "192.0.2.1"), "alert", null, null, false), "logbook");
-        Invalid(body(Change(by: string.Empty), "alert", null, null, false), "logbook");
-        Invalid(body(Change(by: new string('n', 65)), "alert", null, null, false), "logbook");
+        Invalid(Event(Change(setting: "192.0.2.1")), "logbook");
+        Invalid(Event(Change(before: "192.0.2.1")), "logbook");
+        Invalid(Event(Change(by: string.Empty)), "logbook");
+        Invalid(Event(Change(by: new string('n', 65))), "logbook");
     }
 
     private static JsonObject Change(string setting = "trusted-proxies", string? by = "alex", string before = "none", string after = "any")
