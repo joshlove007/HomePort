@@ -46,9 +46,11 @@
     if (!item || browserDrags) {
       return;
     }
-    const until = Date.now() + 10000;
+    // Counted in tries, not time: a call can stop the whole page for longer than any wait here, and the server's answer may
+    // only get in after that.
+    let tries = 200;
     const end = () => {
-      if (!item.isConnected || Date.now() > until) {
+      if (!item.isConnected) {
         return;
       }
       // The server marks the row once the drag has started there; ending it earlier would end nothing.
@@ -57,7 +59,7 @@
         const event = new MouseEvent('dragend', { bubbles: true });
         Object.defineProperty(event, 'dataTransfer', { value: { dropEffect: 'none', effectAllowed: 'none', files: [], items: [], types: [] } });
         item.dispatchEvent(event);
-      } else {
+      } else if (tries-- > 0) {
         waiting = setTimeout(end, 50);
       }
     };

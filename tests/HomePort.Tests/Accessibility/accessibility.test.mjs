@@ -378,7 +378,7 @@ const dockedTab = ({ known = 'unknown', up = 'up', framing = null, src = APP + '
     history: { replaceState() {}, pushState() {} }, localStorage: { getItem: () => null, setItem() {} }, HTMLElement: Element, Element, HTMLIFrameElement: Element,
     getComputedStyle: () => ({ getPropertyValue: () => '' }), CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options?.detail; } },
     setTimeout: (callback, wait) => { timers.set(++id, [callback, wait]); return id; }, clearTimeout: key => timers.delete(key), setInterval: callback => { reload = callback; return 1; },
-    fetch: async url => ({ ok: true, json: async () => url.endsWith('/frame-check') ? { verdict: answers.framing } :
+    fetch: async url => ({ ok: true, json: async () => url.endsWith('/frame-check') ? { verdict: await answers.framing } :
       { state: url.includes('/known') ? answers.known : answers.up } }) });
   vm.runInContext(source('dock-host.js'), realm);
   vm.runInContext(source('portal.js'), realm);
@@ -409,7 +409,7 @@ const dockedTab = ({ known = 'unknown', up = 'up', framing = null, src = APP + '
     'no hello, and it forgot HomePort': async () => { answers.known = 'forgotten'; await frameLoads(); await after(4000); },
     'no hello, and no clear answer': async () => { answers.known = 'unknown'; await frameLoads(); await after(4000); },
   };
-  return { pane, frame, answers, sent, after, loads: () => loads, event: async name => { await events[name](); await settle(); },
+  return { pane, frame, answers, sent, after, waits: () => new Set([...timers.values()].map(([, wait]) => wait)), loads: () => loads, event: async name => { await events[name](); await settle(); },
     // What covers the app, if anything, and what is known against it.
     now: () => [pane.dataset.state === 'failed' ? pane.dataset.reason : 'open', pane.dataset.frameHint ?? null].join('/') };
 };
@@ -498,6 +498,49 @@ test('a Co-Admin can show a blocked app anyway, for this time only', async () =>
   assert.deepEqual([tab.now(), tab.loads()], ['blocked/blocked', 2]);
 });
 
+test('a docked app that says hello is shown, whether the check that calls it blocked is in before that or after', async () => {
+  for (const order of [['the check', 'hello'], ['hello', 'the check']]) {
+    const tab = dockedTab({ frameHint: 'blocked', frameRecheck: 'true', framing: 'blocked' });
+    await settle();
+    let answer;
+    tab.answers.framing = new Promise(resolve => { answer = resolve; });
+    await tab.event('Try again');
+    for (const step of order) {
+      if (step === 'hello') {
+        await tab.event('hello');
+      } else {
+        answer('blocked');
+        await settle();
+        assert.equal(tab.now(), order[0] === step ? 'blocked/blocked' : 'open/');
+      }
+    }
+    await tab.event('its frame loads');
+    for (const wait of [...tab.waits()].filter(wait => wait <= 1500)) { await tab.after(wait); }
+    assert.deepEqual([tab.now(), tab.pane.dataset.state, tab.pane.dataset.hint], ['open/', 'loaded', undefined], order.join());
+  }
+});
+
+test('Show the page anyway needs one click, also when the server cannot reach the app or it is on this computer', async () => {
+  for (const options of [{ up: 'down' }, { up: 'unknown', src: 'http://127.0.0.1:8080/' }]) {
+    for (const slow of [false, true]) {
+      const tab = await blockedTab({ frameRecheck: 'true', framing: 'blocked', timeout: 'reload', timeoutMs: '1000', ...options });
+      await tab.event('Try again');
+      await tab.event('Show the page anyway');
+      if (slow) { await tab.after(8000); }
+      await tab.event('its frame loads');
+      await tab.after(0);
+      assert.deepEqual([tab.now(), tab.pane.dataset.state, tab.pane.dataset.hint], ['open/blocked', 'loaded', 'unknown'], JSON.stringify([options, slow]));
+    }
+  }
+
+  // Only for that time: Try again asks the server as before.
+  const tab = await blockedTab({ up: 'down' });
+  await tab.event('Show the page anyway');
+  await tab.event('Try again');
+  await tab.event('its frame loads');
+  assert.equal(tab.now(), 'down/blocked');
+});
+
 test('a slow blocked app keeps the bar when it has loaded after all', async () => {
   const tab = await blockedTab();
   await tab.event('Try again');
@@ -529,10 +572,10 @@ const dragPage = () => {
   document.documentElement = { toggleAttribute() {} };
   const row = new Element();
   const beside = Object.assign(new Element(), { closest: () => null });
-  const page = { marked: false, ended: [], timer: null };
+  const page = { marked: false, ended: [], timer: null, now: 0 };
   Object.assign(row, { isConnected: true, closest: () => row, classList: { contains: () => page.marked },
     dispatchEvent: event => { page.ended.push(event); page.marked = false; document.dispatch('dragend', { target: row }); } });
-  vm.runInContext(source('admin-drag.js'), vm.createContext({ document, window: {}, Element,
+  vm.runInContext(source('admin-drag.js'), vm.createContext({ document, window: {}, Element, Date: { now: () => page.now },
     MouseEvent: class { constructor(type, options) { Object.assign(this, options, { type }); } },
     setTimeout: callback => { page.timer = callback; return 1; }, clearTimeout: () => { page.timer = null; } }));
   page.on = (name, target = row) => document.dispatch(name, { target, touches: [{}] });
@@ -551,6 +594,24 @@ test('a touch the phone takes away ends the drag once the server has started it'
   page.wait();
   // Blazor only passes on a drag event that has a dataTransfer.
   assert.deepEqual(page.ended.map(event => [event.type, event.bubbles, typeof event.dataTransfer]), [['dragend', true, 'object']]);
+});
+
+test('a touch taken away ends the drag after a long stop too, and a drag that never starts is not waited for for ever', () => {
+  const page = dragPage();
+  page.on('touchstart');
+  page.on('touchcancel');
+  // The page stands still during a call, and its timer goes off before the server's answer is in.
+  page.now += 60000;
+  page.wait();
+  page.marked = true;
+  page.wait();
+  assert.equal(page.ended.length, 1);
+
+  page.on('touchstart');
+  page.on('touchcancel');
+  let waits = 0;
+  for (; page.timer && waits < 1000; waits++) { page.wait(); }
+  assert.equal(waits, 201);
 });
 
 test("a long press that becomes the browser's own drag goes on after the touch is cancelled", () => {

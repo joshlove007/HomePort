@@ -274,6 +274,10 @@
     }
     const again = fresh.has(pane);
     fresh.delete(pane);
+    // Someone asked to see it whatever HomePort thinks, and the server can't reach all that a browser can.
+    if (navigations.get(pane)?.anyway) {
+      return Promise.resolve('unknown');
+    }
     return fetch(`/api/tabs/${encodeURIComponent(id)}/reachable${again ? '?fresh=1' : ''}`, {
       credentials: 'same-origin',
       headers: { Accept: 'application/json' },
@@ -298,7 +302,7 @@
   };
   const coverLocal = (pane, frame) => {
     try {
-      return loopback(new URL(frame.dataset.src, location.href).hostname) && !localShown(pane);
+      return loopback(new URL(frame.dataset.src, location.href).hostname) && !localShown(pane) && !navigations.get(pane)?.anyway;
     } catch {
       return false;
     }
@@ -620,7 +624,7 @@
   };
 
   // Loads (or reloads) a pane's app. "force" is Try again: it loads even what is known to fail, and asks the server
-  // afresh. "anyway" doesn't have HomePort check first whether a blocked app still refuses: its check can be wrong.
+  // afresh. "anyway" shows the app whatever HomePort's own checks would say (still refusing, or down): they can be wrong.
   const navigate = (pane, force, anyway = false) => {
     const frame = frameOf(pane);
     if (pane.dataset.dockPause) {
@@ -642,6 +646,7 @@
       fresh.add(pane);
     }
     watch(pane);
+    navigations.get(pane).anyway = anyway;
     if (failure === 'blocked' && !anyway && pane.dataset.frameRecheck === 'true') {
       checkAgain(pane);
     }
@@ -934,8 +939,8 @@
       if (navigation) {
         navigation.hello = true;
       }
-      // The server may have called it down (it can't always reach what the browser can): the hello says otherwise.
-      if (navigation && pane.dataset.state === 'failed' && (pane.dataset.reason === 'down' || pane.dataset.reason === 'forgotten')) {
+      // The server may have called it down or blocked (it doesn't always see what the browser does): the hello says otherwise.
+      if (navigation && pane.dataset.state === 'failed' && ['down', 'blocked', 'forgotten'].includes(pane.dataset.reason)) {
         delete pane.dataset.reason;
         pane.dataset.state = 'loading';
       }
