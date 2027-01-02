@@ -675,6 +675,24 @@ public sealed partial class SettingsApiTests
     }
 
     [Fact]
+    public async Task A_held_mapping_goes_with_another_address_only_when_the_token_says_yes()
+    {
+        await SaveRawAsync(OidcSettings.Section, """{"enabled":true,"groupMappings":{"owners":0}}""");
+        await SaveRawAsync(OidcProviderSettings.SectionFor("generic"), """{"enabled":true,"clientId":"homeport","discoveryUrl":"https://id.example.com","heldGroups":["owners"],"heldFor":"https://ship.example.com/ homeport"}""");
+        var (token, _, _) = await SignInTokenAsync(high: true);
+        var etag = (await GetAsync(Generic, token)).ETag;
+
+        using var refused = await PatchAsync(Generic, token, """{"clientId":"another","changesWhoSignsIn":true}""", etag);
+        Assert.NotEqual(HttpStatusCode.OK, refused.StatusCode);
+        Assert.Contains("signin.gives-admin-rights", await refused.Content.ReadAsStringAsync(TestContext.Current.CancellationToken), StringComparison.Ordinal);
+        Assert.Contains("\"heldGroups\":[\"owners\"]", await RawAsync(OidcProviderSettings.SectionFor("generic")), StringComparison.Ordinal);
+
+        using var allowed = await PatchAsync(Generic, token, """{"clientId":"another","changesWhoSignsIn":true,"giveAdminRights":true}""", etag);
+        Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
+        Assert.DoesNotContain("\"heldGroups\":[\"owners\"]", await RawAsync(OidcProviderSettings.SectionFor("generic")), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Two_spellings_of_a_group_keep_their_order()
     {
         await SaveRawAsync(OidcSettings.Section, """{"enabled":true,"groupMappings":{"owners":4,"OWNERS":0,"staff":4}}""");

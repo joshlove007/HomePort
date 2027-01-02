@@ -96,7 +96,7 @@ public sealed class OidcAdminRightsTests
         Assert.Equal(
             [
                 nameof(OidcProviderSettings.BackChannelChosen), nameof(OidcProviderSettings.BackChannelLogout), nameof(OidcProviderSettings.ClientAuth),
-                nameof(OidcProviderSettings.ClientSecretExpires), nameof(OidcProviderSettings.ClientSecretFile), nameof(OidcProviderSettings.ConnectionChanged), nameof(OidcProviderSettings.FrontChannelLogout), nameof(OidcProviderSettings.Name),
+                nameof(OidcProviderSettings.ClientSecretExpires), nameof(OidcProviderSettings.ClientSecretFile), nameof(OidcProviderSettings.ConnectionChanged), nameof(OidcProviderSettings.FrontChannelLogout), nameof(OidcProviderSettings.HeldFor), nameof(OidcProviderSettings.Name),
                 nameof(OidcProviderSettings.RecheckHours), nameof(OidcProviderSettings.SignOutAtProvider), nameof(OidcProviderSettings.SignOutChosen), nameof(OidcProviderSettings.TrustProviderTwoFactor),
                 nameof(OidcProviderSettings.TwoFactor), nameof(OidcProviderSettings.TwoFactorAcr),
             ],

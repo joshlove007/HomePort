@@ -138,7 +138,7 @@
             {
                 <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2" role="status">
                     Signing in with this SHIP works now, but SHIP doesn't share its people. To change that, SHIP makes a new secret for HomePort and the old one stops at once.
-                    If it goes wrong halfway, nobody can sign in with SHIP until you connect again. To leave sign-in as it is, untick People and groups.
+                    If it goes wrong halfway, nobody can sign in with SHIP until you connect again. @KeepsSignIn(look.Follows)
                 </MudAlert>
                 <MudCheckBox T="bool" @bind-Value="_replaceAccepted" Dense="true" Color="Color.Warning" Label="Replace HomePort's sign-in with SHIP" />
             }
@@ -257,6 +257,11 @@
         }
     }
 
+    // The box can't be unticked when HomePort follows this SHIP.
+    internal static string KeepsSignIn(bool follows) => follows
+        ? "To leave sign-in as it is, don't tick the box below. In SHIP, open Settings, Apps (sign in with SHIP) and turn on “Directory feed (read-only)” for the HomePort app instead."
+        : "To leave sign-in as it is, untick People and groups.";
+
     private async Task<CurrentUser> CallerAsync() => CurrentUser.From((await AuthenticationState).User);
 
     private async Task LoadLinkAsync(CurrentUser caller)
@@ -331,10 +336,10 @@
             {
                 _replaces = true;
             }
-            else if (start is { Nothing: true })
+            else if (start is { Nothing: { } nothing })
             {
                 _nothing = true;
-                _message = "Everything works already: SHIP is docked, people sign in with it, and what you asked for is shared. The detailed settings are under Tabs and Single sign-on.";
+                _message = nothing;
             }
             else if (start?.Url is { } url)
             {

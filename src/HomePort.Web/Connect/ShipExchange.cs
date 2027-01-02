@@ -228,7 +228,7 @@ internal sealed class ShipExchange(DockFetchSettings settings, TimeProvider time
         {
             using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, both.Token);
             var bytes = await DockFetch.ReadAsync(response, MaxAnswer, both.Token);
-            return (response.StatusCode, bytes is null || response.Content.Headers.ContentType?.MediaType != "application/json" ? null : Parse(bytes), Wait(response.Headers.RetryAfter), true);
+            return (response.StatusCode, bytes is null || !string.Equals(response.Content.Headers.ContentType?.MediaType, "application/json", StringComparison.OrdinalIgnoreCase) ? null : Parse(bytes), Wait(response.Headers.RetryAfter), true);
         }
         catch (Exception exception) when (exception is HttpRequestException or IOException or InvalidOperationException ||
                                           (exception is OperationCanceledException && !cancellationToken.IsCancellationRequested))

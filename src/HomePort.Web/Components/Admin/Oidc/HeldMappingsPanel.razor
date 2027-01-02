@@ -4,6 +4,10 @@
 
 @* The group mappings that wait for an Admin since a SHIP was connected (HeldMappings): who would become an Admin or
    Co-Admin, and a tick of its own for each. Nothing is ticked beforehand. *@
+@if (_allowed is { } allowed)
+{
+    <MudAlert Severity="Severity.Success" Dense="true" Class="mb-4" role="status" data-hp-held-allowed="">@allowed</MudAlert>
+}
 @if (_held.Count > 0)
 {
     <MudAlert Severity="Severity.Warning" Class="mb-4" data-hp-held-mappings="">
@@ -50,6 +54,7 @@
     private readonly HashSet<(string Provider, string Group)> _ticked = [];
     private bool _busy;
     private string? _error;
+    private string? _allowed;
 
     // Only once the page is live: it asks SHIP.
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -61,11 +66,17 @@
         }
     }
 
-    private async Task LoadAsync() => _held = await HeldMappings.ReadAsync(Scopes, await CallerAsync(), ProviderId, CancellationToken.None);
+    internal async Task LoadAsync()
+    {
+        var before = _held;
+        _held = await HeldMappings.ReadAsync(Scopes, await CallerAsync(), ProviderId, CancellationToken.None);
+        // A tick was for the list as it was then.
+        _ticked.RemoveWhere(t => !before.Any(b => (b.ProviderId, b.Group) == t && _held.Any(h => HeldMappings.Same(h, b))));
+    }
 
     private async Task<CurrentUser> CallerAsync() => CurrentUser.From((await AuthenticationState).User);
 
-    private void Tick(HeldMapping held, bool on)
+    internal void Tick(HeldMapping held, bool on)
     {
         if (on)
         {
@@ -77,19 +88,26 @@
         }
     }
 
-    private async Task AllowAsync(HeldMapping held)
+    internal async Task AllowAsync(HeldMapping held)
     {
         if (_busy || !_ticked.Contains((held.ProviderId, held.Group)))
         {
             return;
         }
 
-        (_busy, _error) = (true, null);
+        (_busy, _error, _allowed) = (true, null, null);
         try
         {
             var caller = await CallerAsync();
-            _error = (await ConfirmBox.RunAsync(Dialogs, () => HeldMappings.AllowAsync(Scopes, caller, held, new Confirmation(null), CancellationToken.None),
+            var done = false;
+            _error = (await ConfirmBox.RunAsync(Dialogs, async () =>
+                {
+                    var error = await HeldMappings.AllowAsync(Scopes, caller, held, new Confirmation(null), CancellationToken.None);
+                    done = error is null;
+                    return error;
+                },
                 held.Level <= GroupLevels.CoAdmin ? "This makes people Admins or Co-Admins." : "This lets a group mapping count."))?.Message;
+            _allowed = done ? $"Allowed: {Shown(held.Group)} gives {held.Role} now." : null;
             // Whatever the list says now was not what was ticked.
             _ticked.Remove((held.ProviderId, held.Group));
             await LoadAsync();

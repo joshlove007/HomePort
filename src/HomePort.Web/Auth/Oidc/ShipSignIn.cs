@@ -169,6 +169,10 @@ internal static class ShipSignIn
         return (config with { Global = global }).With(OidcPresets.Ship, OidcAdminRights.AsSaved(Ship, stored, Submitted(stored, request)));
     }
 
+    /// <summary>What saving would let go of (<see cref="OidcAdminRights.LetGo"/>).</summary>
+    public static IReadOnlyList<string> LetGo(OidcConfig config, ShipSetupRequest request) =>
+        config.GetProvider(OidcPresets.Ship) is var stored ? OidcAdminRights.LetGo(Ship, stored, Submitted(stored, request)) : [];
+
     private static OidcPreset Ship => OidcPresets.Find(OidcPresets.Ship)!;
 
     /// <summary>What <see cref="SaveAsync"/> would switch off with this address and client (<see cref="OidcAdminRights.ForgetTrust"/>), for the page to say first.</summary>
@@ -213,7 +217,7 @@ internal static class ShipSignIn
     /// must answer first. Settings this page doesn't ask about are kept.
     /// </summary>
     public static async Task<string?> SaveAsync(IServiceScopeFactory scopes, CurrentUser caller, ShipSetupRequest request, CancellationToken cancellationToken, Confirmation? confirmation = null,
-        Action<IReadOnlyList<string>>? forgotten = null, OidcProviderSettings? loaded = null)
+        Action<IReadOnlyList<string>>? forgotten = null, OidcProviderSettings? loaded = null, IReadOnlyList<string>? agreed = null)
     {
         if (!await OidcAdminActions.IsAdminAsync(scopes, caller, cancellationToken))
         {
@@ -256,7 +260,7 @@ internal static class ShipSignIn
 
         confirmation ??= new Confirmation(request.Code);
         if (await OidcAdminActions.SaveProviderAsync(
-                scopes, caller, OidcPresets.Ship, Submitted(provider, request), typed.Length > 0 ? typed : SecretStore.Masked, confirmation, cancellationToken, forgotten, loaded) is { } refused)
+                scopes, caller, OidcPresets.Ship, Submitted(provider, request), typed.Length > 0 ? typed : SecretStore.Masked, confirmation, cancellationToken, forgotten, loaded, agreed) is { } refused)
         {
             // There's no file field here to clear.
             return refused == CredentialBindings.ReenterFile("client secret") ? SecretFileMoved : refused;

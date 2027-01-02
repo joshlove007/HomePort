@@ -49,7 +49,7 @@ internal sealed record ConnectLook(string? Ship, string? Problem)
 /// sign-in works, and this would give it a new secret, so the admin says first that they want that. <see cref="CanDock"/>: the
 /// manifest is fine but doesn't offer this, so only docking is left.
 /// </summary>
-internal sealed record ConnectStart(string? Url, AdminError? Error = null, bool Nothing = false, bool Replaces = false, bool CanDock = false);
+internal sealed record ConnectStart(string? Url, AdminError? Error = null, string? Nothing = null, bool Replaces = false, bool CanDock = false);
 
 /// <summary>
 /// <b>Connect SHIP</b> (C29, docs/suite/connect-exchange.md in OwnWaters): docking, sign-in and people with one approval in
@@ -57,7 +57,7 @@ internal sealed record ConnectStart(string? Url, AdminError? Error = null, bool 
 /// takes what comes back, and the work after that (the exchange first) runs here on the server, whether or not the page is
 /// still open. Who may do it and whether they're still an Admin is asked again at every step.
 /// </summary>
-internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConnectAttempts attempts, ShipExchange exchange, HomePortOptions options, TimeProvider time, ILogger<ShipConnect> logger)
+internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConnectAttempts attempts, ShipExchange exchange, DockPairing pairing, HomePortOptions options, TimeProvider time, ILogger<ShipConnect> logger)
 {
     public const string PagePath = "/admin/connect/ship";
 
@@ -82,6 +82,10 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
 
     public const string NotSupported =
         "This SHIP can't be connected in one go yet: it's an older version, or it runs without its broker. Update SHIP and try again. Until then you can dock it and set up sign-in by hand.";
+
+    /// <summary>The same when SHIP is docked already, so there's no docking to offer.</summary>
+    public const string NotSupportedDocked =
+        "This SHIP can't be connected in one go yet: it's an older version, or it runs without its broker. Update SHIP and try again. Until then you can set up sign-in by hand. SHIP is docked already.";
 
     /// <summary>How long a code lives at most.</summary>
     private static readonly TimeSpan CodeLifetime = TimeSpan.FromMinutes(2);
@@ -258,9 +262,10 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
 
         // The manifest says whether this SHIP has the exchange (C29 §2), and nothing else does.
         var docks = app.Origin == ship && app.PairingPath is not null;
+        var docked = await DockedAsync(db, store, ship, cancellationToken);
         if (!docks || !(app.Connects || request.DockOnly))
         {
-            return Refused(NotSupported) with { CanDock = docks };
+            return Refused(docked is null ? NotSupported : NotSupportedDocked) with { CanDock = docks && docked is null };
         }
 
         var people = !request.DockOnly && (request.People || look.Follows);
@@ -271,10 +276,10 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
         }
 
         var asksSignIn = !request.DockOnly && (!signInWorks || (people && !peopleWork));
-        var docked = await DockedAsync(db, store, ship, cancellationToken);
         if (!asksSignIn && docked is not null)
         {
-            return new(null, Nothing: true);
+            return new(null, Nothing: request.DockOnly ? $"SHIP is docked already, as the tab “{docked.Value.Tab.Name}”. HomePort didn't look at anything else."
+                : $"There's nothing to do: SHIP is docked and single sign-on with it is on{(people ? ", and HomePort can read its people" : null)}. The detailed settings are under Tabs and Single sign-on.");
         }
 
         if (asksSignIn && signInWorks && !request.ReplacesSignIn)
@@ -299,6 +304,7 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
                 State = state,
                 Created = time.GetUtcNow().UtcDateTime,
                 TabName = draft.Name.Trim(),
+                WasDocked = docked is not null,
                 AsksSignIn = asksSignIn,
                 AsksPeople = asksSignIn && people,
                 AsksFullApp = fullApp,
@@ -462,7 +468,8 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
         var now = time.GetUtcNow().UtcDateTime;
         if (attempt.Take(values, now))
         {
-            attempt.Late = now - attempt.Created > DockPairing.Lifetime;
+            // Held for docking from here: sign-in comes first and may take longer than what's left of the 10 minutes.
+            attempt.Late = now - attempt.Created > DockPairing.Lifetime || !pairing.Answered(state, caller);
             Run(attempt);
         }
 
@@ -638,11 +645,11 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
     // The word as it came, for the audit log: somebody else may have written it.
     private static string Said(string? value) => DockRules.Text(value, 200) is { } text ? $"\"{text}\"" : value is null ? "nothing" : "something unreadable";
 
-    private async Task EndAsync(ShipConnectAttempt attempt, string why)
+    private Task EndAsync(ShipConnectAttempt attempt, string why)
     {
-        await using var scope = scopes.CreateAsyncScope();
-        scope.ServiceProvider.GetRequiredService<DockPairing>().GiveUp(attempt.State, attempt.Admin, keep: false);
+        pairing.GiveUp(attempt.State, attempt.Admin, keep: false);
         attempt.End(why);
+        return Task.CompletedTask;
     }
 
     /// <summary>The exchange, as often as the contract allows (§7), and saving what came of it.</summary>
@@ -843,7 +850,7 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
             return;
         }
 
-        var (error, note) = await CommitAsync(services, attempt, registration, rehearse: false);
+        var error = await CommitAsync(services, attempt, registration, rehearse: false);
         if (error is not null)
         {
             if (error.Code == AddressChangedCode)
@@ -863,7 +870,7 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
         }
 
         (attempt.PeopleShared, attempt.FullApp, attempt.Registration) = (registration.People, registration.FullApp, null);
-        attempt[ConnectPart.SignIn] = new(ConnectState.Done, "“Sign in with SHIP” is on. The other ways to sign in stay as they are." + note);
+        attempt[ConnectPart.SignIn] = new(ConnectState.Done, "“Sign in with SHIP” is on. The other ways to sign in stay as they are.");
     }
 
     /// <summary>
@@ -896,7 +903,7 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
         attempt.HadSignIn |= same && config.IsUsable(attempt.ProviderId);
         var made = new ShipRegistration(same && config.GetProvider(attempt.ProviderId).ClientId is { Length: > 0 } known ? known : "homeport", ShipConnectAttempts.NewVerifier(),
             ["openid", "profile", "email", "groups"], attempt.AsksPeople, false);
-        var (error, _) = await CommitAsync(services, attempt, made, rehearse: true);
+        var error = await CommitAsync(services, attempt, made, rehearse: true);
         if (error is null)
         {
             return true;
@@ -915,11 +922,10 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
     }
 
     /// <summary>Saves the registration and turns sign-in on, in one transaction. A rehearsal does all of it and keeps none.</summary>
-    private async Task<(AdminError? Error, string? Note)> CommitAsync(IServiceProvider services, ShipConnectAttempt attempt, ShipRegistration registration, bool rehearse)
+    private async Task<AdminError?> CommitAsync(IServiceProvider services, ShipConnectAttempt attempt, ShipRegistration registration, bool rehearse)
     {
         var db = services.GetRequiredService<HomePortDb>();
         var store = services.GetRequiredService<SettingsStore>();
-        string? note = null;
         var before = (await OidcConfig.LoadAsync(store, CancellationToken.None)).GetProvider(attempt.ProviderId);
         var files = await SignInMethods.PrepareSaveAsync(services, CancellationToken.None, (attempt.ProviderId, Submitted(before, attempt, registration)));
         var error = await AdminWrite.RunAsync(db, async () => await SignInMethods.KeepAnAdminWayInAsync(services, files, async () =>
@@ -944,13 +950,11 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
             // Nobody becomes an Admin by connecting (C29 §6). Mappings from before that could do it are held back until an
             // Admin has seen who gets the level (HeldMappings), also while HomePort follows SHIP: they'd count once that stops.
             IReadOnlyList<string> hold = [];
-            note = null;
             // The question takes SHIP's word that it only sends groups it was asked for, so without that scope they're held anyway.
             var asks = await QuestionAsync([], whileFollowing: true) is not null;
             if (asks || !registration.Scopes.Contains("groups"))
             {
                 hold = [.. OidcAdminRights.AdminMappings(After(config, []), attempt.ProviderId, await db.Groups.AsNoTracking().ToListAsync(CancellationToken.None)).Select(m => m.Group)];
-                note = hold.Count > 0 ? " Group mappings that would make people Admins or Co-Admins are held back until you allow them." : null;
                 if (await QuestionAsync(hold, whileFollowing: false) is not null)
                 {
                     return new AdminError(StatusCodes.Status409Conflict,
@@ -988,11 +992,12 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
                 global.Enabled = true;
                 var was = now.GetProvider(attempt.ProviderId);
                 var next = OidcAdminRights.AsSaved(OidcPresets.Find(attempt.ProviderId)!, was, Submitted(was, attempt, registration));
-                next.HeldGroups = [.. next.HeldGroups ?? [], .. held];
+                // Connecting lets none go, also from an address before this one.
+                next.HeldGroups = [.. was.HeldGroups ?? [], .. held];
                 return (now with { Global = global }).With(attempt.ProviderId, next);
             }
         }, CancellationToken.None) ?? (rehearse ? Rehearsed : null), CancellationToken.None);
-        return (error == Rehearsed ? null : error, note);
+        return error == Rehearsed ? null : error;
     }
 
     // An error takes the transaction back.
@@ -1042,6 +1047,16 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
         var values = attempt.Return!;
         await using var scope = scopes.CreateAsyncScope();
         var outcome = await DockConnect.FinishAsync(scope.ServiceProvider, attempt.Admin, attempt.State, values.Result, values.Capabilities, values.Surfaces, CancellationToken.None, values.Gated);
+        // Another Admin connected the same SHIP meanwhile: there's a tab for it, which is what this one was for too.
+        if (!outcome.Succeeded && !attempt.WasDocked &&
+            await DockedAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), scope.ServiceProvider.GetRequiredService<SettingsStore>(), attempt.Ship, CancellationToken.None) is { } other)
+        {
+            pairing.GiveUp(attempt.State, attempt.Admin, keep: false);
+            attempt.TabName = other.Tab.Name;
+            attempt[ConnectPart.Docking] = new(ConnectState.Done, $"SHIP is docked already, as the tab “{other.Tab.Name}”. Another Admin did that meanwhile, so what it may do in HomePort is what they chose.");
+            return;
+        }
+
         attempt[ConnectPart.Docking] = outcome.Succeeded ? new(ConnectState.Done, outcome.Message)
             : new(ConnectState.Problem, outcome.Message, outcome.CanRetry ? ConnectNext.TryAgain : ConnectNext.NewAllow);
     }

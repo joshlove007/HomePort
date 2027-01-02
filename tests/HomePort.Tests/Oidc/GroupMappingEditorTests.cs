@@ -168,6 +168,35 @@ public sealed class GroupMappingEditorTests
     }
 
     [Fact]
+    public async Task A_mapping_that_waits_says_so_in_the_preview_and_when_tried()
+    {
+        using var test = new OidcTestApp();
+        await test.ConfigureAsync(global: g => g.GroupMappings = new() { ["Crew"] = GroupLevels.Admin }, provider: p => p.HeldGroups = ["Crew"]);
+        using var client = await test.SignedInClientAsync(await test.AddUserAsync("held-preview", GroupLevels.Admin));
+
+        var own = await client.GetStringAsync(new Uri("/admin/oidc/keycloak", UriKind.Relative), Ct);
+        Assert.Contains("&quot;Crew&quot; waits for an Admin: it gives nobody its level yet", own, StringComparison.Ordinal);
+        Assert.DoesNotContain("of &quot;Crew&quot; join", own, StringComparison.Ordinal);
+        Assert.Contains("&quot;Crew&quot; waits for an Admin for people signing in with", await client.GetStringAsync(new Uri("/admin/oidc", UriKind.Relative), Ct), StringComparison.Ordinal);
+
+#pragma warning disable BL0005 // Not rendered: only what it says is looked at.
+        var editor = new GroupMappingEditor
+        {
+            Rows = [new() { Source = "Crew", GroupId = GroupLevels.Admin }, new() { Source = "Family", GroupId = GroupLevels.PowerUser }],
+            Groups = [new() { Id = GroupLevels.Admin, Name = "Admin" }, new() { Id = GroupLevels.PowerUser, Name = "Power User" }, new() { Id = GroupLevels.User, Name = "User", IsDefault = true }],
+            Held = ["crew"],
+            UpdateGroups = true,
+            Sample = "Crew, Family",
+        };
+        Assert.Equal("\"Crew\" waits for an Admin and gives nothing yet. A new account would join Power User. An account they already have loses nothing.", editor.SampleResult);
+        editor.HeldAt = "SHIP";
+        Assert.EndsWith("Anywhere else: They'd join Admin, also if they already have an account.", editor.SampleResult, StringComparison.Ordinal);
+#pragma warning restore BL0005
+        editor.Sample = "Family";
+        Assert.Equal("They'd join Power User, also if they already have an account.", editor.SampleResult);
+    }
+
+    [Fact]
     public void Blank_keys_are_kept_in_storage_but_never_listed()
     {
         var rows = GroupMappingRows.From(Legacy);

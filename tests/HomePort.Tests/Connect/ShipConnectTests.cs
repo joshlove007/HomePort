@@ -146,7 +146,7 @@ public sealed partial class ShipConnectTests : IAsyncDisposable
         Assert.False((await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetAsync<ShipDirectorySettings>(ShipDirectorySettings.Section, Ct)).On);
         // Nothing of it is left to use, and all of it works now.
         Assert.Equal((null, null, null), (attempt.Code, attempt.Verifier, attempt.Registration));
-        Assert.True((await TryStartAsync(admin)).Nothing);
+        Assert.Contains("single sign-on with it is on, and HomePort can read its people", (await TryStartAsync(admin)).Nothing, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -313,6 +313,13 @@ public sealed partial class ShipConnectTests : IAsyncDisposable
         Assert.DoesNotContain("connect_", start.Url!, StringComparison.Ordinal);
         Assert.Equal(ConnectState.Done, (await FinishAsync(admin, _ship.Allow(start.Url!)))[ConnectPart.Docking].State);
         await NothingSavedAsync();
+
+        // Docked by now, and nothing about sign-in, which is off.
+        var again = await TryStartAsync(admin);
+        Assert.Equal((ShipConnect.NotSupportedDocked, false), (again.Error?.Message, again.CanDock));
+        var nothing = (await Connect.StartAsync(admin.User, Current, request, Confirmed.Passed, Ct)).Nothing!;
+        Assert.Contains("docked already", nothing, StringComparison.Ordinal);
+        Assert.DoesNotContain("sign", nothing, StringComparison.Ordinal);
 
         _ship.App.Manifest = "{}";
         foreach (var dockOnly in new[] { true, false })
@@ -823,6 +830,7 @@ public sealed partial class ShipConnectTests : IAsyncDisposable
     public async Task Mappings_that_make_admins_wait_for_a_tick_and_an_earlier_trust_goes(bool own)
     {
         await LeftoversAsync(own);
+        SaysNames();
         var admin = await SignInAsync();
 
         var attempt = await FinishAsync(admin, _ship.Allow(await StartAsync(admin)));
@@ -854,6 +862,7 @@ public sealed partial class ShipConnectTests : IAsyncDisposable
     public async Task A_sign_in_after_connect_gets_no_level_from_a_held_mapping_whatever_ship_sends(bool asksForGroups)
     {
         await LeftoversAsync();
+        SaysNames();
         _ship.Change = answer =>
         {
             var client = (Dictionary<string, object?>)answer["client"]!;
@@ -964,6 +973,7 @@ public sealed partial class ShipConnectTests : IAsyncDisposable
     public async Task A_group_ship_doesnt_show_cant_be_allowed()
     {
         await LeftoversAsync(group: "Secret admins");
+        SaysNames();
         var admin = await SignInAsync();
         await FinishAsync(admin, _ship.Allow(await StartAsync(admin)));
 

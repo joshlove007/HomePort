@@ -273,13 +273,20 @@ else
         try
         {
             var request = Request;
-            if (_isAdmin && await OidcAdminRights.QuestionAsync(Scopes, now => ShipSignIn.After(now, request), CancellationToken.None) is { } question &&
-                !await UserConfirmDialog.AskAsync(Dialogs, new("Give admin rights?", question, "Confirm")))
+            IReadOnlyList<string> waiting = [];
+            OidcConfig After(OidcConfig now)
+            {
+                waiting = ShipSignIn.LetGo(now, request);
+                return ShipSignIn.After(now, request);
+            }
+
+            var question = _isAdmin ? await OidcAdminRights.QuestionAsync(Scopes, After, CancellationToken.None) : null;
+            if (question is not null && !await UserConfirmDialog.AskAsync(Dialogs, new("Give admin rights?", question, "Confirm")))
             {
                 return;
             }
 
-            if (await ConfirmBox.RunAsync(Dialogs, confirmation => ShipSignIn.SaveAsync(Scopes, _caller, request, CancellationToken.None, confirmation, off => _forgotten = off, _stored)) is { } refused)
+            if (await ConfirmBox.RunAsync(Dialogs, confirmation => ShipSignIn.SaveAsync(Scopes, _caller, request, CancellationToken.None, confirmation, off => _forgotten = off, _stored, question is null ? null : waiting)) is { } refused)
             {
                 Snackbar.Add(refused, Severity.Error);
                 return;

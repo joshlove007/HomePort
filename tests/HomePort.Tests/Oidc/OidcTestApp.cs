@@ -32,6 +32,7 @@ internal sealed class OidcTestApp : IDisposable
             services.AddHttpClient<ShipFeed>().ConfigurePrimaryHttpMessageHandler(() => Ship);
             services.AddHttpClient(nameof(ShipActivity)).ConfigurePrimaryHttpMessageHandler(() => Ship);
             services.AddSingleton<TimeProvider>(Time);
+            services.AddSingleton<ShipClaimValues>(ClaimValues);
             services.AddSingleton(new DockFetchSettings(TimeSpan.FromMinutes(5), (_, _) => new KeptHandler(DockApp ?? new NoDockApp())));
             // Tests read SHIP themselves, when they say so.
             services.Remove(services.Single(s => s.ImplementationType == typeof(ShipSyncWorker)));
@@ -51,6 +52,9 @@ internal sealed class OidcTestApp : IDisposable
 
     /// <summary>SHIP's directory feed, at the same address as <see cref="Idp"/>.</summary>
     public FakeShipFeed Ship { get; } = new();
+
+    /// <summary>What SHIP says its groups claim sends; nothing unless set, as it is for now.</summary>
+    public FakeClaimValues ClaimValues { get; } = new();
 
     /// <summary>What answers when HomePort reads a Dock app; nothing unless set.</summary>
     public HttpMessageHandler? DockApp { get; set; }
@@ -173,6 +177,13 @@ internal sealed class NoDockApp : HttpMessageHandler
 }
 
 /// <summary>The real clock plus an offset tests can move.</summary>
+internal sealed class FakeClaimValues : ShipClaimValues
+{
+    public Func<ShipGroup, IReadOnlyList<string>?>? Says { get; set; }
+
+    public override IReadOnlyList<string>? Of(ShipGroup group) => Says is { } says ? says(group) : base.Of(group);
+}
+
 internal sealed class ShiftedTime : TimeProvider
 {
     public TimeSpan Offset { get; set; }

@@ -9,10 +9,12 @@ using Microsoft.EntityFrameworkCore;
 namespace HomePort.Web.Auth.Oidc;
 
 /// <summary>A mapping that waits for an Admin: what it would give, and to whom. Also one that was given a lower level since.</summary>
+/// <param name="At">The provider's address and client this is about (<see cref="OidcAdminRights.TargetText"/>).</param>
+/// <param name="Mappings">All the provider's mappings: which one counts for a group depends on the others.</param>
 /// <param name="Role">The name of the HomePort group it stands for.</param>
 /// <param name="Updates">People who have an account get the level too, at their next sign-in. Otherwise only new accounts do.</param>
 /// <param name="People">Everyone in the group now, by SHIP's ids; null when HomePort can't tell (<paramref name="Unknown"/> says why), and then it can't be allowed.</param>
-internal sealed record HeldMapping(string ProviderId, string Group, int Level, string Role, bool Updates, IReadOnlyDictionary<Guid, string>? People, string? Unknown);
+internal sealed record HeldMapping(string ProviderId, string At, string Mappings, string Group, int Level, string Role, bool Updates, IReadOnlyDictionary<Guid, string>? People, string? Unknown);
 
 /// <summary>
 /// The group mappings that would make people Admins or Co-Admins through a SHIP that was just connected (C29 §6). They count
@@ -20,7 +22,10 @@ internal sealed record HeldMapping(string ProviderId, string Group, int Level, s
 /// </summary>
 internal static class HeldMappings
 {
-    public const string Changed = "Who is in this group, or what it gives, changed meanwhile. Look at the list again.";
+    public const string Changed = "Who is in this group, what it gives, or where people sign in changed meanwhile. Look at the list again.";
+
+    // What the audit entry may take (AdminAudit cuts at 2000).
+    private const int AuditedPeople = 1500;
 
     /// <summary>The held mappings with their people, for an Admin: of <paramref name="providerId"/>, or of every provider. Asks SHIP only when there are any that count.</summary>
     public static async Task<IReadOnlyList<HeldMapping>> ReadAsync(IServiceScopeFactory scopes, CurrentUser caller, string? providerId, CancellationToken cancellationToken)
@@ -56,21 +61,27 @@ internal static class HeldMappings
             return [.. held.Select(h => h with { Unknown = "While HomePort takes its people from SHIP, the groups linked there decide, and no mapping counts." })];
         }
 
-        var all = new List<HeldMapping>();
-        foreach (var provider in held.GroupBy(h => h.ProviderId))
+        ShipClaimValues values;
+        await using (var scope = scopes.CreateAsyncScope())
+        {
+            values = scope.ServiceProvider.GetRequiredService<ShipClaimValues>();
+        }
+
+        var all = held.Where(h => h.Unknown is not null).ToList();
+        foreach (var provider in held.Where(h => h.Unknown is null).GroupBy(h => h.ProviderId))
         {
             var (snapshot, issuer, problem, _) = await ShipDirectoryAdmin.ReadShipAsync(scopes, caller, cancellationToken, addresses[provider.Key]);
             all.AddRange(provider.Select(h => snapshot is not null && issuer == addresses[provider.Key]
-                ? Resolve(snapshot, h)
-                : h with { Unknown = problem ?? "HomePort doesn't read this SHIP's people, so it can't say who is in the group." }));
+                ? Resolve(snapshot, h, values)
+                : h with { Unknown = problem ?? "HomePort doesn't read this SHIP's people, so it can't say who is in the group. Connect SHIP again with “People and groups”." }));
         }
 
         return all;
     }
 
     /// <summary>
-    /// Lets one mapping count, for the people the Admin saw. SHIP is asked again first: with anybody else in the group, or
-    /// another level, nothing changes.
+    /// Lets one mapping count, for the people the Admin saw. SHIP is asked again first: with anybody else in the group, another
+    /// level, other mappings, or another address, client or group claim, nothing changes.
     /// </summary>
     public static async Task<AdminError?> AllowAsync(
         IServiceScopeFactory scopes, CurrentUser caller, HeldMapping seen, Confirmation confirmation, CancellationToken cancellationToken)
@@ -111,18 +122,42 @@ internal static class HeldMappings
                 return unconfirmed;
             }
 
+            // Inside the lock, and the same address and client as the list's: that list was SHIP's own.
             var provider = FormSnapshot.Copy(config.GetProvider(providerId));
             provider.HeldGroups = [.. (provider.HeldGroups ?? []).Where(g => !g.Equals(now.Group, StringComparison.OrdinalIgnoreCase))];
+            provider.HeldFor = provider.HeldGroups.Count == 0 ? null : provider.HeldFor;
             await store.SaveAsync(OidcProviderSettings.SectionFor(providerId), provider, cancellationToken);
             AdminAudit.Add(db, caller, call.Time, OidcAdminActions.AdminGroupsAction,
-                $"{providerId}: \"{now.Group}\" ({now.People!.Count} people) counts again and gives the level {now.Role}");
+                $"{providerId}: \"{DockRules.Text(now.Group, 300)}\" counts again and gives the level {now.Role}. In it: {Audited(now.People!)}");
             await db.SaveChangesAsync(cancellationToken);
             return null;
         }, cancellationToken), cancellationToken);
     }
 
-    private static bool Same(HeldMapping a, HeldMapping b) =>
-        a.Level == b.Level && a.Updates == b.Updates && a.People is not null && b.People is not null && a.People.Keys.ToHashSet().SetEquals(b.People.Keys);
+    /// <summary>Whether both say the same about the same people, by their names too: an Admin allows what they read.</summary>
+    public static bool Same(HeldMapping a, HeldMapping b) =>
+        a with { People = null } == b with { People = null } && a.People is not null && b.People is not null && a.People.Count == b.People.Count &&
+        a.People.All(person => b.People.TryGetValue(person.Key, out var name) && name == person.Value);
+
+    // Names and ids, as many as fit, and how many there are.
+    private static string Audited(IReadOnlyDictionary<Guid, string> people)
+    {
+        var listed = new List<string>();
+        var length = 0;
+        foreach (var (id, name) in people.OrderBy(p => p.Value, StringComparer.OrdinalIgnoreCase))
+        {
+            var text = $"{name} [{id}]";
+            if ((length += text.Length + 2) > AuditedPeople)
+            {
+                break;
+            }
+
+            listed.Add(text);
+        }
+
+        var more = people.Count - listed.Count;
+        return people.Count == 0 ? "nobody" : $"{DockRules.Number(people.Count)} {(people.Count == 1 ? "person" : "people")}: {string.Join(", ", listed)}{(more > 0 ? $" and {DockRules.Number(more)} more" : null)}";
+    }
 
     // Without their people yet.
     private static async Task<IReadOnlyList<HeldMapping>> HeldAsync(HomePortDb db, OidcConfig config, string providerId, CancellationToken cancellationToken)
@@ -134,17 +169,40 @@ internal static class HeldMappings
         }
 
         var groups = await db.Groups.AsNoTracking().ToListAsync(cancellationToken);
+        var preset = OidcPresets.Find(providerId)!;
+        var at = OidcAdminRights.TargetText(preset, provider);
+        // The list comes from SHIP's groups, so it says nothing about a level somebody gets from another claim.
+        var unknown = provider.HeldFor is { } from && from != at
+                ? "It was held back for the SHIP this provider pointed at before. Save the provider on its page: HomePort asks there whether it may count now."
+            : preset.GroupClaimFor(provider, config.Global) is var claim && claim != "groups"
+                ? $"HomePort reads people's groups from “{DockRules.Text(claim, 100)}” here and not from SHIP's groups, so it can't say who gets this. Set the group claim to “groups” on the provider's page."
+            : null;
+        var mappings = GroupMapper.Format(provider.MappingTable(config.Global).OrderBy(m => m.Key, StringComparer.Ordinal).ToDictionary());
         return [.. OidcAdminRights.AllMappings(config, providerId, groups)
-            .Where(m => provider.Holds(m.Group)).Select(m => new HeldMapping(providerId, m.Group, m.Level, GroupLabels.Name(m.Level, groups), provider.ShouldUpdateGroups(config.Global), null, null))];
+            .Where(m => provider.Holds(m.Group)).Select(m => new HeldMapping(providerId, at, mappings, m.Group, m.Level, GroupLabels.Name(m.Level, groups), provider.ShouldUpdateGroups(config.Global), null, unknown))];
     }
 
     private static string? AddressOf(OidcConfig config, string providerId) =>
         OidcPresets.Find(providerId)?.DiscoveryUrlFor(config.GetProvider(providerId)) is { } discovery ? ShipSignIn.Origin(discovery) : null;
 
     /// <summary>Everyone in the SHIP groups that sign-in would find this mapping for, also through groups inside them.</summary>
-    private static HeldMapping Resolve(ShipSnapshot snapshot, HeldMapping held)
+    private static HeldMapping Resolve(ShipSnapshot snapshot, HeldMapping held, ShipClaimValues values)
     {
-        var groups = snapshot.Groups.Values.Where(g => g is { Hidden: false, Name: { } name } && GroupMapper.Variants(name).Contains(held.Group, StringComparer.OrdinalIgnoreCase)).ToList();
+        // A helper group has no name, but its people may still be sent something for it.
+        var all = snapshot.Groups.Values.Select(g => (Group: g, Values: values.Of(g))).ToList();
+        if (all.Exists(g => g.Values is null) || !GroupMapper.TryParse(held.Mappings, out var mappings, out _))
+        {
+            return held with
+            {
+                Unknown = "SHIP doesn't say yet which of its groups this name stands for when people sign in, so HomePort can't be sure who gets the level, and doesn't guess. " +
+                    "A later version of SHIP will say it. Until then give people their level under Users, or take people from SHIP and choose the group there.",
+            };
+        }
+
+        // As sign-in finds it (OidcFlow), so nobody gets the level who isn't on the list.
+        var table = GroupMapper.Table(mappings);
+        var groups = all.Where(g => g.Values!.Any(value => GroupMapper.Find(table, value) is { } found && found.Key.Equals(held.Group, StringComparison.OrdinalIgnoreCase)))
+            .Select(g => g.Group).ToList();
         if (groups.Count == 0)
         {
             return held with { Unknown = "SHIP doesn't show HomePort a group with this name, so HomePort can't say who is in it." };

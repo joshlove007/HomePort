@@ -576,7 +576,7 @@ public sealed class OidcSignInTests : IDisposable
     [Theory]
     [InlineData(OidcSettings.ModeFirst, GroupLevels.PowerUser, GroupLevels.PowerUser, null)]
     [InlineData(OidcSettings.ModeHighest, GroupLevels.PowerUser, GroupLevels.PowerUser, null)]
-    [InlineData(OidcSettings.ModeLowest, GroupLevels.PowerUser, GroupLevels.PowerUser, GroupLevels.PowerUser)]
+    [InlineData(OidcSettings.ModeLowest, GroupLevels.PowerUser, GroupLevels.PowerUser, null)]
     public void A_held_mapping_is_skipped_but_takes_no_admin_rights(string mode, int? fresh, int? user, int? admin)
     {
         var mapped = MappedLevel.Of([(GroupLevels.Admin, true), (GroupLevels.PowerUser, false)], mode);
@@ -585,6 +585,10 @@ public sealed class OidcSignInTests : IDisposable
         // On its own it gives nothing, and never more than it would have given itself.
         Assert.Null(MappedLevel.Of([(GroupLevels.Admin, true)], mode).For(GroupLevels.User));
         Assert.Equal(GroupLevels.CoAdmin, MappedLevel.Of([(GroupLevels.CoAdmin, true), (GroupLevels.Admin, false)], OidcSettings.ModeFirst).Group);
+        // Nor does anybody get less because another mapping decides meanwhile.
+        Assert.Null(mapped.For(GroupLevels.CoAdmin));
+        Assert.Null(MappedLevel.Of([(GroupLevels.CoAdmin, true)], mode).For(GroupLevels.Admin));
+        Assert.Null(MappedLevel.Of([(GroupLevels.Admin, true), (GroupLevels.User, false)], mode).For(GroupLevels.PowerUser));
         // A Co-Admin whom it would have made an Admin stays a Co-Admin.
         Assert.Null(MappedLevel.Of([(GroupLevels.Admin, true), (GroupLevels.PowerUser, false)], OidcSettings.ModeHighest).For(GroupLevels.CoAdmin));
     }
