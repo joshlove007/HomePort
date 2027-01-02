@@ -7,9 +7,13 @@ using HomePort.Web.Admin;
 using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Auth.ShipDirectory;
+using HomePort.Web.Backups;
 using HomePort.Web.Components.Admin;
 using HomePort.Web.Connect;
 using HomePort.Web.Dock;
+using HomePort.Web.Gate;
+using HomePort.Web.SelfService;
+using HomePort.Web.Tabs;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -44,7 +48,92 @@ public sealed partial class ShipConnectTests
         { DockApps.Section, "{\"apps\":null}", "which apps are docked" },
         { DockApps.Section, "{\"apps\":{\"1\":null}}", "which apps are docked" },
         { ShipSettings.Section, "{", "where SHIP is" },
+        { SelfServiceSettings.Section, "{\"passwordPortal\":{\"url\":5}}", "recovery and sign-up" },
+        { GateSettings.Section, "{", "the gate" },
+        { TabFrameHints.Section, "{", "which tabs can't be shown" },
+        { TabFrameHints.Section, "{\"blocked\":null}", "which tabs can't be shown" },
     };
+
+    public static TheoryData<string> EverySection => [.. SettingsCheck.KnownSections.Select(s => s.Key).Append(TabFrameHints.Section).Append(OidcProviderSettings.SectionFor("generic")).Distinct()];
+
+    /// <summary>For every section there is, so a new one that connecting reads is noticed: either it stops before it starts and the code goes out, or it doesn't matter.</summary>
+    [Theory]
+    [MemberData(nameof(EverySection))]
+    public async Task Any_section_that_cant_be_read_stops_it_in_time_or_doesnt_matter(string section)
+    {
+        const string Json = "[[[]]]";
+        var admin = await SignInAsync();
+        var good = await RowAsync(section);
+        await StoreAsync(section, Json);
+        var problem = (await Connect.LookAsync(FakeShip.Origin, Current, Ct)).Problem;
+        var refused = await TryStartAsync(admin);
+        Assert.Equal(problem, refused.Error?.Message);
+
+        await StoreAsync(section, good);
+        var back = _ship.Allow(await StartAsync(admin));
+        await StoreAsync(section, Json);
+        var attempt = await FinishAsync(admin, back);
+
+        Assert.Equal(problem is null ? 1 : 0, _ship.Exchanges.Count);
+        Assert.Equal(problem is null, attempt[ConnectPart.Docking].State == ConnectState.Done);
+        Assert.Equal(problem is null, attempt[ConnectPart.SignIn].State == ConnectState.Done);
+        if (problem is not null)
+        {
+            Assert.Equal(problem, attempt[ConnectPart.Docking].Message);
+        }
+
+        Assert.Equal(Json, await RowAsync(section));
+    }
+
+    /// <summary>Only the password portal says that the other provider is a SHIP.</summary>
+    [Theory]
+    [InlineData("\"https://old.example.test\"", "5")]
+    [InlineData("5", "\"SHIP\"")]
+    public async Task Another_ship_that_only_the_password_portal_knows_isnt_missed(string url, string name)
+    {
+        var admin = await SignInAsync();
+        await StoreAsync(OidcProviderSettings.SectionFor("generic"), """{"enabled":true,"name":"Login","clientId":"homeport","discoveryUrl":"https://old.example.test/.well-known/openid-configuration"}""");
+        await StoreAsync(SelfServiceSettings.Section, $$$"""{"passwordPortal":{"url":{{{url}}},"name":{{{name}}}}}""");
+
+        var start = await TryStartAsync(admin);
+
+        Assert.Null(start.Url);
+        Assert.Contains("recovery and sign-up", start.Error?.Message, StringComparison.Ordinal);
+        Assert.Empty(_ship.Exchanges);
+    }
+
+    [Theory]
+    [InlineData(DockApps.Section, "{", "which apps are docked")]
+    [InlineData(TabFrameHints.Section, "{", "which tabs can't be shown")]
+    [InlineData(TabFrameHints.Section, "{\"blocked\":null}", "which tabs can't be shown")]
+    public async Task Removing_the_tab_says_what_it_cant_read(string section, string json, string says)
+    {
+        var admin = await SignInAsync();
+        var attempt = await KeptAsync(admin);
+        var good = await RowAsync(section);
+        await StoreAsync(section, json);
+
+        Assert.False(await Connect.CanRemoveTabAsync(attempt));
+        Assert.Contains(says, (await Connect.RemoveTabAsync(admin.User, attempt.Id))?.Message, StringComparison.Ordinal);
+        Assert.Equal(json, await RowAsync(section));
+        Assert.Equal(0, await DeletedAsync());
+
+        await StoreAsync(section, good);
+        Assert.Null(await Connect.RemoveTabAsync(admin.User, attempt.Id));
+        Assert.Equal(1, await DeletedAsync());
+    }
+
+    /// <summary>The tab is gone then, and the gate only reads its settings again.</summary>
+    [Fact]
+    public async Task The_tab_can_go_while_the_gates_settings_cant_be_read()
+    {
+        var admin = await SignInAsync();
+        var attempt = await KeptAsync(admin);
+        await StoreAsync(GateSettings.Section, "{");
+
+        Assert.Null(await Connect.RemoveTabAsync(admin.User, attempt.Id));
+        Assert.Equal(1, await DeletedAsync());
+    }
 
     [Theory]
     [MemberData(nameof(Unreadable))]

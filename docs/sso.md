@@ -221,9 +221,10 @@ security alert. The SHIP tab stays as an ordinary docked app. When this attempt 
 
 Only SHIP can be connected here. For another app's address the page says that it isn't a SHIP, and asks it for nothing more.
 
-While HomePort can't read its single sign-on settings, what's saved about following SHIP, or which apps are docked,
-**Connect SHIP** changes nothing and says which of them it is. When that happens halfway, **Try again** goes on once
-they're repaired.
+While HomePort can't read settings that connecting goes by, such as single sign-on, what's saved about following SHIP, which
+apps are docked, the gate, or recovery and sign-up, **Connect SHIP** changes nothing and says which of them it is. When that
+happens halfway, **Try again** goes on once they're repaired. If HomePort noticed before it asked SHIP for the sign-in
+details, **Try again** only docks SHIP, and sign-in needs a new **Allow** (**Ask SHIP again**).
 
 Connecting again repairs a SHIP sign-in whose secret is missing or refused. For the same SHIP and the same client, the group
 mappings you had count again as they did before, and the page names each one that gives Admin or Co-Admin, with the people in
