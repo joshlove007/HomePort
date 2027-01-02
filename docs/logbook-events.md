@@ -818,13 +818,14 @@ unknown types alike:
 **Notifications.** For alerts, HomePort deduplicates per `(source, type, subject)` (a left-out `subject` counts as a
 value of its own) per hour, so one install can't silence another's alerts: the first goes out, later ones within the
 next 60 minutes are only counted, and the next one sent after that says how many were held. At most 10 alert
-notifications an hour go out per source; past that, alerts still show in HomePort, and the next notification that
-goes out says how many weren't sent.
+notifications an hour go out per source, over all its types and subjects. The tenth says that further ones from that
+source are held back for the rest of the hour; they still show in HomePort. The next notification that goes out after
+that says how many weren't sent. If the source sends no more alerts, no notification with that number follows.
 
 **Critical events.** An event with `critical` and without `delivered` is always sent, through every security alert
 channel, email included. It ignores the kind's alerts switch, the deduplication per `(source, type, subject)` and the
 ordinary limit of 10 an hour, and isn't counted towards them. It has its own, higher cap instead: 30 an hour per
-source. Above that, HomePort sends one summary an hour per source, through every security alert channel, with the
+source, and the thirtieth says so. Above that, HomePort sends one summary an hour per source, through every security alert channel, with the
 count of critical events it didn't send. So a compromised sender can't send critical notifications without limit, but it can't hide a critical event behind
 ordinary ones either. An event with `critical` and `"delivered": "source"` is recorded and shown, marked "Also
 delivered by <app>", and not sent.
@@ -859,8 +860,8 @@ its schema is refused with `invalid-envelope`.
 | Requests per token, before parsing | about 300 a minute (HomePort may tune it; senders stay far below) | `429 rate-limited` |
 | Events (not heartbeats) | 60 a minute and 600 an hour | `429 rate-limited` |
 | Heartbeats | 2 a minute | `429 rate-limited` |
-| Alert notifications | 10 an hour | not sent; counted in the next one |
-| Critical alert notifications (`critical`, without `delivered`) | 30 an hour | not sent; one summary an hour, through every channel, with the count |
+| Alert notifications | 10 an hour | not sent; the tenth says so, and the next one after the hour counts them |
+| Critical alert notifications (`critical`, without `delivered`) | 30 an hour | not sent; the thirtieth says so, and one summary an hour, through every channel, has the count |
 | Acceptance records in the 7-day window (not heartbeats) | 100,000 without `critical`, plus a reserve of 1,000 with it | `503 store-full` / `503 critical-store-full` |
 
 Each rate limit is a token bucket that starts full: the per-token bucket holds 300 and refills 5 a second; events take
@@ -1198,6 +1199,8 @@ know: stored, and raised as an alert.
   ([6.3](#63-revocation-and-ending)).
 - New shared type `io.logbook.security.weakened.v1` ([8.3](#83-iologbooksecurityweakenedv1)), the first shared type with
   a `subject`: the setting's fixed name.
+- HomePort's notification that reaches a source's hourly limit says that further ones are held back
+  ([section 9](#9-what-homeport-shows-and-does)). Senders change nothing for it.
 
 ## 13. Open questions
 

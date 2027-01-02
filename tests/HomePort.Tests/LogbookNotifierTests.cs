@@ -87,6 +87,82 @@ public sealed class LogbookNotifierTests : IClassFixture<SecurityAlertsFixture>
     }
 
     [Fact]
+    public async Task The_tenth_alert_says_more_are_held_back_and_the_first_after_the_hour_counts_them()
+    {
+        const string HeldBack = "That's alert number 10 from it within an hour";
+        await ChannelAsync();
+        var source = Source();
+        // Different types and settings share the limit.
+        var ids = new List<long>();
+        for (var i = 0; i < 12; i++)
+        {
+            ids.Add(i % 2 == 0
+                ? await AddAsync(source, "host/" + i)
+                : await AddAsync(source, "setting-" + (char)('a' + i), type: LogbookEvent.WeakenedType));
+        }
+
+        // A repeat of the first is held by the deduplication, not the limit.
+        var repeat = await AddAsync(source, "host/0");
+        var sent = await DeliverAsync();
+
+        Assert.Equal(ids.Take(10).Select(Key), sent.Where(a => a.Text.Contains(LogbookNotifier.Install(source), StringComparison.Ordinal)).Select(a => a.ThrottleKey));
+        Assert.All(ids.Take(9), id => Assert.DoesNotContain(HeldBack, TextOf(sent, id), StringComparison.Ordinal));
+        Assert.Contains(HeldBack, TextOf(sent, ids[9]), StringComparison.Ordinal);
+        Assert.Equal(LogbookNotify.Capped, await StateAsync(ids[10]));
+        Assert.Equal(LogbookNotify.Capped, await StateAsync(ids[11]));
+        Assert.Equal(LogbookNotify.Held, await StateAsync(repeat));
+
+        // A run that stopped before delivering the tenth says it again; the ninth still doesn't.
+        await _factory.UpdateAsync(db => db.LogbookEntries.Where(e => e.Id == ids[8] || e.Id == ids[9])
+            .ExecuteUpdateAsync(s => s.SetProperty(e => e.Notify, LogbookNotify.Queued), Cancel));
+        sent = await DeliverAsync();
+        Assert.DoesNotContain(HeldBack, TextOf(sent, ids[8]), StringComparison.Ordinal);
+        Assert.Contains(HeldBack, TextOf(sent, ids[9]), StringComparison.Ordinal);
+
+        // The hour passes and the source sends nothing more: nobody is told the number.
+        var earlier = Now.AddHours(-2);
+        await _factory.UpdateAsync(db => db.LogbookEntries.Where(e => e.Source == source && e.Notified != null)
+            .ExecuteUpdateAsync(s => s.SetProperty(e => e.Notified, earlier), Cancel));
+        Assert.DoesNotContain(await DeliverAsync(), a => a.Text.Contains(LogbookNotifier.Install(source), StringComparison.Ordinal));
+
+        // The next one, of yet another type, counts both that were over the limit, whatever their type, and says it once.
+        var next = await AddAsync(source, "host/next", type: "io.rigging.signin.failures.v1");
+        var later = await AddAsync(source, "host/later");
+        sent = await DeliverAsync();
+        Assert.Contains(" 2 other alert(s) from it weren't sent", TextOf(sent, next), StringComparison.Ordinal);
+        Assert.DoesNotContain(HeldBack, TextOf(sent, next), StringComparison.Ordinal);
+        Assert.DoesNotContain("weren't sent", TextOf(sent, later), StringComparison.Ordinal);
+
+        // After a restart, the one that was counting still counts the same.
+        await _factory.UpdateAsync(db => db.LogbookEntries.Where(e => e.Id == next).ExecuteUpdateAsync(s => s.SetProperty(e => e.Notify, LogbookNotify.Queued), Cancel));
+        Assert.Contains(" 2 other alert(s) from it weren't sent", TextOf(await DeliverAsync(), next), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_thirtieth_critical_alert_says_the_rest_are_only_summed_up()
+    {
+        const string Summed = "That's critical alert number 30 from it within an hour";
+        await ChannelAsync();
+        var source = Source();
+        var ids = new List<long>();
+        for (var i = 0; i <= LogbookNotifier.CriticalHourlyLimit; i++)
+        {
+            ids.Add(await AddAsync(source, "c" + i, critical: "tier0"));
+        }
+
+        var sent = await DeliverAsync();
+
+        Assert.DoesNotContain(Summed, TextOf(sent, ids[^3]), StringComparison.Ordinal);
+        Assert.Contains(Summed, TextOf(sent, ids[^2]), StringComparison.Ordinal);
+        // The one over it is told right away, without waiting for another.
+        Assert.Equal(1, Assert.Single(sent, a => a.ThrottleKey == "logbook:critical-summary:" + source).Count);
+    }
+
+    private static string Key(long id) => "logbook:" + id;
+
+    private static string TextOf(IReadOnlyList<SecurityAlert> sent, long id) => Assert.Single(sent, a => a.ThrottleKey == Key(id)).Text;
+
+    [Fact]
     public async Task An_alert_sent_while_the_clock_ran_ahead_holds_nothing_back()
     {
         await ChannelAsync();
