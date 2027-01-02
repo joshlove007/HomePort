@@ -212,8 +212,14 @@ home network or outside, and not through a redirect to another address. When ano
 SHIP answers, when SHIP's answer doesn't match what HomePort asked for, or when SHIP says the approval was used before,
 HomePort connects nothing, docking included. Start again then. A SHIP tab you had before stays. The first and the last
 also raise a security alert. An answer HomePort can't read in full counts as one that doesn't match. After another refusal,
-or an answer that got lost, docking goes on. If HomePort itself fails
-before it's done with SHIP's answer, it stops too and adds no tab. It says so, and you can connect again right away.
+or an answer that got lost, docking goes on. If HomePort itself fails while it saves sign-in, **Try again** repeats only
+that, and nobody has to allow anything again. If it lost SHIP's answer, that counts as an answer that got lost. When SHIP's
+sign-in details aren't complete, the page says what's missing, docking goes on, and **Try again** reads only them again.
+
+Connecting again repairs a SHIP sign-in whose secret is missing or refused. For the same SHIP and the same client, the group
+mappings you had count again as they did before, and the page names each one that gives Admin or Co-Admin, with the people in
+it when HomePort can tell. A mapping that was held back stays held back.
+
 If HomePort's public address changes in between, SHIP's admin has to allow it again. When signing in with SHIP works
 already, HomePort keeps it as it is, unless you ask for a new one. A new one means a new secret in SHIP, so the old one stops. If that goes wrong halfway, signing in with SHIP may
 stop until you connect again; the Local account keeps working.

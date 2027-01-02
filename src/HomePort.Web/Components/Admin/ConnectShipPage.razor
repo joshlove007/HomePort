@@ -74,6 +74,18 @@
                     @if (attempt[ConnectPart.SignIn].State == ConnectState.Done)
                     {
                         <HeldMappingsPanel ProviderId="@attempt.ProviderId" />
+                        @if (attempt.CountAgain is { Count: > 0 } again)
+                        {
+                            <MudAlert Severity="Severity.Info" Dense="true" Class="mb-2" role="status" data-hp-connect-counts-again="">
+                                <strong>These group mappings count again</strong>
+                                <div>They were set up for this SHIP before. Signing in with it works again, so they do too.</div>
+                                @foreach (var mapping in again)
+                                {
+                                    <div class="mt-2"><strong>@(DockRules.Text(mapping.Group, 300) ?? "(a name that can't be shown)") → @mapping.Role.</strong> @WhoCounts(mapping)</div>
+                                }
+                                <div class="mt-2"><a href="@($"/admin/oidc/{attempt.ProviderId}")">Change the mappings</a></div>
+                            </MudAlert>
+                        }
                     }
                     <div class="hp-dock-actions mt-3">
                         @if (Any(attempt, ConnectNext.TryAgain))
@@ -417,6 +429,14 @@
         ConnectState.LeftOut => Severity.Warning,
         _ => Severity.Info,
     };
+
+    private static string WhoCounts(HeldMapping mapping)
+    {
+        var who = mapping.People is not { } people ? "HomePort doesn't know who is in this group."
+            : people.Count == 0 ? "Nobody is in this group now."
+            : string.Join(", ", people.Values.Order(StringComparer.CurrentCultureIgnoreCase)) + ".";
+        return who + (mapping.Updates ? $" Whoever is in it becomes {mapping.Role} at their next sign-in with SHIP." : $" Only a new account starts as {mapping.Role}. Accounts that exist keep their level.");
+    }
 
     private static string Word(ConnectStep step) => step.State switch
     {

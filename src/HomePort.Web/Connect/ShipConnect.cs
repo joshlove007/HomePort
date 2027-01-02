@@ -307,6 +307,7 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
                 WasDocked = docked is not null,
                 AsksSignIn = asksSignIn,
                 AsksPeople = asksSignIn && people,
+                SignInWorked = signInWorks,
                 KeepsSignIn = signInWorks && !asksSignIn,
                 KeepsPeople = people && peopleWork && !asksSignIn,
                 PeopleShared = people && peopleWork && !asksSignIn,
@@ -530,7 +531,7 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
                 {
                     // Only the kind: a message could quote what was being read.
                     LogFailed(logger, exception.GetType().Name);
-                    await FailedAsync(attempt);
+                    Failed(attempt);
                 }
                 finally
                 {
@@ -565,18 +566,18 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
     }
 
     // An error nobody thought of. A code that may have gone out isn't sent again.
-    private async Task FailedAsync(ShipConnectAttempt attempt)
+    private static void Failed(ShipConnectAttempt attempt)
     {
         if (attempt.Ended is not null)
         {
             return;
         }
 
-        // SHIP may have answered, and nobody knows what: nothing is built on that.
-        if (attempt.Sent && attempt.Outcome is null)
+        // SHIP may have answered, and nothing is left of it: that's a lost answer (C29 §7). With the registration still here, only
+        // HomePort's own part is done again, and the docking goes on waiting for it.
+        if (attempt is { Sent: true, Outcome: null, Registration: null })
         {
-            await EndOwnErrorAsync(attempt);
-            return;
+            attempt.Outcome = ConnectOutcome.Lost;
         }
 
         var again = attempt.Registration is not null || (!attempt.Sent && (!attempt.Sorted || attempt.Code is not null));
@@ -624,13 +625,28 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
             }
             else
             {
-                await EndOwnErrorAsync(attempt);
+                throw new System.Diagnostics.UnreachableException();
             }
         }
 
         if (attempt.Ended is null && (attempt.AsksPeople || attempt.KeepsPeople) && attempt[ConnectPart.People].State != ConnectState.Done)
         {
             await PeopleAsync(attempt);
+        }
+
+        if (attempt is { Ended: null, CountAgain: { Count: > 0 } mappings } && mappings.All(m => m is { People: null, Unknown: null }))
+        {
+            await WhoCountsAgainAsync(attempt, mappings);
+        }
+    }
+
+    /// <summary>Who the mappings that count again raise, as far as HomePort can tell. They count either way.</summary>
+    private async Task WhoCountsAgainAsync(ShipConnectAttempt attempt, IReadOnlyList<HeldMapping> mappings)
+    {
+        attempt.CountAgain = await HeldMappings.WithPeopleAsync(scopes, attempt.Admin, attempt.ProviderId, mappings, CancellationToken.None);
+        foreach (var mapping in attempt.CountAgain.Where(m => m.People is not null))
+        {
+            await AuditAsync(attempt, OidcAdminActions.AdminGroupsAction, $"{attempt.ProviderId}: in \"{DockRules.Text(mapping.Group, 300)}\", which counts again: {HeldMappings.Audited(mapping.People!)}");
         }
     }
 
@@ -722,7 +738,7 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
             UnsafeAnswer.OtherShip => (OtherShipAction, $"Asked {attempt.Ship}, and the answer names {detail}. Nothing was sent or saved",
                 "The answer came from another SHIP. HomePort sent it nothing and saved nothing. Check the address, then start again."),
             UnsafeAnswer.Mismatch => (MismatchAction, $"{attempt.Ship}: {detail}. Nothing was connected",
-                (detail == ShipExchange.Unreadable ? "HomePort couldn't read all of SHIP's answer, so it" : "SHIP's answer didn't match what HomePort asked for, so HomePort") + $" connected nothing. {Kept()}Check SHIP's address and its settings, then start again."),
+                (detail == ShipExchange.Unreadable ? "HomePort couldn't read all of SHIP's answer, so it" : "SHIP's answer didn't match what HomePort asked for, so HomePort") + $" {(Added() ? "didn't set up sign-in" : "connected nothing")}. {Kept()}Check SHIP's address and its settings, then start again."),
             _ => (ReusedAction, $"{attempt.Ship}: {detail}. Nothing was connected",
                 "SHIP says this approval was used before, so somebody else may have had it. SHIP ended the secret it gave, and HomePort connected nothing. " +
                 $"{Kept()}Check the audit log in both apps, then start again."),
@@ -736,19 +752,10 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
         await EndAsync(attempt, text);
         await AuditAsync(attempt, action, audit);
 
-        string? Kept() => KeptTab(attempt);
+        // Only after SHIP's sign-in details named the right SHIP once, and weren't complete.
+        bool Added() => !attempt.WasDocked && attempt[ConnectPart.Docking].State == ConnectState.Done;
+        string? Kept() => attempt.WasDocked ? "The SHIP tab you had before stays. " : Added() ? $"The tab “{attempt.TabName}” is there already: remove it under Tabs if that isn't your SHIP. " : null;
     }
-
-    private static string? KeptTab(ShipConnectAttempt attempt) => attempt.WasDocked ? "The SHIP tab you had before stays. " : null;
-
-    /// <summary>HomePort failed before it was sure what SHIP's answer is worth, a good one included.</summary>
-    private Task EndOwnErrorAsync(ShipConnectAttempt attempt)
-    {
-        attempt[ConnectPart.SignIn] = new(ConnectState.Problem);
-        return EndAsync(attempt, $"Something went wrong in HomePort while it was finishing this, so it stopped and added no tab. {KeptTab(attempt)}That's not SHIP's doing: " +
-            "you can connect again right away. If it happens again, look in HomePort's log.");
-    }
-
     /// <summary>The exchange, as often as the contract allows (§7), and saving what came of it.</summary>
     private async Task SignInAsync(ShipConnectAttempt attempt)
     {
@@ -831,8 +838,8 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
         attempt.Sent = true;
         try
         {
-            answer = await exchange.SendAsync(new(attempt.Ship, DockRules.Origin(attempt.Host), attempt.Code!, attempt.Verifier!, attempt.AsksPeople,
-                attempt.RedirectUri, attempt.SignedOutUri, attempt.LogoutUri), CancellationToken.None);
+            answer = await SendAsync(new(attempt.Ship, DockRules.Origin(attempt.Host), attempt.Code!, attempt.Verifier!, attempt.AsksPeople,
+                attempt.RedirectUri, attempt.SignedOutUri, attempt.LogoutUri));
             attempt.Sent = answer.Result is not (ExchangeResult.NotReached or ExchangeResult.Busy);
         }
         finally
@@ -886,6 +893,20 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
         attempt[ConnectPart.SignIn] = step;
         await AuditAsync(attempt, action, $"{attempt.Ship}: {answer.Word ?? "no answer"}");
         return null;
+
+        // An error of HomePort's own on the way is an answer nobody has any more.
+        async Task<ExchangeAnswer> SendAsync(ExchangeRequest request)
+        {
+            try
+            {
+                return await exchange.SendAsync(request, CancellationToken.None);
+            }
+            catch (Exception exception)
+            {
+                LogFailed(logger, exception.GetType().Name);
+                return new(ExchangeResult.Lost, "HomePort failed before it had read the answer");
+            }
+        }
     }
 
     private async Task ExpiredAsync(ShipConnectAttempt attempt, bool busy)
@@ -940,15 +961,17 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
         var services = scope.ServiceProvider;
         try
         {
-            // Checked once: the tab may be saved since, so a later try only repeats the saving.
-            var discovery = attempt.IssuerMatched ? null : await services.GetRequiredService<OidcHttp>()
+            // Until it was complete once. Then a later try only repeats the saving.
+            var discovery = attempt.DiscoveryRead ? null : await services.GetRequiredService<OidcHttp>()
                 .GetDiscoveryAsync(ShipSignIn.DiscoveryUrl(attempt.Ship), fresh: true, CancellationToken.None, issuer: attempt.Ship, read: ShipConnectDiscovery.Reader(services));
-            attempt.IssuerMatched = true;
-            if (discovery?.MissingField() is not null)
+            if (discovery?.MissingField() is { } missing)
             {
-                await UnusableDiscoveryAsync(attempt);
+                await UnusableDiscoveryAsync(attempt, $"{missing} is missing");
                 return;
             }
+
+            // The right SHIP, so the docking doesn't depend on how the save goes.
+            (attempt.DiscoveryRead, attempt.Outcome) = (true, ConnectOutcome.Granted);
         }
         catch (OidcOtherIssuerException)
         {
@@ -957,7 +980,7 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
         }
         catch (OidcConfigurationException)
         {
-            await UnusableDiscoveryAsync(attempt);
+            await UnusableDiscoveryAsync(attempt, "an address in them isn't https");
             return;
         }
         catch (Exception exception) when (exception is HttpRequestException or JsonException or NotSupportedException or OperationCanceledException)
@@ -966,14 +989,25 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
             return;
         }
 
-        var error = await CommitAsync(services, attempt, registration, rehearse: false);
+        AdminError? error;
+        try
+        {
+            error = await CommitAsync(services, attempt, registration, rehearse: false);
+        }
+        catch (Exception exception)
+        {
+            // All of it was taken back. The registration stays here, so only the save is tried again.
+            LogFailed(logger, exception.GetType().Name);
+            attempt[ConnectPart.SignIn] = new(ConnectState.Problem, "Something went wrong in HomePort while it was saving sign-in, so that isn't on yet. Try again: SHIP isn't asked for anything." + attempt.OldSecret, ConnectNext.TryAgain);
+            return;
+        }
+
         if (error?.Code == AddressChangedCode)
         {
             await EndAddressChangedAsync(attempt);
             return;
         }
 
-        attempt.Outcome = ConnectOutcome.Granted;
         if (error is not null)
         {
             var next = error.Code == "stepup.changed" ? ConnectNext.Confirm : error.Status == StatusCodes.Status403Forbidden ? ConnectNext.NewAllow : ConnectNext.TryAgain;
@@ -1089,8 +1123,18 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
                 return refused;
             }
 
+            // Sign-in that was broken works again, with what an Admin set up for exactly this SHIP and client: a repair brings the secret
+            // back and decides nothing, so what counted before counts again, and is named.
+            IReadOnlyList<HeldMapping> again = hold.Count > 0 || attempt.SignInWorked ? [] : await HeldMappings.CountingAsync(db, store, attempt.ProviderId, CancellationToken.None);
+            if (again.Count > 0)
+            {
+                Audit(db, attempt.Admin, OidcAdminActions.AdminGroupsAction,
+                    $"{attempt.ProviderId}: sign-in with {attempt.Ship} works again, so these group mappings count again: {string.Join(", ", again.Select(m => $"{DockRules.Text(m.Group, 300)} (level {m.Role})"))}");
+            }
+
             Audit(db, attempt.Admin, DoneAction, $"Connected {attempt.Ship} as client {registration.ClientId}: sign-in on{(registration.People ? ", people shared" : null)}");
             await db.SaveChangesAsync(CancellationToken.None);
+            attempt.CountAgain = rehearse ? null : again;
             return null;
 
             Task<RightsQuestion?> QuestionAsync(IReadOnlyList<string> held, bool whileFollowing) =>
@@ -1113,12 +1157,12 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
     // An error takes the transaction back.
     private static readonly AdminError Rehearsed = new(StatusCodes.Status409Conflict, "Only a rehearsal.", Code: "connect.rehearsed");
 
-    // It's from the right SHIP, or doesn't say, but nobody could sign in with it. That's only about sign-in.
-    private async Task UnusableDiscoveryAsync(ShipConnectAttempt attempt)
+    // It's from the right SHIP, but nobody could sign in with it. That's only about sign-in, and the registration is still good: trying
+    // again reads just this.
+    private async Task UnusableDiscoveryAsync(ShipConnectAttempt attempt, string why)
     {
         attempt.Outcome = ConnectOutcome.Granted;
-        attempt.Forget();
-        attempt[ConnectPart.SignIn] = new(ConnectState.Problem, "SHIP's sign-in details aren't complete, so sign-in wasn't saved." + attempt.OldSecret, ConnectNext.NewAllow);
+        attempt[ConnectPart.SignIn] = new(ConnectState.Problem, $"SHIP's sign-in details aren't complete ({why}), so sign-in isn't on yet. Once that's put right in SHIP, try again: its admin isn't asked for anything." + attempt.OldSecret, ConnectNext.TryAgain);
         await AuditAsync(attempt, MismatchAction, $"{attempt.Ship}: discovery");
     }
 

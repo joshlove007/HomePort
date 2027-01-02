@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using HomePort.Web.Auth;
+using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Dock;
 
 namespace HomePort.Web.Connect;
@@ -52,13 +53,13 @@ internal enum ConnectOutcome
     /// <summary>SHIP was sent no code: sign-in wasn't asked for or allowed, or the code ran out before it could be used.</summary>
     NoExchange,
 
-    /// <summary>SHIP's registration passed every check, its discovery document names the same SHIP, and the save said how it went.</summary>
+    /// <summary>SHIP's registration passed every check, and its discovery document names the same SHIP. Saving it is HomePort's own matter.</summary>
     Granted,
 
     /// <summary>A refusal of §7 that isn't <c>already_used</c>, or a status the contract doesn't have.</summary>
     Refused,
 
-    /// <summary>A <c>500</c>, or no complete answer at all.</summary>
+    /// <summary>A <c>500</c>, or no complete answer at all. Also one that HomePort itself lost.</summary>
     Lost,
 }
 
@@ -104,6 +105,9 @@ internal sealed class ShipConnectAttempt
     public required bool AsksSignIn { get; init; }
 
     public required bool AsksPeople { get; init; }
+
+    /// <summary>SHIP sign-in was looked at when this began, and worked.</summary>
+    public bool SignInWorked { get; init; }
 
     /// <summary>SHIP sign-in was looked at when this began and is on, so this leaves it as it is.</summary>
     public bool KeepsSignIn { get; init; }
@@ -152,8 +156,13 @@ internal sealed class ShipConnectAttempt
     /// <summary>The registration with its secret, between SHIP's answer and saving it.</summary>
     public ShipRegistration? Registration { get; set; }
 
-    /// <summary>SHIP's discovery document named the same SHIP after the exchange, so nothing in it can end the attempt any more.</summary>
-    public bool IssuerMatched { get; set; }
+    /// <summary>SHIP's discovery document was complete and named the same SHIP after the exchange, so it isn't read again.</summary>
+    public bool DiscoveryRead { get; set; }
+
+    /// <summary>
+    /// The mappings to Admin and Co-Admin that count again because this repaired a sign-in that didn't work; null before it did.
+    /// </summary>
+    public IReadOnlyList<HeldMapping>? CountAgain { get; set; }
 
     /// <summary>
     /// Written down before anything else that can fail, and read by every later try. In memory as the attempt itself: after a

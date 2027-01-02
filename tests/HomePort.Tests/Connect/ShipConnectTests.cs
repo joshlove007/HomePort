@@ -903,9 +903,9 @@ public sealed partial class ShipConnectTests : IAsyncDisposable
     [InlineData("read")]
     [InlineData("lock")]
     [InlineData("save")]
-    public async Task HomePort_failing_at_any_step_after_a_good_answer_docks_nothing_by_itself(string kind)
+    public async Task HomePort_failing_at_any_step_after_a_good_answer_finishes_with_what_it_has(string kind)
     {
-        var (ended, kept) = (0, 0);
+        var (unsaved, kept) = (0, 0);
         // Once sign-in is saved the steps after it are the docking's and the people's: a few of those are enough.
         for (var fail = 1; kept < 3; fail++)
         {
@@ -934,29 +934,160 @@ public sealed partial class ShipConnectTests : IAsyncDisposable
             var attempt = await FinishAsync(admin, back);
             (_app.Reads.Before, _app.Writes.Before, _app.Saves.Before) = (null, null, null);
 
-            if (attempt.Outcome is null)
+            // Sign-in and its secret are there together or not at all, and nothing ended.
+            Assert.Null(attempt.Ended);
+            var on = (await ConfigAsync()).GetProvider(OidcPresets.Ship).Enabled;
+            Assert.Equal(on ? _ship.Secrets[^1] : string.Empty, await SecretAsync() ?? string.Empty);
+            if (!on)
             {
-                Assert.Contains("went wrong in HomePort", attempt.Ended, StringComparison.Ordinal);
-                Assert.Contains("you can connect again right away", attempt.Ended, StringComparison.Ordinal);
-                await NothingDockedAsync(attempt);
-                ended++;
-                kept = 0;
+                Assert.Equal((ConnectState.Problem, ConnectNext.TryAgain), (attempt[ConnectPart.SignIn].State, attempt[ConnectPart.SignIn].Next));
+                Assert.Contains("went wrong in HomePort", attempt[ConnectPart.SignIn].Message, StringComparison.Ordinal);
+                unsaved++;
             }
-            else
-            {
-                // Sign-in was saved before the step that failed, so the docking may be finished.
-                Assert.Equal((ConnectOutcome.Granted, null, true), (attempt.Outcome, attempt.Ended, (await ConfigAsync()).GetProvider(OidcPresets.Ship).Enabled));
-                await RunAsync(attempt);
-                Assert.True(await DockedAsync());
-                kept = failed ? kept + 1 : 3;
-            }
+
+            kept = !on ? 0 : failed ? kept + 1 : 3;
+            var exchanges = _ship.Exchanges.Count;
+            await RunAsync(attempt);
+            Assert.Equal((ConnectState.Done, ConnectState.Done, ConnectState.Done), (attempt[ConnectPart.SignIn].State, attempt[ConnectPart.Docking].State, attempt[ConnectPart.People].State));
+            Assert.Equal((true, _ship.Secrets[^1], exchanges), (await DockedAsync(), await SecretAsync(), _ship.Exchanges.Count));
 
             await StartOverAsync();
             // HomePort reads more for every Admin there is, so without this the last step would never come.
             await _app.WithDbAsync(db => db.Users.Where(u => u.Id == admin.User.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.GroupId, GroupLevels.User), Ct));
         }
 
-        Assert.True(ended > 0);
+        Assert.True(unsaved > 0);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_answer_homeport_itself_loses_counts_as_lost(bool hadSignIn)
+    {
+        if (hadSignIn)
+        {
+            await BrokenAsync();
+        }
+
+        var admin = await SignInAsync();
+        var back = _ship.Allow(await StartAsync(admin));
+        _ship.During = () => throw new TimeoutException("Made up.");
+
+        var attempt = await FinishAsync(admin, back);
+
+        Assert.Equal((null, ConnectOutcome.Lost, ConnectNext.NewAllow), (attempt.Ended, attempt.Outcome, attempt[ConnectPart.SignIn].Next));
+        Assert.Equal(hadSignIn, attempt[ConnectPart.SignIn].Message!.Contains("may have stopped working", StringComparison.Ordinal));
+        Assert.True(await DockedAsync());
+        Assert.Contains(await AuditAsync(), a => a.Action == ShipConnect.RefusedAction && a.Detail!.Contains("HomePort failed", StringComparison.Ordinal));
+        await RunAsync(attempt);
+        Assert.Single(_ship.Exchanges);
+    }
+
+    [Theory]
+    [InlineData(201)]
+    [InlineData(202)]
+    [InlineData(204)]
+    public async Task Another_good_status_keeps_the_docking_and_says_the_older_secret_may_be_gone(int status)
+    {
+        await BrokenAsync();
+        _ship.Instead = _ => FakeShip.Error((HttpStatusCode)status, "nothing");
+        var admin = await SignInAsync();
+
+        var attempt = await FinishAsync(admin, _ship.Allow(await StartAsync(admin)));
+        await RunAsync(attempt);
+
+        Assert.Equal((null, ConnectNext.NewAllow, true), (attempt.Ended, attempt[ConnectPart.SignIn].Next, await DockedAsync()));
+        Assert.Contains("may have stopped working", attempt[ConnectPart.SignIn].Message, StringComparison.Ordinal);
+        Assert.Single(_ship.Exchanges);
+    }
+
+    /// <summary>SHIP sign-in that's on, without its secret.</summary>
+    private async Task BrokenAsync(Action<OidcSettings>? global = null, Action<OidcProviderSettings>? provider = null)
+    {
+        await _app.ConfigureAsync(OidcPresets.Ship, global, p =>
+        {
+            (p.DiscoveryUrl, p.Scopes) = (FakeShip.Origin + "/.well-known/openid-configuration", ["openid", "profile", "email", "groups"]);
+            provider?.Invoke(p);
+        });
+        await using var scope = _app.App.Services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(OidcProviderSettings.SecretName(OidcPresets.Ship), string.Empty, Ct);
+    }
+
+    [Theory]
+    [InlineData("token_endpoint")]
+    [InlineData("http")]
+    public async Task Incomplete_sign_in_details_keep_the_docking_and_the_secret_and_only_they_are_read_again(string what)
+    {
+        var admin = await SignInAsync();
+        var back = _ship.Allow(await StartAsync(admin));
+        _ship.During = () =>
+        {
+            _ship.SignInDetails = _ => Details(FakeShip.Origin, what);
+            return Task.CompletedTask;
+        };
+
+        var attempt = await FinishAsync(admin, back);
+
+        var step = attempt[ConnectPart.SignIn];
+        Assert.Equal((null, ConnectState.Problem, ConnectNext.TryAgain, true), (attempt.Ended, step.State, step.Next, await DockedAsync()));
+        Assert.Contains(what == "http" ? "isn't https" : "token_endpoint is missing", step.Message, StringComparison.Ordinal);
+        await NothingSavedAsync();
+        await RunAsync(attempt);
+        Assert.Equal(ConnectNext.TryAgain, attempt[ConnectPart.SignIn].Next);
+
+        _ship.SignInDetails = null;
+        await RunAsync(attempt);
+
+        Assert.Equal((ConnectState.Done, ConnectState.Done), (attempt[ConnectPart.SignIn].State, attempt[ConnectPart.People].State));
+        Assert.Equal(_ship.Secrets.Single(), await SecretAsync());
+        Assert.Single(_ship.Exchanges);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("https://other.example.test")]
+    public async Task Sign_in_details_without_the_right_issuer_end_it_also_after_incomplete_ones(string? issuer)
+    {
+        var admin = await SignInAsync();
+        var back = _ship.Allow(await StartAsync(admin));
+        _ship.During = () =>
+        {
+            _ship.SignInDetails = _ => Details(issuer, "");
+            return Task.CompletedTask;
+        };
+        await EndedAsync(await FinishAsync(admin, back), "discovery issuer");
+
+        // The docking was saved on the word of the right SHIP, so it's there and the page says so.
+        _ship.During = () =>
+        {
+            _ship.SignInDetails = _ => Details(FakeShip.Origin, "token_endpoint");
+            return Task.CompletedTask;
+        };
+        _ship.SignInDetails = null;
+        var attempt = await FinishAsync(admin, _ship.Allow(await StartAsync(admin)));
+        Assert.True(await DockedAsync());
+        _ship.SignInDetails = _ => Details(issuer, "");
+        await RunAsync(attempt);
+
+        Assert.Contains("didn't set up sign-in", attempt.Ended, StringComparison.Ordinal);
+        Assert.Contains("is there already", attempt.Ended, StringComparison.Ordinal);
+        await NothingSavedAsync();
+        Assert.Null(attempt.Registration);
+    }
+
+    private static HttpResponseMessage Details(string? issuer, string without)
+    {
+        var details = new Dictionary<string, string?>
+        {
+            ["issuer"] = issuer,
+            ["authorization_endpoint"] = FakeShip.Origin + "/authorize",
+            ["token_endpoint"] = (without == "http" ? "http://ship.example.test" : FakeShip.Origin) + "/token",
+            ["jwks_uri"] = FakeShip.Origin + "/jwks",
+        };
+        return new(HttpStatusCode.OK)
+        {
+            Content = new StringContent(System.Text.Json.JsonSerializer.Serialize(details.Where(d => d.Value is not null && d.Key != without).ToDictionary()), System.Text.Encoding.UTF8, "application/json"),
+        };
     }
 
     private async Task StartOverAsync()
