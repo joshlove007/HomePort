@@ -180,7 +180,7 @@ public sealed class LogbookVectorWriter
         Case("valid-security-weakened", "A weakened security setting is an alert whose subject is the setting's fixed name.", ["rigging-a"]);
         Accept(Event(Change()), notified: true, known: true);
 
-        Case("security-weakened-without-by", "No person changed it, and the same word before and after.", ["rigging-a"]);
+        Case("security-weakened-without-by", "Read from the configuration, so without by, and the same word before and after.", ["rigging-a"]);
         Accept(Event(Change(by: null, before: "listed", after: "listed")), notified: true, known: true);
 
         Case("security-weakened-delivered", "The source already delivered it.", ["rigging-a"]);

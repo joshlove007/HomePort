@@ -2053,7 +2053,7 @@
     },
     {
       "name": "security-weakened-without-by",
-      "description": "No person changed it, and the same word before and after.",
+      "description": "Read from the configuration, so without by, and the same word before and after.",
       "given": {
         "registrations": [
           "rigging-a"
