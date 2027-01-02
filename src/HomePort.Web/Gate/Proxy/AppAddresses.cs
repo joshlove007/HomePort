@@ -381,21 +381,26 @@ internal static class AppAddresses
     /// saved row): creates or updates it for a "this window" tab or a new-window tab that asked for one, removes it (and
     /// gives the tab back its app's own address) otherwise. A subdomain the app doesn't have yet is checked first: a name
     /// with a reverse proxy rule of its own never reaches HomePort. Returns what happened, or why nothing may be saved.
+    /// <para>It never removes the app of a tab that was docked through the gate, or may have been (<see cref="Dock.DockApps.KeepsItsGate"/>).
+    /// <paramref name="was"/> is how a tab that's there already opened before this change.</para>
     /// </summary>
     public static async Task<(AppAddressOutcome? Outcome, AdminError? Error)> SyncAsync(
         HomePortDb db, IServiceProvider services, CurrentUser caller, TimeProvider time, Tab tab, AppAddressRequest request,
-        Func<ConfirmGroup, CancellationToken, Task<AdminError?>> confirm, string? via = null)
+        Func<ConfirmGroup, CancellationToken, Task<AdminError?>> confirm, string? via = null, TabType? was = null)
     {
+        string? keeps = null;
         if (tab.Id != 0)
         {
             var docks = await Dock.DockApps.LoadAsync(db, services.GetRequiredService<SettingsStore>(), CancellationToken.None);
+            keeps = docks.KeepsItsGate(tab);
             // The gate decides, not what's left of the docked apps: while they can't be read any tab with an app may be docked through it,
             // and afterwards those that have to pair again were. However the tab opens now, its app stays as it is and only follows who sees the tab.
+            // While they can't be read, a tab in a frame stays in one: afterwards nothing else would tell it from a tab that never was docked.
             if (docks.StateOf(tab) is Dock.DockState.Unknown or Dock.DockState.WaitsOnGate && await db.GatedApps.AsNoTracking().FirstOrDefaultAsync(app => app.TabId == tab.Id) is { } own)
             {
-                if (tab.Type != TabType.Iframe && !KeepsApp(await PlanAsync(db, services, tab, request), request, own))
+                if (tab.Type != TabType.Iframe && (docks.Damaged && was == TabType.Iframe || !KeepsApp(await PlanAsync(db, services, tab, request), request, own)))
                 {
-                    return (null, new AdminError(StatusCodes.Status409Conflict, docks.Damaged ? Dock.DockApps.GateStays : Dock.DockApps.GateWaits));
+                    return (null, new AdminError(StatusCodes.Status409Conflict, keeps!));
                 }
 
                 return IsAdmin(caller) || PointsAt(tab.Url, own) ? await SyncGatedAsync(db, caller, time, tab, via) : (null, OnlyAdmins);
@@ -419,6 +424,11 @@ internal static class AppAddresses
             if (!admin)
             {
                 return (null, OnlyAdmins);
+            }
+
+            if (keeps is not null)
+            {
+                return (null, new AdminError(StatusCodes.Status409Conflict, keeps));
             }
 
             var app = await db.GatedApps.FindAsync(old.Id);
@@ -650,13 +660,15 @@ internal static class AppAddresses
     /// </summary>
     public static async Task<(bool Removed, AdminError? Error)> RemoveForDeletedTabAsync(HomePortDb db, CurrentUser caller, TimeProvider time, Tab tab, string? via = null)
     {
-        var apps = await db.GatedApps.Where(a => a.TabId == tab.Id).ToListAsync();
-        if (apps.Count == 0)
+        // One that somebody added on the Gate page stays there, but while nobody can tell whether the tab is docked through it, so does the tab.
+        var serving = (await db.GatedApps.ToListAsync()).FindAll(app => Serves(app, tab));
+        var apps = serving.FindAll(app => app.TabId == tab.Id);
+        if (serving.Count == 0)
         {
             return (false, null);
         }
 
-        if (!IsAdmin(caller))
+        if (apps.Count > 0 && !IsAdmin(caller))
         {
             return (false, new AdminError(StatusCodes.Status403Forbidden, "This tab has an app address on the gate, so only an Admin can delete it."));
         }
@@ -674,7 +686,7 @@ internal static class AppAddresses
             AdminAudit.Add(db, caller, time, "gate.app.delete", Describe(app, tab, ["removed with its tab"]), via);
         }
 
-        return (true, null);
+        return (apps.Count > 0, null);
     }
 
     /// <summary>Whether a cookie set for <paramref name="cookieDomain"/> (<c>.example.com</c>) is sent to <paramref name="host"/>.</summary>
@@ -690,7 +702,7 @@ internal static class AppAddresses
     /// an Admin may change how it opens or who sees it. Tabs without one are left as they are (the API never makes one).
     /// Returns whether the gate changed (reload it after the commit), or the error.
     /// </summary>
-    public static async Task<(bool Changed, AdminError? Error)> SyncFromApiAsync(HomePortDb db, IServiceProvider services, CurrentUser caller, TimeProvider time, Tab tab, string? via = null)
+    public static async Task<(bool Changed, AdminError? Error)> SyncFromApiAsync(HomePortDb db, IServiceProvider services, CurrentUser caller, TimeProvider time, Tab tab, TabType was, string? via = null)
     {
         if (await db.GatedApps.AsNoTracking().FirstOrDefaultAsync(a => a.TabId == tab.Id) is not { } app)
         {
@@ -706,7 +718,7 @@ internal static class AppAddresses
 
         var (outcome, error) = await SyncAsync(db, services, caller, time, tab, new AppAddressRequest { StripPrefix = app.StripPathPrefix, OwnAddress = true },
             // The app keeps its server, and HomePort picks the address: nothing here for anybody to choose.
-            (_, _) => Task.FromResult<AdminError?>(null), via);
+            (_, _) => Task.FromResult<AdminError?>(null), via, was);
         return (outcome is not null, error);
     }
 

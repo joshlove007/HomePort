@@ -774,7 +774,7 @@ happens. Each step is one of the writes above, run by the same code, with the sa
 | `category.order` | `body`: `{ "ids": [...] }` | `PUT /categories/order` |
 | `gate.app.update` | `id`, `body` (and `gate:write`) | `PATCH /gate/apps/{id}` |
 | `gate.app.delete` | `id` (and `gate:write`); no `body` | `DELETE /gate/apps/{id}`: Normal risk, and High risk when the app's tab has to [pair again](docking.md#when-the-docked-apps-cant-be-read). A tab the app was made for opens its own address again, which the approval page shows as that tab's change |
-| `gate.import` | `body`: the import file (and `gate:write`) | `POST /gate/import?preview=false` |
+| `gate.import` | `body`: the import file (and `gate:write`) | `POST /gate/import?preview=false`. Turning off the app of a tab that has to [pair again](docking.md#when-the-docked-apps-cant-be-read) is High risk, as in `gate.app.update` |
 
 | Route | Scope | |
 | --- | --- | --- |

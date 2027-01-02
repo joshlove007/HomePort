@@ -179,7 +179,9 @@ internal static class PlanSnapshots
                     var paired = names.Docks.Apps.GetValueOrDefault(item.Id);
                     var state = names.Docks.StateOf(row);
                     var waits = Dock.DockApps.IsForAdmin(state);
-                    var frame = FrameInEffect(row, state == Dock.DockState.Docked ? paired : null, names.Portal);
+                    // As the pane does it (PortalMenu.FrameFor): one that was docked gets a docked tab's frame with nothing allowed.
+                    var frame = state != Dock.DockState.Docked && names.LeftDocks.WasDocked(row) ? Dock.DockedTab.Nothing
+                        : FrameInEffect(row, state == Dock.DockState.Docked ? paired : null, names.Portal);
                     object? dock = waits ? new { state } : paired is null ? null : new
                     {
                         paired.Origin, paired.Grants, paired.Permissions, paired.Sandbox, paired.ManifestBase, paired.WeakerIsolationAccepted,
@@ -312,18 +314,21 @@ internal static class PlanSnapshots
     /// <summary>Group and category names, and what a gated app's view needs, for values in words.</summary>
     private sealed record Names(
         Dictionary<int, string> Groups, Dictionary<int, string> Categories, Dictionary<int, int?> CategoryRows, GateApiEndpoints.ViewContext Gate,
-        PortalSettings Portal, Dock.DockApps Docks);
+        PortalSettings Portal, Dock.DockApps Docks, Dock.DockApps LeftDocks);
 
     private static async Task<Names> NamesAsync(AdminCall call, CancellationToken cancellationToken)
     {
         var categories = await call.Db.Categories.AsNoTracking().Select(c => new { c.Id, c.CategoryId, c.Name }).ToListAsync(cancellationToken);
+        var settings = new SettingsStore(call.Db, call.Time);
+        var docks = await Dock.DockApps.LoadAsync(call.Db, settings, cancellationToken);
         return new(
             await call.Db.Groups.AsNoTracking().ToDictionaryAsync(g => g.Id, g => g.Name, cancellationToken),
             categories.ToDictionary(c => c.CategoryId, c => c.Name),
             categories.ToDictionary(c => c.CategoryId, c => (int?)c.Id),
             await GateApiEndpoints.ContextAsync(call, cancellationToken),
             await new SettingsStore(call.Db, call.Time).GetAsync<PortalSettings>(PortalSettings.Section, cancellationToken),
-            await Dock.DockApps.LoadAsync(call.Db, new SettingsStore(call.Db, call.Time), cancellationToken));
+            docks,
+            docks.Damaged ? await Dock.DockApps.LeftAsync(call.Db, settings, call.Services.GetRequiredService<Hosting.HomePortOptions>(), cancellationToken) : docks);
     }
 
     private static Snapshot Read<T>(

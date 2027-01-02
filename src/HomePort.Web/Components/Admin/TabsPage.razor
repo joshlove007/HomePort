@@ -351,7 +351,7 @@ else
                 @foreach (var app in _pairAgain)
                 {
                     <li @key="app.TabId">
-                        @app.Name@(app.Gated ? ", paused and kept on the gate" : null)@(app.Moved ? ". It was docked through its app on the gate and opens another address now." : null)
+                        @app.Name@(app.Gated ? (_tabs?.Find(tab => tab.Id == app.TabId)?.Type == TabType.Iframe ? ", paused and kept on the gate" : ", kept on the gate") : null)@(app.Moved ? ". It was docked through its app on the gate and opens another address now." : null)
                         @if (app.Gated && repaired && Caller.GroupId == GroupLevels.Admin)
                         {
                             <MudButton Variant="Variant.Text" Size="Size.Small" aria-label="@($"Pair again {app.Name}")" OnClick="() => PairAgainAsync(app.TabId)">Pair again</MudButton>
@@ -663,6 +663,7 @@ else
         }
 
         IEnumerable<string>? changed = null;
+        TabType? was = null;
         if (isNew)
         {
             if (await TabSites.CheckAsync(db, Options, TabSites.Changed(tab), token => call.ConfirmAsync(ConfirmGroup.Apps, token), CancellationToken.None) is { } refused)
@@ -687,12 +688,13 @@ else
                 return refused;
             }
 
+            was = existing.Type;
             changed = await TabsAdmin.UpdateTabAsync(db, existing, tab, CancellationToken.None);
         }
 
         await db.SaveChangesAsync();
         var saved = isNew ? tab : await db.Tabs.FindAsync(tab.Id);
-        var (outcome, addressError) = await AppAddresses.SyncAsync(db, services, caller, Time, saved!, address.Request, (group, token) => call.ConfirmAsync(group, token));
+        var (outcome, addressError) = await AppAddresses.SyncAsync(db, services, caller, Time, saved!, address.Request, (group, token) => call.ConfirmAsync(group, token), was: was);
         if (addressError is not null)
         {
             return addressError;

@@ -1,8 +1,10 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using HomePort.Data;
 using HomePort.Web.Admin;
+using HomePort.Web.ApiTokens;
 using HomePort.Web.Auth;
 using HomePort.Web.Components.Admin;
 using HomePort.Web.Dock;
@@ -434,6 +436,154 @@ public sealed class DockUnreadableGateTests : IDisposable
         }
     }
 
+    public static TheoryData<string, string, bool> States_and_changes()
+    {
+        var all = new TheoryData<string, string, bool>();
+        foreach (var state in new[] { "docked", "moved", "waiting", "waiting on the gate", "one unknown", "all unknown" })
+        {
+            foreach (var change in new[] { "Internal", "new window", "this window", "address", "address and Internal", "off", "who sees it", "api Internal", "api new window", "v2 Internal", "delete", "import", "restore" })
+            {
+                all.Add(state, change, true);
+                // HomePort's own app always makes a waiting tab one that waits on the gate.
+                if (state != "waiting")
+                {
+                    all.Add(state, change, false);
+                }
+            }
+        }
+
+        return all;
+    }
+
+    /// <summary>
+    /// The one rule: the app on the gate of a tab that was docked through it, or may have been, and that app's secrets only go with pairing
+    /// again, undocking and deleting the tab. So whatever is changed in whatever state, through the page or an API, also when the tab is
+    /// repaired, opens in a frame again and is changed once more.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(States_and_changes))]
+    public async Task A_tabs_app_stays_on_the_gate_whatever_changes(string state, string change, bool byHand)
+    {
+        var admin = await SeedAsync(state switch
+        {
+            "docked" => """{"apps":{"1":GATED}}""".Replace("GATED", WholeGated(), StringComparison.Ordinal),
+            "moved" => """{"apps":{"1":GATED}}""".Replace("GATED", WholeGated("other"), StringComparison.Ordinal),
+            "waiting" => """{"apps":{},"pairAgain":{"1":{"name":"One","gated":false}}}""",
+            "waiting on the gate" => """{"apps":{},"pairAgain":{"1":{"name":"One","gated":true}}}""",
+            "one unknown" => """{"apps":{"1":7}}""",
+            _ => "{",
+        }, byHand: byHand);
+        var unknown = state.EndsWith("unknown", StringComparison.Ordinal);
+        var before = await OnGateAsync();
+        Assert.NotNull(before);
+        switch (change)
+        {
+            case "Internal": await SaveAsync(admin, tab => tab.Type = TabType.Internal); break;
+            case "new window": await SaveAsync(admin, tab => tab.Type = TabType.NewWindow); break;
+            case "this window": await SaveAsync(admin, tab => (tab.Type, tab.SameWindow) = (TabType.NewWindow, true)); break;
+            case "address": await SaveAsync(admin, tab => tab.Url = "https://else.example.com/"); break;
+            case "address and Internal":
+                await SaveAsync(admin, tab => tab.Url = "https://else.example.com/");
+                await SaveAsync(admin, tab => tab.Type = TabType.Internal);
+                break;
+            case "off": await SaveAsync(admin, tab => tab.Enabled = false); break;
+            case "who sees it":
+                Assert.Null((await SaveAsync(admin, tab => tab.GroupId = GroupLevels.Admin)).Error);
+                // One that somebody added on the Gate page has its own rules for who gets in.
+                before = before with { Group = byHand ? before.Group : GroupLevels.Admin };
+                break;
+            case "api Internal": await SendAsync(HttpMethod.Patch, "/api/admin/v1/tabs/1", """{"opens":"homeport-page"}"""); break;
+            case "api new window": await SendAsync(HttpMethod.Patch, "/api/admin/v1/tabs/1", """{"opens":"new-window"}"""); break;
+            case "v2 Internal": await SendAsync(HttpMethod.Put, "/api/v2/tabs/1", """{"type":0}"""); break;
+            case "delete":
+                Assert.Equal(!unknown, (int)await SendAsync(HttpMethod.Delete, "/api/v2/tabs/1", null) < 300);
+                // Deleting the tab takes its own app along, but never one somebody added.
+                Assert.Equal(unknown || byHand ? before : null, await OnGateAsync());
+                return;
+            case "import":
+                Assert.Contains(TabId, await InScopeAsync(services => DockApps.ForImportAsync(services.GetRequiredService<HomePortDb>(), Ct)));
+                break;
+            default:
+                var whole = """{"apps":{"1":GATED}}""".Replace("GATED", WholeGated(), StringComparison.Ordinal);
+                await _factory.UpdateAsync(db => db.Settings.Where(s => s.Name == DockApps.Section).ExecuteUpdateAsync(s => s.SetProperty(x => x.Json, whole), Ct));
+                break;
+        }
+
+        Assert.Equal(before, await OnGateAsync());
+        if ((await AppsAsync()).Damaged)
+        {
+            Assert.Null(await RepairAsync(admin));
+        }
+
+        Assert.Equal(before, await OnGateAsync());
+        await SaveAsync(admin, tab => (tab.Type, tab.SameWindow, tab.Url) = (TabType.Iframe, false, "https://one.example.com/"));
+        Assert.Equal(before, await OnGateAsync());
+        await SaveAsync(admin, tab => tab.Type = TabType.Internal);
+        Assert.Equal(before, await OnGateAsync());
+
+        // Undock is the way out, in every state.
+        Assert.Null(await InScopeAsync(services => DockConnect.UndockAsync(services, admin, TabId, Ct)));
+        await SaveAsync(admin, tab => tab.Type = TabType.Internal);
+        Assert.Equal(byHand ? before : null, await OnGateAsync());
+    }
+
+    /// <summary>A plan's import asks for the same approval as the import itself, and the approval page shows the frame the tab really gets.</summary>
+    [Theory]
+    [InlineData("""{"apps":{},"pairAgain":{"1":{"name":"One","gated":true}}}""")]
+    [InlineData("{")]
+    public async Task A_plan_knows_that_a_tab_waits(string stored)
+    {
+        var admin = await SeedAsync(stored);
+        await _factory.UpdateAsync(db => db.Tabs.ExecuteUpdateAsync(s => s.SetProperty(t => t.IframeSecurity, IframeSecurity.Compatible), Ct));
+        var (token, _) = await AdminApi.AdminApiTests.TokenAsync(_factory, await _factory.AddUserAsync("planner", GroupLevels.Admin), ApiToken.KindAgent, HomePort.Web.AdminApi.AgentScopes.ConfigPlan, HomePort.Web.AdminApi.AgentScopes.GateWrite);
+        using var client = _factory.CreateClient();
+        foreach (var on in new[] { true, false })
+        {
+            using var request = AdminApi.AdminApiTests.Request(HttpMethod.Post, "/api/admin/v1/plans", token);
+            request.Content = JsonContent.Create(new { steps = new[] { new { op = "gate.import", body = new { format = "homeport-gate/1.1", apps = new[] { new { host = "one.example.com", enabled = on } } } } } });
+            using var answer = await client.SendAsync(request, Ct);
+            var text = await answer.Content.ReadAsStringAsync(Ct);
+            Assert.True(answer.IsSuccessStatusCode, text);
+            Assert.Equal(on ? "Normal" : "High", JsonElement.Parse(text).GetProperty("risk").GetString());
+        }
+
+        var shown = await InScopeAsync(services => HomePort.Web.Plans.PlanSnapshots.ReadAsync(
+            AdminCall.ForPage(services, admin), [new(HomePort.Web.Plans.ItemRef.Tab, TabId)], new HashSet<int>(), Ct));
+        Assert.Contains(("Referrer policy in effect", "no-referrer"), Assert.Single(shown).Fields);
+        Assert.Contains(("Sandbox in effect", DockedTab.Nothing.Sandbox!), shown[0].Fields);
+    }
+
+    // The admin API with an Admin's own token, /api/v2 signed in.
+    private async Task<HttpStatusCode> SendAsync(HttpMethod method, string path, string? body)
+    {
+        var user = await _factory.AddUserAsync("sender", GroupLevels.Admin);
+        var token = path.StartsWith("/api/v2/", StringComparison.Ordinal) ? null : ApiTokenRules.Generate();
+        if (token is not null)
+        {
+            await _factory.UpdateAsync(async db =>
+            {
+                db.ApiTokens.Add(new ApiToken
+                {
+                    Name = "sender", Kind = ApiToken.KindAgent, TokenHash = ApiToken.HashOf(token), UserId = user.Id, Created = DateTime.UtcNow, Expires = DateTime.UtcNow.AddHours(1),
+                    Scopes = ApiTokenScopes.Format([HomePort.Web.AdminApi.AgentScopes.ConfigApply, HomePort.Web.AdminApi.AgentScopes.AdminHigh]),
+                });
+                await db.SaveChangesAsync(Ct);
+            });
+        }
+
+        using var client = token is null ? await Confirmed.ClientAsync(_factory, user) : _factory.CreateClient();
+        using var request = AdminApi.AdminApiTests.Request(method, path, token);
+        request.Content = body is null ? null : new StringContent(body, System.Text.Encoding.UTF8, "application/json");
+        using var answer = await client.SendAsync(request, Ct);
+        // A token may not change a tab with an app of its own on the gate at all.
+        Assert.True(answer.IsSuccessStatusCode || answer.StatusCode is HttpStatusCode.Conflict or HttpStatusCode.Forbidden, $"{answer.StatusCode}: {await answer.Content.ReadAsStringAsync(Ct)}");
+        return answer.StatusCode;
+    }
+
+    private Task<Gate?> OnGateAsync() => InScopeAsync(async services =>
+        await services.GetRequiredService<HomePortDb>().GatedApps.AsNoTracking().SingleOrDefaultAsync(Ct) is { } app
+            ? new Gate(app.Id, app.Host, app.BackendUrl, app.MinGroupId, JsonSerializer.Serialize(app.HeaderRules), app.InjectBar) : null);
+
     private Task<AdminError?> DeleteGateAsync(CurrentUser admin) => InScopeAsync(async services =>
     {
         var db = services.GetRequiredService<HomePortDb>();
@@ -473,9 +623,10 @@ public sealed class DockUnreadableGateTests : IDisposable
         await AdminWrite.RunAsync(db, async () =>
         {
             var tab = await db.Tabs.SingleAsync(t => t.Id == TabId, Ct);
+            var was = tab.Type;
             change(tab);
             await db.SaveChangesAsync(Ct);
-            result = await AppAddresses.SyncAsync(db, services, admin, TimeProvider.System, tab, request ?? new AppAddressRequest(), Confirmed.Done);
+            result = await AppAddresses.SyncAsync(db, services, admin, TimeProvider.System, tab, request ?? new AppAddressRequest(), Confirmed.Done, was: was);
             return result.Item2;
         }, Ct);
         return result;

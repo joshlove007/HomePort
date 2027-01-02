@@ -143,7 +143,7 @@ internal static class TabsCompatEndpoints
             await TabsAdmin.UpdateTabAsync(db, tab, cancellationToken);
             // A tab with an app address on the gate: removed when it no longer opens "this window", its group kept equal
             // to the tab's, and only an Admin may change either (the same rules as the tab editor).
-            (gateChanged, var addressError) = await AppAddresses.SyncFromApiAsync(db, http.RequestServices, CompatCaller.From(http), time, tab);
+            (gateChanged, var addressError) = await AppAddresses.SyncFromApiAsync(db, http.RequestServices, CompatCaller.From(http), time, tab, type);
             if (addressError is not null)
             {
                 return addressError;

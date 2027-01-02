@@ -477,7 +477,7 @@ internal static class TabsApiEndpoints
         var lastAudit = await AdminAudit.LastIdAsync(db, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
         // A tab with an app address on the gate: kept in step, and only an Admin may change how it opens or who sees it.
-        var (gateChanged, addressError) = await AppAddresses.SyncFromApiAsync(db, call.Services, call.Caller, call.Time, tab, call.Via.Stamp);
+        var (gateChanged, addressError) = await AppAddresses.SyncFromApiAsync(db, call.Services, call.Caller, call.Time, tab, before.Type, call.Via.Stamp);
         if (addressError is not null)
         {
             return new(changed, false, addressError);

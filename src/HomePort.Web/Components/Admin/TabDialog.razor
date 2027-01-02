@@ -186,6 +186,12 @@
                         <MudItem xs="12" sm="6" Class="d-flex flex-column justify-center">
                             <MudSwitch T="bool" @bind-Value="Tab.Enabled" Label="Enabled" Color="Color.Primary" />
                         </MudItem>
+                        @if (_byHand.Find(app => AppAddresses.Serves(app, Tab)) is { } byHand)
+                        {
+                            <MudItem xs="12">
+                                <MudText Typo="Typo.caption" Class="mud-text-secondary" id="hp-tab-gate-access">This is only about the tab. Who may open @byHand.Host directly is set under Admin > Gate.</MudText>
+                            </MudItem>
+                        }
                     </MudGrid>
                 </section>
 
@@ -408,6 +414,9 @@
 
     // Its pairing through its own app on the gate, also while the tab opens another way.
     private HomePort.Web.Dock.DockApp? _gatedDock;
+
+    // Apps that somebody added on the Gate page: those have their own rules for who gets in.
+    private List<GatedApp> _byHand = [];
 
     private bool LeavesItsGate => _gatedDock is not null && Tab.Type == TabType.Iframe && !HomePort.Web.Dock.DockApps.Applies(Tab, _gatedDock);
 
@@ -659,6 +668,12 @@
             await using var scope = Scopes.CreateAsyncScope();
             _wire = await HomePort.Web.Dock.DockSurfaces.FindAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(),
                 scope.ServiceProvider.GetRequiredService<SettingsStore>(), GroupLevels.Admin, "rigging.wire", CancellationToken.None, scope.ServiceProvider);
+        }
+
+        if (IsAdmin)
+        {
+            await using var scope = Scopes.CreateAsyncScope();
+            _byHand = await scope.ServiceProvider.GetRequiredService<HomePortDb>().GatedApps.AsNoTracking().Where(app => app.TabId == null && app.PathPrefix == null).ToListAsync();
         }
 
         if (!IsNew)

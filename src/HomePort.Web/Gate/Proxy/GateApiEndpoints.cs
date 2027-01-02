@@ -548,10 +548,8 @@ internal static class GateApiEndpoints
             GateImportPlan? applied = null;
             error = await AdminWrite.RunAsync(call, async () =>
             {
-                var saved = await db.GatedApps.AsNoTracking().Where(a => a.PathPrefix == null).ToListAsync(cancellationToken);
-                (applied, var importError) = await GateImport.ImportAsync(db, call.Caller, call.Time, options, text, (group, token) => call.ConfirmAsync(group, token), call);
-                return importError ?? (IsHighRisk(applied) ? await ImportRiskAsync(call, applied!, saved, cancellationToken) : null)
-                    ?? await ImportTurnsOffAsync(call, applied!, saved, cancellationToken);
+                (applied, var importError) = await ImportFileAsync(call, text, (plan, saved) => ImportRiskAsync(call, plan, saved, cancellationToken), cancellationToken);
+                return importError;
             }, cancellationToken);
             db.ChangeTracker.Clear();
             if (applied is null)
@@ -779,6 +777,24 @@ internal static class GateApiEndpoints
         }
 
         return AppRisk(call, pastOwn, ImportRisk);
+    }
+
+    /// <summary>
+    /// Imports <paramref name="text"/> as <c>POST /gate/import</c> and a plan's <c>gate.import</c> step do, inside the caller's transaction.
+    /// <paramref name="risk"/> is asked about one that widens access; turning off the app of a docked tab is looked at for both.
+    /// </summary>
+    internal static async Task<(GateImportPlan Plan, AdminError? Error)> ImportFileAsync(
+        AdminCall call, string? text, Func<GateImportPlan, List<GatedApp>, Task<AdminError?>> risk, CancellationToken cancellationToken)
+    {
+        var saved = await call.Db.GatedApps.AsNoTracking().Where(a => a.PathPrefix == null).ToListAsync(cancellationToken);
+        var (plan, error) = await GateImport.ImportAsync(
+            call.Db, call.Caller, call.Time, call.Services.GetRequiredService<HomePortOptions>(), text, (group, token) => call.ConfirmAsync(group, token), call);
+        if (error is not null || plan.Errors.Count > 0)
+        {
+            return (plan, error);
+        }
+
+        return (plan, (IsHighRisk(plan) ? await risk(plan, saved) : null) ?? await ImportTurnsOffAsync(call, plan, saved, cancellationToken));
     }
 
     /// <summary><see cref="TurnedOffRiskAsync"/> for every app an import turns off.</summary>

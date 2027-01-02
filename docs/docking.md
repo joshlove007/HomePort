@@ -64,8 +64,9 @@ After an edit of the database by hand, say. HomePort then docks nothing. The tab
 still restore a backup from before. Until it's repaired:
 
 - No app can be docked or undocked. A tab that may have been docked opens in a docked tab's frame with nothing allowed.
-- A tab's app on the gate stays as it is, whatever is done with the tab. It only follows who sees the tab, and neither it nor the tab
-  can be deleted. An app added on the Gate page counts as the tab's when it's for the host the tab opens. A tab in a frame that may
+- A tab's app on the gate stays as it is, whatever is done with the tab. The app HomePort made for the tab only follows who sees
+  the tab, and a tab in a frame can't be changed to open another way. Neither the app nor the tab can be deleted. An app added on the
+  Gate page counts as the tab's when it's for the host the tab opens, but who may open it directly is still set there. A tab in a frame that may
   have been docked through the gate is paused, with a link to open it in a new window.
 - A trusted token needs an approval to delete a tab or change an app on the gate. After the repair that stays so for each tab whose app
   has to pair again.
@@ -286,6 +287,8 @@ Rigging then shows "Docked in HomePort (proxied)".
   shared domain; only no shared cookie domain keeps those from it entirely.
 - When a tab docked through the app HomePort made for it on the gate gets another address, it's paused and that app stays on the gate
   until you choose **Pair again** or **Undock** on the Tabs page. The tab editor says so before you save.
+- That app only leaves the gate with its tab when you undock the tab or delete it. So to make the tab open HomePort's own page or the
+  app's direct address in a new window, undock it first.
 - Turning the gate off, or disabling or removing the app's gate entry, undocks the tab until you pair it again. So
   does HomePort finding that something other than its gate answers the app's address. HomePort proves the gate is in
   the public path at pairing and on **Check again**; a timeout or network failure pauses the tab until a later check

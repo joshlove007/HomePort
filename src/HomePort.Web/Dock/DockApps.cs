@@ -134,6 +134,9 @@ public sealed class DockApps : ReadableWhenDamaged
     /// <summary>The same once they can be read, for a tab whose app has to pair again.</summary>
     internal const string GateWaits = "This tab was docked through its app on the gate, which has to pair with HomePort again. Its app on the gate stays as it is until then. Pair it again or undock it on the Tabs page first.";
 
+    /// <summary>Why a tab docked through its app on the gate can't be changed to one that has no use for it.</summary>
+    internal const string GateKept = "This tab was docked through its app on the gate, and that only goes when you undock the tab. Do that first, in the tab editor, while the tab opens inside HomePort.";
+
     /// <summary>Why nothing can be docked or undocked now.</summary>
     internal const string CantBeRead = "The saved docked apps can't be read, so nothing is docked and this can't be changed. An Admin can repair that on the Tabs page.";
 
@@ -285,8 +288,8 @@ public sealed class DockApps : ReadableWhenDamaged
     }
 
     /// <summary>
-    /// The docked apps, and in <see cref="PairAgain"/> also a tab in a frame that was docked through its own app on the gate and opens
-    /// another address now: that app stays there until an Admin pairs or undocks the tab. Not for saving: <see cref="UpdateAsync"/> reads its own.
+    /// The docked apps, and in <see cref="PairAgain"/> also a tab that was docked through its own app on the gate and opens another
+    /// address now, in a frame or not: that app stays there until an Admin pairs or undocks the tab. Not for saving: <see cref="UpdateAsync"/> reads its own.
     /// </summary>
     internal static async Task<DockApps> LoadAsync(HomePortDb db, SettingsStore settings, CancellationToken cancellationToken)
     {
@@ -298,8 +301,8 @@ public sealed class DockApps : ReadableWhenDamaged
 
         if (apps.Apps.Where(entry => entry.Value.Gated).Select(entry => entry.Key).ToList() is { Count: > 0 } ids)
         {
-            var tabs = await db.Tabs.AsNoTracking().Where(tab => ids.Contains(tab.Id) && tab.Type == Data.TabType.Iframe && db.GatedApps.Any(app => app.TabId == tab.Id)).ToListAsync(cancellationToken);
-            foreach (var tab in tabs.Where(tab => !Applies(tab, apps.Apps[tab.Id])))
+            var tabs = await db.Tabs.AsNoTracking().Where(tab => ids.Contains(tab.Id) && db.GatedApps.Any(app => app.TabId == tab.Id)).ToListAsync(cancellationToken);
+            foreach (var tab in tabs.Where(tab => !OpensIt(tab, apps.Apps[tab.Id])))
             {
                 apps.PairAgain[tab.Id] = new() { Gated = true, Moved = true };
             }
@@ -333,6 +336,17 @@ public sealed class DockApps : ReadableWhenDamaged
         var served = (await db.Tabs.AsNoTracking().ToListAsync(cancellationToken)).FindAll(tab => Gate.Proxy.AppAddresses.Serves(app, tab));
         return served.Count == 0 ? DockState.None : served.Max((await LoadAsync(db, settings, cancellationToken)).StateOf);
     }
+
+    /// <summary>
+    /// Why <paramref name="tab"/>'s own app on the gate can't go with a change of the tab, or null. It was docked through it, or may have
+    /// been, and then only pairing again, undocking and deleting the tab take it away, whatever else changes.
+    /// </summary>
+    internal string? KeepsItsGate(Data.Tab tab) => StateOf(tab) switch
+    {
+        DockState.Unknown => GateStays,
+        DockState.WaitsOnGate => GateWaits,
+        _ => Apps.GetValueOrDefault(tab.Id) is { Gated: true } ? GateKept : null,
+    };
 
     /// <summary>It's for an Admin to pair it again or not, so until then nothing about it changes without one.</summary>
     internal static bool IsForAdmin(DockState state) => state is DockState.Waits or DockState.WaitsOnGate or DockState.Unknown;
@@ -464,8 +478,11 @@ public sealed class DockApps : ReadableWhenDamaged
     /// URL variables and opens the entry's origin. Anything else (an address changed elsewhere, say) isn't docked, in
     /// the portal, the editor and the list alike.
     /// </summary>
-    public static bool Applies(Data.Tab tab, DockApp app) =>
-        tab.Type == Data.TabType.Iframe && tab.Url is { } url && !url.Contains('{', StringComparison.Ordinal) &&
+    public static bool Applies(Data.Tab tab, DockApp app) => tab.Type == Data.TabType.Iframe && OpensIt(tab, app);
+
+    // Its address, however the tab opens.
+    private static bool OpensIt(Data.Tab tab, DockApp app) =>
+        tab.Url is { } url && !url.Contains('{', StringComparison.Ordinal) &&
         Uri.TryCreate(url.Trim(), UriKind.Absolute, out var address) && DockRules.Origin(address) == app.Origin;
 
     /// <summary>
