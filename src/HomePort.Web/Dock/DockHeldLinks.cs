@@ -3,8 +3,9 @@ namespace HomePort.Web.Dock;
 /// <summary>
 /// Manage links that wait for a card (protocol 1.8.1 §11.5): one that's new in an update of a docked app, and belongs to a
 /// card an Admin hasn't allowed, stays hidden until that card is allowed. <see cref="DockApp.HeldLinks"/> has the cards
-/// whose link waits. It's worked out with every manifest HomePort takes, and nothing else changes it, so a link that
-/// already showed never goes because of a card.
+/// whose link waits, <see cref="DockApp.ShownLinks"/> those whose link has ever shown: it never waits again, also when the
+/// app goes back to a version without it. Both are worked out with every manifest HomePort takes, and nothing else
+/// changes them.
 /// </summary>
 internal static class DockHeldLinks
 {
@@ -16,29 +17,32 @@ internal static class DockHeldLinks
     ];
 
     /// <summary>
-    /// What waits once <paramref name="docked"/>, with what's allowed now, has <paramref name="fresh"/>.
-    /// <paramref name="before"/> is the same app as it was docked until now, or null when it wasn't: then there's no update,
-    /// and the Admin sees all of it at once.
+    /// Notes in <paramref name="docked"/>, with what's allowed now, what waits and what has shown once it has
+    /// <paramref name="fresh"/>. <paramref name="before"/> is the same app as it was docked until now, or null when it
+    /// wasn't: then there's no update, and the Admin sees all of it at once.
     /// </summary>
-    public static string After(DockApp? before, DockApp docked, DockManifest fresh)
+    public static void Note(DockApp? before, DockApp docked, DockManifest fresh)
     {
-        if (before is null)
+        var old = before is null ? null : DockManifest.FromSnapshot(before.Manifest, before.Origin);
+        var last = old?.Id == fresh.Id ? before : null;
+        var (held, shown) = (new List<string>(), new List<string>());
+        foreach (var (surface, link) in Pairs)
         {
-            return string.Empty;
+            var waited = last is not null && DockRules.Tokens(last.HeldLinks).Contains(surface);
+            // What the last manifest had without waiting has shown too: for apps docked before this, nothing else is known.
+            var showed = last is not null && (DockRules.Tokens(last.ShownLinks).Contains(surface) || (link(old!.Manage) is not null && !waited));
+            var has = link(fresh.Manage) is not null;
+            if (last is not null && has && !showed && !Allowed(docked, surface) && (waited || fresh.Surfaces.Any(s => s.Name == surface)))
+            {
+                held.Add(surface);
+            }
+            else if (has || showed)
+            {
+                shown.Add(surface);
+            }
         }
 
-        var old = DockManifest.FromSnapshot(before.Manifest, before.Origin);
-        if (old?.Id != fresh.Id)
-        {
-            return string.Empty;
-        }
-
-        var waited = DockRules.Tokens(before.HeldLinks);
-        return DockRules.Join(Pairs.Where(pair => pair.Link(fresh.Manage) is not null && !Allowed(docked, pair.Surface) &&
-            (pair.Link(old.Manage) is null
-                ? fresh.Surfaces.Any(surface => surface.Name == pair.Surface)
-                // It had this link already, maybe at another address: it goes on as it was, shown or waiting.
-                : waited.Contains(pair.Surface))).Select(pair => pair.Surface));
+        (docked.HeldLinks, docked.ShownLinks) = (DockRules.Join(held), DockRules.Join(shown));
     }
 
     /// <summary>The links of <paramref name="manifest"/>, the one <paramref name="docked"/> has, that may show.</summary>

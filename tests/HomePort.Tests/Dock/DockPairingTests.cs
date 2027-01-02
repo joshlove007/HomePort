@@ -288,6 +288,12 @@ public sealed class DockPairingTests : IClassFixture<DockPairingTests.Fixture>
 
         await ApproveAsync(With("/moved/{id}", "3"), "admin.user");
         Assert.Equal(("", "/people/{id}", "/moved/{id}"), await SavedLinksAsync());
+
+        // Back to the version without links, and forward again with the cards left out.
+        Assert.Null(await InScopeAsync(services => DockConnect.UseManifestAsync(services, admin, tabId, original, Host, Confirmed.Passed, Ct)));
+        Assert.Equal(("", null, null), await SavedLinksAsync());
+        await ApproveAsync(With("/groups/{id}", "4"));
+        Assert.Equal(("", "/people/{id}", "/groups/{id}"), await SavedLinksAsync());
     }
 
     [Fact]

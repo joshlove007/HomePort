@@ -28,6 +28,9 @@ public sealed class DockApp
     /// </summary>
     public string HeldLinks { get; set; } = string.Empty;
 
+    /// <summary>The same for those whose manage link has ever shown, so it never waits again. Empty until the next manifest for apps docked before this.</summary>
+    public string ShownLinks { get; set; } = string.Empty;
+
     /// <summary>Granted extra sandbox tokens (<c>allow-downloads allow-modals</c>), space-separated.</summary>
     public string Sandbox { get; set; } = string.Empty;
 

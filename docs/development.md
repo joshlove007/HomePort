@@ -1247,8 +1247,8 @@ open its tab. Otherwise `ShipManifests` gives what it knows at once and asks SHI
 button out.
 
 Read a docked app's links through `DockHeldLinks.Shown`, never straight from the snapshot. A `user` or `group` link that's new
-in an update waits there until its card (`admin.user`, `admin.group`) is allowed. `DockApp.HeldLinks` keeps which ones wait, and
-is worked out with every manifest HomePort takes.
+in an update waits there until its card (`admin.user`, `admin.group`) is allowed. `DockApp.HeldLinks` keeps which ones wait and
+`ShownLinks` which ever showed (those never wait again). Both are worked out with every manifest HomePort takes.
 
 Admin pages that aren't about SHIP's directory use `DockManageLinks.FindAsync`: one link for each docked app that has the
 page, so nothing there is about SHIP alone. The user editor has "Manage in <tab>" (`user`) and Admin › Tabs has "Connect

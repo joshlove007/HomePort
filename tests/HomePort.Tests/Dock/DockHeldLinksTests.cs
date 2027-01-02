@@ -50,6 +50,49 @@ public sealed class DockHeldLinksTests
         Assert.Equal((null, path), Shown());
     }
 
+    /// <summary>An app that goes back after a bad update, and forward again. <paramref name="card"/>: what the older version still offers.</summary>
+    [Theory]
+    [InlineData("", "", true)]
+    [InlineData("", GroupCard, true)]
+    [InlineData("admin.group", "", true)]
+    [InlineData("", "", false)]
+    [InlineData("", GroupCard, false)]
+    public void A_link_that_showed_is_still_there_after_a_version_without_it(string allowed, string card, bool noted)
+    {
+        Take(links: GroupLink, cards: GroupCard, allowed);
+        if (!noted)
+        {
+            // Docked before HomePort kept which links have shown.
+            _dock!.ShownLinks = "";
+        }
+
+        Take(links: "", cards: card, allowed: "");
+        Take(links: "", cards: card, allowed: "");
+        Take(links: $"{UserLink},{GroupLink}", cards: $"{UserCard},{GroupCard}", allowed: "");
+
+        // The other link has never shown, so that one does wait.
+        Assert.Equal((null, "/groups/{id}"), Shown());
+    }
+
+    [Fact]
+    public void A_link_that_never_showed_still_waits_after_a_version_without_it()
+    {
+        Take(links: "", cards: "", allowed: "");
+        Take(links: GroupLink, cards: GroupCard, allowed: "");
+        Take(links: "", cards: GroupCard, allowed: "");
+        Take(links: GroupLink, cards: GroupCard, allowed: "");
+        Assert.Equal((null, null), Shown());
+    }
+
+    [Fact]
+    public void Another_app_in_the_tab_starts_over()
+    {
+        Take(links: GroupLink, cards: GroupCard, allowed: "");
+        _dock!.Manifest = _dock.Manifest.Replace("test.fake.ship", "test.fake.other", StringComparison.Ordinal);
+        Take(links: UserLink, cards: UserCard, allowed: "");
+        Assert.Equal("admin.user", _dock.ShownLinks);
+    }
+
     [Fact]
     public void An_app_docked_before_this_was_kept_goes_on_showing_what_it_shows()
     {
@@ -98,7 +141,7 @@ public sealed class DockHeldLinksTests
     {
         var fresh = Manifest(links, cards);
         var docked = new DockApp { Origin = FakeDockApp.Origin, Manifest = fresh.Json, Grants = allowed.Length == 0 ? "theme" : "theme surfaces", Surfaces = allowed };
-        docked.HeldLinks = DockHeldLinks.After(_dock, docked, fresh);
+        DockHeldLinks.Note(_dock, docked, fresh);
         _dock = docked;
     }
 
