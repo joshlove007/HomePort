@@ -2,6 +2,59 @@
    OwnWatersTheme, with the same values). Light by default, dark when the system asks for it, or whatever the
    homeport_theme cookie says (rendered as data-theme on .hp-portal, and set on <html> by js/header.js when changed). */
 
+/* Until Inter has arrived, text is drawn in a font the device has, scaled to Inter's width and height, so lines break in the
+   same places and nothing moves when it comes. size-adjust is how much wider Inter is on HomePort's own sentences; the
+   other two are Inter's 96.875% and 24.12% divided by it. Where neither font exists, the next in --ow-font does. */
+@font-face {
+  font-family: "Inter from Segoe UI";
+  font-weight: 100 549;
+  src: local("Segoe UI");
+  size-adjust: 107.3%;
+  ascent-override: 90.28%;
+  descent-override: 22.48%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: "Inter from Segoe UI";
+  font-weight: 550 680;
+  src: local("Segoe UI Semibold");
+  size-adjust: 106.2%;
+  ascent-override: 91.22%;
+  descent-override: 22.71%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: "Inter from Segoe UI";
+  font-weight: 681 900;
+  src: local("Segoe UI Bold");
+  size-adjust: 103.3%;
+  ascent-override: 93.78%;
+  descent-override: 23.35%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: "Inter from Arial";
+  font-weight: 100 549;
+  src: local("Arial");
+  size-adjust: 107%;
+  ascent-override: 90.54%;
+  descent-override: 22.54%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: "Inter from Arial";
+  font-weight: 550 900;
+  src: local("Arial Bold");
+  size-adjust: 101.9%;
+  ascent-override: 95.07%;
+  descent-override: 23.67%;
+  line-gap-override: 0%;
+}
+
 /* The colours, font, corners and motion come from the shared library (_content/OwnWaters.UI/ownwaters.css, loaded first) as
    --ow-* variables. HomePort's own CSS uses them under the --hp-* names below, which stay. */
 :root {
@@ -10,9 +63,9 @@
   --hp-navy: var(--ow-navy);
   --hp-gradient: var(--ow-gradient);
   --hp-action-gradient: var(--ow-action-gradient);
-  --hp-font: var(--ow-font);
+  --hp-font: "Inter", "Inter from Segoe UI", "Inter from Arial", var(--ow-font);
   --hp-font-mono: var(--ow-font-mono);
-  --hp-heading-font: var(--ow-heading-font);
+  --hp-heading-font: var(--hp-font);
   --hp-radius: var(--ow-radius);
   /* The header contract (docs/development.md, "Header"): the admin app bar matches it. */
   --hp-header-height: var(--ow-header-height);
@@ -20,6 +73,24 @@
   --hp-motion-fast: var(--ow-motion-fast);
   --hp-motion-medium: var(--ow-motion-medium);
   --hp-motion-slow: var(--ow-motion-slow);
+}
+
+/* MudBlazor writes its own list of fonts on the page; the admin pages use the one above. */
+:root {
+  --mud-typography-default-family: var(--hp-font) !important;
+  --mud-typography-h1-family: var(--hp-font) !important;
+  --mud-typography-h2-family: var(--hp-font) !important;
+  --mud-typography-h3-family: var(--hp-font) !important;
+  --mud-typography-h4-family: var(--hp-font) !important;
+  --mud-typography-h5-family: var(--hp-font) !important;
+  --mud-typography-h6-family: var(--hp-font) !important;
+  --mud-typography-subtitle1-family: var(--hp-font) !important;
+  --mud-typography-subtitle2-family: var(--hp-font) !important;
+  --mud-typography-body1-family: var(--hp-font) !important;
+  --mud-typography-body2-family: var(--hp-font) !important;
+  --mud-typography-button-family: var(--hp-font) !important;
+  --mud-typography-caption-family: var(--hp-font) !important;
+  --mud-typography-overline-family: var(--hp-font) !important;
 }
 
 /* What differs between light and dark, named again wherever data-theme sets a theme of its own: a variable that points to
@@ -392,12 +463,12 @@ h1:focus {
 }
 
 /* About as tall as SHIP's, until this browser has seen how tall it really is (js/dock-host.js). The room goes once the card
-   has come to rest. */
-.hp-dock-surface[data-dock-surface="account.profile"]:not([data-rested], [data-state="nohello"]) {
+   has come to rest, or when HomePort stops trying: a slow app may still come. */
+.hp-dock-surface[data-dock-surface="account.profile"]:not([data-rested], [data-state="nohello"]:not([data-dock-trying])) {
   min-height: var(--hp-account-profile-height, 350px);
 }
 
-.hp-dock-surface[data-dock-surface="account.security"]:not([data-rested], [data-state="nohello"]) {
+.hp-dock-surface[data-dock-surface="account.security"]:not([data-rested], [data-state="nohello"]:not([data-dock-trying])) {
   min-height: var(--hp-account-security-height, 780px);
 }
 
