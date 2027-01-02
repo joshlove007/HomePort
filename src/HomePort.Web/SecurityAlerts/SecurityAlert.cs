@@ -61,7 +61,7 @@ internal sealed record SecurityAlert(
 
     /// <summary>
     /// What kinds of change it's about, for one key that covers several: one of a kind that hasn't alerted in the window yet
-    /// goes out at once, as does one that made something weaker (<see cref="Weakened"/>), up to <see cref="SecurityAlertThrottle.KindCap"/>. Empty: only the first of its key does.
+    /// goes out at once, as does one that made something weaker (<see cref="Weakened"/>), as far as <see cref="SecurityAlertThrottle.OrdinaryPlaces"/> go. Empty: only the first of its key does.
     /// </summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public IReadOnlyList<string> Kinds { get; init; } = [];
@@ -72,6 +72,10 @@ internal sealed record SecurityAlert(
     /// </summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public IReadOnlyList<Settings.WeakerField> Weakened { get; init; } = [];
+
+    /// <summary>The changed fields with a number, stricter ones too: the next one is compared with what this alert said.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<Settings.WeakerField> Numbers { get; init; } = [];
 
     /// <summary>
     /// The changed fields that decide who signs in, with their marks. The throttle compares them with what they were at the last alert,

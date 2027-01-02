@@ -597,6 +597,7 @@ internal static partial class AuditAlerts
             // One key per token, so a loop is one alert and a summary.
             Kinds = harmless ? [] : [.. fields.Select(field => field.Name)],
             Weakened = [.. fields.Where(field => field.Weaker)],
+            Numbers = [.. fields.Where(field => field.Level is not null)],
             WhoSignsIn = [.. fields.Where(field => field.Now is not null && Settings.TokenFields.PartOf(field.Name) is not null)],
             InUse = inUse,
         });

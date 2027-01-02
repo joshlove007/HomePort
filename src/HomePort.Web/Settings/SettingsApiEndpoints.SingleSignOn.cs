@@ -35,10 +35,6 @@ internal static partial class SettingsApiEndpoints
         /// <summary>The group for people no mapping matches; null for the default one.</summary>
         public int? DefaultGroupId { get; set; }
 
-        /// <summary>The same with the default one's number.</summary>
-        [JsonIgnore]
-        public int? EveryoneElse { get; init; }
-
         public string? GroupClaim { get; set; }
 
         /// <summary>The provider's group (name or id) to HomePort group id. A change sends the whole list.</summary>
@@ -143,18 +139,6 @@ internal static partial class SettingsApiEndpoints
         /// <summary>Ask the provider again after this many hours; 0 is off.</summary>
         public int RecheckHours { get; set; }
 
-        /// <summary>The mappings that count: its own, or the ones all providers use.</summary>
-        [JsonIgnore]
-        public Dictionary<string, int>? UsedMappings { get; init; }
-
-        /// <summary>The group of people no mapping matches.</summary>
-        [JsonIgnore]
-        public int? EveryoneElse { get; init; }
-
-        /// <summary>Which of several mappings counts (<see cref="SingleSignOnArea.GroupMappingMode"/>).</summary>
-        [JsonIgnore]
-        public string? UsedMode { get; init; }
-
         [JsonIgnore]
         public Dictionary<string, DateTime> SecretsSet { get; init; } = [];
 
@@ -220,7 +204,6 @@ internal static partial class SettingsApiEndpoints
             AutoCreateUsers = saved.AutoCreateUsers,
             LinkExistingUsers = saved.LinkExistingUsers,
             DefaultGroupId = saved.DefaultGroupId,
-            EveryoneElse = saved.DefaultGroupId ?? await DefaultGroupAsync(call, cancellationToken),
             GroupClaim = saved.GroupClaim,
             GroupMappings = new(saved.GroupMappings ?? []),
             GroupMappingMode = saved.GroupMappingMode,
@@ -346,9 +329,6 @@ internal static partial class SettingsApiEndpoints
             BackChannelLogout = saved.AcceptsBackChannelLogout(isShip),
             FrontChannelLogout = saved.FrontChannelLogout,
             RecheckHours = saved.RecheckHours,
-            UsedMappings = saved.GroupMappings is { Count: > 0 } own ? own : shared.GroupMappings,
-            EveryoneElse = shared.DefaultGroupId ?? await DefaultGroupAsync(call, cancellationToken),
-            UsedMode = shared.GroupMappingMode,
             SecretsSet = secrets,
             Choices = [.. saved.SignOutChosen ? ["signOutAtProvider"] : Array.Empty<string>(), .. saved.BackChannelChosen ? ["backChannelLogout"] : Array.Empty<string>()],
         };

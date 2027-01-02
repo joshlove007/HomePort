@@ -6,7 +6,6 @@ using HomePort.Data;
 using HomePort.Web.AdminApi;
 using HomePort.Web.ApiTokens;
 using HomePort.Web.Auth;
-using HomePort.Web.Auth.DirectoryGroups;
 using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Auth.ShipDirectory;
 using HomePort.Web.SecurityAlerts;
@@ -1009,7 +1008,7 @@ public sealed partial class SettingsApiTests
     private static readonly string[] NotOrdinary = ["sign-in maxLoginAttempts (weaker: up to 50)", "directory hosts (#aaaaaaaaaaaa was #bbbbbbbbbbbb)", "sign-in matchUserIp (weaker #aaaaaaaaaaaa was #bbbbbbbbbbbb)"];
 
     [Fact]
-    public async Task A_token_that_keeps_changing_something_new_gets_seven_alerts_and_three_places_stay_for_what_weakens()
+    public async Task A_token_that_keeps_changing_something_new_gets_seven_alerts_and_what_weakens_still_alerts()
     {
         await using var scope = _factory.Services.CreateAsyncScope();
         var throttle = new SecurityAlertThrottle();
@@ -1030,9 +1029,9 @@ public sealed partial class SettingsApiTests
             await AuditAlerts.ClassifyAsync(scan, new AuditEntry { Id = 9_100_000_000 + i, Action = SignInChanges.ByTokenAction, Detail = $"API token 7 'x': directory field{i}", Username = "alex", Via = "api:9009", Time = now }, Cancel);
         }
 
-        Assert.Equal(SecurityAlertThrottle.KindCap - SecurityAlertThrottle.WeakerPlaces, sent.Count);
+        Assert.Equal(SecurityAlertThrottle.OrdinaryPlaces, sent.Count);
         Assert.Contains("directory field7.", sent[^1].Text, StringComparison.Ordinal);
-        Assert.Equal(sent[^1], Assert.Single(sent, alert => alert.Text.Contains("More ordinary changes like these wait for one summary now. The next 3 that", StringComparison.Ordinal)));
+        Assert.Equal(sent[^1], Assert.Single(sent, alert => alert.Text.Contains("More ordinary changes like these wait for one summary now.", StringComparison.Ordinal)));
 
         // After all those ordinary ones each of these still goes out at once.
         foreach (var (i, field) in NotOrdinary.Index())
@@ -1043,7 +1042,7 @@ public sealed partial class SettingsApiTests
             Assert.DoesNotContain("#", sent[^1].Text, StringComparison.Ordinal);
         }
 
-        Assert.Contains("the last of these HomePort sends one by one", sent[^1].Text, StringComparison.Ordinal);
+        Assert.Contains("That's the last about other sign-in settings that HomePort sends at once for now", sent[^1].Text, StringComparison.Ordinal);
         var summary = Assert.Single(throttle.Due(now + SecurityAlertThrottle.Window, now + SecurityAlertThrottle.Window));
         Assert.Equal(23, summary.Count);
         Assert.Contains("directory field8", summary.Text, StringComparison.Ordinal);
@@ -1088,7 +1087,8 @@ public sealed partial class SettingsApiTests
 
     /// <summary>
     /// Any order of changes by two tokens within ten minutes, with restarts: whenever the directory is used after one, whatever decides who signs
-    /// in is either as it was at the last alert about it, or this change alerts and names every field that isn't.
+    /// in is either as it was at the last alert about it, or this change alerts and names every field that isn't. Only a token that had all its
+    /// alerts about that kind of setting waits for the summary.
     /// </summary>
     [Fact]
     public async Task Whatever_the_order_nothing_else_decides_who_signs_in_without_an_alert()
@@ -1103,6 +1103,7 @@ public sealed partial class SettingsApiTests
             var (throttle, now, key) = (new SecurityAlertThrottle(), DateTime.UtcNow, RandomNumberGenerator.GetBytes(32));
             var (directory, groups) = (new DirectoryView(true, "both", "one", "", ""), new GroupsView(4, null));
             var (directoryThen, groupsThen) = (directory, groups);
+            var alertsOf = new Dictionary<int, List<SecurityAlert>> { [1] = [], [2] = [] };
             for (var step = 0; step < 25; step++)
             {
                 var (was, wasGroups) = (directory, groups);
@@ -1140,21 +1141,19 @@ public sealed partial class SettingsApiTests
                     .. Changed("directory", directoryThen.Area, directory.Area).Select(field => field.Name),
                     .. Changed("directory-groups", groupsThen.Area, groups.Area).Select(field => field.Name),
                 ];
+                var after = alertsOf[token].Skip(SecurityAlertThrottle.OrdinaryPlaces).SelectMany(alert => alert.Subjects).Select(TokenFields.KindOf).ToHashSet(StringComparer.Ordinal);
                 if (used && others.Length > 0)
                 {
                     due++;
-                    Assert.True(sent.Count == 1, $"seed {seed}, step {step}: {string.Join(", ", others)}");
+                    // Only when this token had the place of every one of these kinds: then the summary names them.
+                    Assert.True(sent.Count == 1 || (sent.Count == 0 && others.Select(TokenFields.KindOf).All(after.Contains)), $"seed {seed}, step {step}: {string.Join(", ", others)}");
                 }
 
                 if (sent.Count > 0)
                 {
                     Assert.All(others, name => Assert.Contains(name, sent[0].Text, StringComparison.Ordinal));
                     (directoryThen, groupsThen) = (directory, groups);
-                    // Only after a token's last one, which says that the rest wait.
-                    if (sent[0].Text.Contains("the last of these HomePort sends one by one", StringComparison.Ordinal))
-                    {
-                        break;
-                    }
+                    alertsOf[token].AddRange(sent);
                 }
 
                 now += TimeSpan.FromSeconds(random.Next(20));
@@ -1176,6 +1175,63 @@ public sealed partial class SettingsApiTests
         static IEnumerable<WeakerField> Changed<T>(string area, T before, T next)
             where T : class =>
             TokenFields.Of(typeof(T)).Select(field => TokenFields.After(area, JsonNamingPolicy.CamelCase.ConvertName(field.Name), before, next, asked: false)).Where(field => field.Now is not null);
+    }
+
+    /// <summary>
+    /// Whatever two tokens did before, in any order and with restarts: the first time one of them makes a kind of setting weaker than it alerted,
+    /// that alerts at once, and there's an end to how many there are.
+    /// </summary>
+    [Fact]
+    public void Each_kinds_first_weakening_alerts_whatever_came_before()
+    {
+        // Every field a token can make weaker, as its entries name it, with the secrets.
+        (string Area, Type Type)[] areas = [("sign-in", typeof(Web.Settings.SettingsApiEndpoints.SignInArea)), ("directory", typeof(Web.Settings.SettingsApiEndpoints.DirectoryArea)),
+            ("directory-groups", typeof(Web.Settings.SettingsApiEndpoints.DirectoryGroupsArea)), (Sso, typeof(Web.Settings.SettingsApiEndpoints.SingleSignOnArea)),
+            (Generic, typeof(Web.Settings.SettingsApiEndpoints.SingleSignOnProviderArea)), ("recovery", typeof(Web.Settings.SettingsApiEndpoints.RecoveryArea))];
+        var fields = areas.SelectMany(area => TokenFields.Areas[area.Type].Where(rule => !rule.Harmless && rule.May == TokenMay.Change)
+                .Select(rule => (Name: $"{area.Area} {JsonNamingPolicy.CamelCase.ConvertName(rule.Name)}", Number: rule.Level is not null)))
+            .Append((Name: "directory bindPassword", Number: false)).Append((Name: $"{Generic} clientSecret", Number: false)).ToArray();
+        var kinds = fields.Select(field => TokenFields.KindOf(field.Name)).ToHashSet(StringComparer.Ordinal);
+        Assert.InRange(kinds.Count, 10, 13);
+        var late = 0;
+        for (var seed = 0; seed < 500; seed++)
+        {
+            var random = new Random(seed);
+            var (throttle, now, mark) = (new SecurityAlertThrottle(), DateTime.UtcNow, 0);
+            var (weakened, told, sentBy) = (new HashSet<(int, string)>(), new Dictionary<(int, string), long>(), new int[2]);
+            for (var step = 0; step < 150; step++)
+            {
+                var token = random.Next(2);
+                var changed = Enumerable.Range(0, random.Next(1, 3)).Select(_ => fields[random.Next(fields.Length)]).DistinctBy(field => field.Name).Select(field =>
+                {
+                    var weaker = random.Next(4) == 0;
+                    return field.Number ? new WeakerField(field.Name, weaker, random.Next(1, 100)) : new WeakerField(field.Name, weaker, Now: $"{mark++}", Was: $"{mark++}");
+                }).ToArray();
+                var alert = ByToken(now, changed) with { ThrottleKey = $"token{token}" };
+                // A number that's no weaker than what the token's last alert said is nothing new.
+                var first = changed.Where(field => field.Weaker && !(field.Level <= told.GetValueOrDefault((token, field.Name), long.MinValue)) && weakened.Add((token, TokenFields.KindOf(field.Name)))).ToList();
+
+                var sent = (throttle.TryPass(alert, now, out var extra) ? 1 : 0) + extra.Count;
+
+                Assert.InRange(sent, first.Count > 0 ? 1 : 0, 1);
+                if (sent > 0)
+                {
+                    late += first.Count > 0 && sentBy[token] >= SecurityAlertThrottle.OrdinaryPlaces ? 1 : 0;
+                    sentBy[token]++;
+                    foreach (var field in changed.Where(field => field.Level is not null))
+                    {
+                        told[(token, field.Name)] = field.Level!.Value;
+                    }
+                }
+
+                now += TimeSpan.FromSeconds(random.Next(8) / 2.0);
+                throttle = random.Next(20) == 0 ? Restarted(throttle) : throttle;
+            }
+
+            Assert.All(sentBy, count => Assert.InRange(count, 0, SecurityAlertThrottle.OrdinaryPlaces + kinds.Count));
+        }
+
+        Assert.True(late > 1000, $"{late}");
     }
 
     private sealed record DirectoryView(bool Enabled, string Mode, string Host, string BaseDn, string Suffix)
@@ -1240,7 +1296,7 @@ public sealed partial class SettingsApiTests
         var throttle = new SecurityAlertThrottle();
         bool Raise(SecurityAlertThrottle with, WeakerField field) => with.TryPass(new SecurityAlert(SecurityEvent.ProtectionOff, "Changed", "Changed.", now, "token")
         {
-            Always = true, NameAgain = true, Subjects = [field.Name], Kinds = [field.Name], Weakened = field.Weaker ? [field] : [],
+            Always = true, NameAgain = true, Subjects = [field.Name], Kinds = [field.Name], Weakened = field.Weaker ? [field] : [], Numbers = field.Level is null ? [] : [field],
         }, now, out _);
         Assert.True(Raise(throttle, new("sign-in maxLoginAttempts", true, 20)));
         Assert.False(Raise(throttle, new("sign-in maxLoginAttempts", true, 15)));
@@ -1253,7 +1309,7 @@ public sealed partial class SettingsApiTests
         var later = now + SecurityAlertThrottle.Window;
         var summary = Assert.Single(after.Due(later, later));
         Assert.Equal((2, true), (summary.Count, summary.Always));
-        Assert.Contains("These got weaker: sign-in maxLoginAttempts (up to 20).", summary.Text, StringComparison.Ordinal);
+        Assert.Contains("These got or may have got weaker: sign-in maxLoginAttempts (up to 20).", summary.Text, StringComparison.Ordinal);
         Assert.Empty(Restarted(after).Due(later, later));
 
         Assert.Equal(1, Assert.Single(Restarted(throttle).Due(later.AddHours(3), later.AddHours(3))).Count);
@@ -1262,6 +1318,7 @@ public sealed partial class SettingsApiTests
     private static SecurityAlert ByToken(DateTime at, params WeakerField[] fields) => new(SecurityEvent.ProtectionOff, "Changed", "Changed.", at, "token")
     {
         Always = true, NameAgain = true, Subjects = [.. fields.Select(field => field.Name)], Kinds = [.. fields.Select(field => field.Name)], Weakened = [.. fields.Where(field => field.Weaker)],
+        Numbers = [.. fields.Where(field => field.Level is not null)],
     };
 
     /// <summary>The count of a window goes on after a restart, also when nothing was held back before it.</summary>
@@ -1277,9 +1334,8 @@ public sealed partial class SettingsApiTests
         Assert.Equal(0, Enumerable.Range(7, 9).Sum(i => Sent(ByToken(now, new WeakerField($"sign-in field{i}")))));
         Assert.Equal(1, Sent(ByToken(now, new WeakerField("sign-in maxLoginAttempts", true, 20))));
         throttle = Restarted(throttle);
-        Assert.Equal(2, Enumerable.Range(21, 9).Sum(i => Sent(ByToken(now, new WeakerField("sign-in maxLoginAttempts", true, i)))));
-        throttle = Restarted(throttle);
-        Assert.Equal(0, Sent(ByToken(now, new WeakerField("sign-in maxLoginAttempts", true, 50))));
+        Assert.Equal(0, Enumerable.Range(21, 9).Sum(i => Sent(ByToken(now, new WeakerField("sign-in maxLoginAttempts", true, i)))));
+        Assert.Equal(1, Sent(ByToken(now, new WeakerField("directory hosts", true, Now: "a", Was: "b"))));
 
         // So does the one on failed sign-ins, for all accounts together.
         SecurityAlert Failed(int i) => new(SecurityEvent.FailedSignIns, "Failed", "Failed.", now, $"failed:{i}");
@@ -1308,16 +1364,17 @@ public sealed partial class SettingsApiTests
             return passed;
         }
 
-        static WeakerField Attempts(int number) => new("sign-in maxLoginAttempts", true, number);
+        static WeakerField Attempts(int number, bool weaker = true) => new("sign-in maxLoginAttempts", weaker, number);
         Assert.True(Raise(Attempts(50)));
-        Assert.False(Raise(new WeakerField("sign-in maxLoginAttempts")));
+        Assert.False(Raise(Attempts(5, weaker: false)));
         Assert.True(Raise(Attempts(20), new("sign-in layout")));
         Assert.False(Raise(Attempts(20)));
         Assert.True(Raise(Attempts(30)));
-        // One that went out with a stricter number: any weaker one after it is news.
-        Assert.True(Raise(new("sign-in maxLoginAttempts"), new("sign-in rememberMeDays")));
-        Assert.True(Raise(Attempts(10)));
-        Assert.False(Raise(Attempts(10)));
+        // One that went out with a stricter number counts the same.
+        Assert.True(Raise(Attempts(20, weaker: false), new("sign-in rememberMeDays")));
+        Assert.False(Raise(Attempts(5, weaker: false)));
+        Assert.False(Raise(Attempts(15)));
+        Assert.True(Raise(Attempts(25)));
     }
 
     /// <summary>The marks are for the alerts only: every way the audit log leaves HomePort goes without them.</summary>
@@ -1382,126 +1439,62 @@ public sealed partial class SettingsApiTests
         }
     }
 
-    [Theory]
-    [InlineData("""{"staff":4}""", """{"staff":3}""", 4, true)]
-    [InlineData("""{"staff":3}""", """{"staff":4}""", 4, false)]
-    [InlineData("""{"staff":3}""", """{"staff":3,"friends":4}""", 4, false)]
-    [InlineData("""{"staff":3}""", """{"staff":3,"friends":2}""", 4, true)]
-    [InlineData("""{"staff":3}""", """{"staff":3,"friends":4}""", 999, true)]
-    [InlineData("""{"staff":3,"guests":999}""", """{"staff":3}""", 999, true)]
-    [InlineData("""{"guests":999}""", "{}", 4, true)]
-    [InlineData("""{"staff":3}""", "{}", 4, false)]
-    public void A_mapping_is_weaker_when_it_may_give_more_rights(string before, string after, int everyoneElse, bool weaker)
-    {
-        Web.Settings.SettingsApiEndpoints.SingleSignOnArea Of(string mappings) => new()
-        {
-            GroupMappings = JsonSerializer.Deserialize<Dictionary<string, int>>(mappings), GroupMappingMode = OidcSettings.ModeFirst, DefaultGroupId = everyoneElse, EveryoneElse = everyoneElse,
-        };
-
-        var changed = TokenFields.After(Sso, "groupMappings", Of(before), Of(after), asked: false);
-
-        Assert.Equal(weaker, changed.Weaker);
-        Assert.NotNull(changed.Now);
-        Assert.Equal(changed, WeakerField.Read(changed.Saved));
-        Assert.Equal(changed.Words, WeakerField.WithoutMarks(changed.Saved));
-        Assert.True(TokenFields.After(Sso, "groupMappings", Of(before), Of(after), asked: true).Weaker);
-    }
-
     /// <summary>The same mappings in another order give everybody the same, so they're no change to the alerts.</summary>
     [Fact]
-    public void The_order_of_mappings_is_no_change()
+    public void Other_mappings_may_be_weaker_and_the_same_in_another_order_are_no_change()
     {
         static WeakerField Directory(string before, string after) => TokenFields.After("directory-groups", "mappings", GroupsOf(before), GroupsOf(after), asked: false);
-        static WeakerField SignOn(string before, string after) => TokenFields.After(Sso, "groupMappings", SignOnOf(before, OidcSettings.ModeFirst, 4), SignOnOf(after, OidcSettings.ModeFirst, 4), asked: false);
+        static WeakerField SignOn(string before, string after) => TokenFields.After(Sso, "groupMappings", SignOnOf(before), SignOnOf(after), asked: false);
 
         foreach (var change in new[] { Directory, SignOn })
         {
             Assert.Equal((false, null), (change("""{"staff":3,"friends":4}""", """{"friends":4,"staff":3}""") is { } same && same.Weaker, change("""{"staff":3,"friends":4}""", """{"friends":4,"staff":3}""").Now));
-            Assert.NotNull(change("""{"staff":3,"friends":4}""", """{"friends":3,"staff":4}""").Now);
+            // Any real change may give somebody more rights, also one that looks stricter: an account may keep what it had.
+            foreach (var after in new[] { """{"friends":3,"staff":4}""", """{"staff":3}""", """{"staff":4,"friends":4}""", "{}" })
+            {
+                var changed = change("""{"staff":3,"friends":4}""", after);
+                Assert.True(changed is { Weaker: true, Now: not null }, after);
+                Assert.Equal(changed, WeakerField.Read(changed.Saved));
+                Assert.Equal(changed.Words, WeakerField.WithoutMarks(changed.Saved));
+            }
         }
 
         // Of two spellings of one name single sign-on takes the first, so there the order does count.
         Assert.True(SignOn("""{"staff":4,"Staff":2}""", """{"Staff":2,"staff":4}""") is { Weaker: true, Now: not null });
     }
 
+    /// <summary>The same goes for everything else that helps decide which group people get.</summary>
     [Theory]
-    // Somebody in both, or one group that another mapping gives something too.
-    [InlineData("first", """{"staff":4}""", """{"staff":4,"friends":3}""", 3, true)]
-    [InlineData("highest_privilege", """{"staff":4}""", """{"staff":4,"friends":3}""", 3, true)]
-    [InlineData("first", """{"/dept/staff":4,"staff":3}""", """{"staff":3}""", 4, true)]
-    [InlineData("highest_privilege", """{"/dept/staff":4,"staff":3}""", """{"staff":3}""", 4, true)]
-    [InlineData("lowest_privilege", """{"corp/staff":4,"staff":3}""", """{"staff":3}""", 4, true)]
-    [InlineData("lowest_privilege", """{"staff":4}""", """{"staff":4,"/dept/staff":3}""", 3, true)]
-    // Nobody gets more, whatever they're in.
-    [InlineData("first", """{"staff":3}""", """{"staff":3,"friends":4}""", 4, false)]
-    [InlineData("highest_privilege", """{"staff":3,"friends":3}""", """{"staff":3}""", 4, false)]
-    [InlineData("highest_privilege", """{"staff":3,"friends":4}""", """{"staff":4,"friends":4}""", 4, false)]
-    [InlineData("lowest_privilege", """{"staff":3}""", """{"staff":3,"friends":999}""", 4, false)]
-    public void A_mapping_counts_for_people_in_several_groups_too(string mode, string before, string after, int everyoneElse, bool weaker) =>
-        Assert.Equal(weaker, TokenFields.After(Sso, "groupMappings", SignOnOf(before, mode, everyoneElse), SignOnOf(after, mode, everyoneElse), asked: false).Weaker);
-
-    /// <summary>
-    /// Checked with what sign-in itself uses: whenever somebody gets more rights from other mappings, whatever their groups are called, the
-    /// change is weaker. And in the directory, where that can be told exactly, a good part of the changes isn't.
-    /// </summary>
-    [Fact]
-    public void Nobody_gets_more_from_mappings_that_arent_called_weaker()
+    [InlineData(4, 999, "first", "first", true, true, "defaultGroupId")]
+    [InlineData(4, null, "first", "first", true, true, "defaultGroupId")]
+    [InlineData(4, 4, "highest_privilege", "lowest_privilege", true, true, "groupMappingMode")]
+    [InlineData(4, 4, "first", "first", true, false, "updateGroupsOnLogin")]
+    [InlineData(4, 4, "first", "first", false, true, "updateGroupsOnLogin")]
+    public void Whatever_decides_peoples_group_may_be_weaker(int? group, int? groupAfter, string mode, string modeAfter, bool update, bool updateAfter, string field)
     {
-        string[] names = ["staff", "Staff", "/staff", "dept/staff", "/dept/staff", "corp\\staff", "staff@example.com", "friends", "dept/friends", "CN=staff,DC=example,DC=com", "cn=Staff, dc=example, dc=com"];
-        string[] sent = [.. names, "a/corp\\staff@example.com", "/dept/friends", "others"];
-        string[] modes = [OidcSettings.ModeFirst, OidcSettings.ModeHighest, OidcSettings.ModeLowest];
-        var (more, weakerDirectory) = (0, 0);
-        const int Rounds = 20_000;
-        for (var seed = 0; seed < Rounds; seed++)
-        {
-            var random = new Random(seed);
-            Dictionary<string, int> Some() => names.OrderBy(_ => random.Next()).Take(random.Next(5)).ToDictionary(name => name, _ => random.Next(1, 5), StringComparer.Ordinal);
-            var before = Some();
-            // Mostly a small change, as people make them.
-            var after = random.Next(4) == 0 ? Some() : before.Where(_ => random.Next(4) > 0).ToDictionary(StringComparer.Ordinal);
-            after[names[random.Next(names.Length)]] = random.Next(1, 5);
-            var (mode, other) = (modes[random.Next(3)], random.Next(1, 5));
-            var claims = sent.OrderBy(_ => random.Next()).Take(random.Next(1, 4)).ToList();
+        static Web.Settings.SettingsApiEndpoints.SingleSignOnArea Of(int? group, string mode, bool update) => new() { DefaultGroupId = group, GroupMappingMode = mode, UpdateGroupsOnLogin = update };
+        var (before, after) = (Of(group, mode, update), Of(groupAfter, modeAfter, updateAfter));
 
-            var (was, now) = (GroupMapper.Map(claims, before, mode) ?? other, GroupMapper.Map(claims, after, mode) ?? other);
-            if (now < was)
-            {
-                more++;
-                Assert.True(
-                    TokenFields.After(Sso, "groupMappings", SignOnOf(JsonSerializer.Serialize(before), mode, other), SignOnOf(JsonSerializer.Serialize(after), mode, other), asked: false).Weaker,
-                    $"seed {seed}: {JsonSerializer.Serialize(before)} to {JsonSerializer.Serialize(after)}, {mode}, {string.Join(", ", claims)}");
-            }
-
-            var groups = new LdapGroups([.. claims.Select(name => name.Contains('=', StringComparison.Ordinal) ? new LdapGroup(name, ["staff"]) : new LdapGroup($"CN={random.Next()},DC=example,DC=com", [name, sent[random.Next(3)]]))]);
-            int In(Dictionary<string, int> mappings) => DirectoryGroupMapper.Decide(new DirectoryGroupSettings { Enabled = true, Mappings = mappings, DefaultGroupId = other }, groups).GroupId!.Value;
-            var weaker = TokenFields.After("directory-groups", "mappings", GroupsOf(JsonSerializer.Serialize(before), other), GroupsOf(JsonSerializer.Serialize(after), other), asked: false).Weaker;
-            weakerDirectory += weaker ? 1 : 0;
-            Assert.True(weaker || In(after) >= In(before), $"seed {seed}, directory: {JsonSerializer.Serialize(before)} to {JsonSerializer.Serialize(after)}");
-        }
-
-        Assert.True(more > Rounds / 20, $"{more}");
-        Assert.InRange(weakerDirectory, Rounds / 10, Rounds * 9 / 10);
+        Assert.True(TokenFields.After(Sso, field, before, after, asked: false).Weaker);
+        Assert.False(TokenFields.After(Sso, field, before, before, asked: true).Weaker);
     }
 
-    private static Web.Settings.SettingsApiEndpoints.DirectoryGroupsArea GroupsOf(string mappings, int? everyoneElse = 4) =>
-        new() { Enabled = true, Mappings = JsonSerializer.Deserialize<Dictionary<string, int>>(mappings), DefaultGroupId = everyoneElse };
+    private static Web.Settings.SettingsApiEndpoints.DirectoryGroupsArea GroupsOf(string mappings) =>
+        new() { Enabled = true, Mappings = JsonSerializer.Deserialize<Dictionary<string, int>>(mappings), DefaultGroupId = 4 };
 
-    private static Web.Settings.SettingsApiEndpoints.SingleSignOnArea SignOnOf(string mappings, string mode, int everyoneElse) => new()
-    {
-        GroupMappings = JsonSerializer.Deserialize<Dictionary<string, int>>(mappings), GroupMappingMode = mode, DefaultGroupId = everyoneElse, EveryoneElse = everyoneElse,
-    };
+    private static Web.Settings.SettingsApiEndpoints.SingleSignOnArea SignOnOf(string mappings) => new() { GroupMappings = JsonSerializer.Deserialize<Dictionary<string, int>>(mappings), DefaultGroupId = 4 };
 
     [Fact]
-    public async Task Less_signing_out_and_a_group_with_more_rights_are_weaker()
+    public async Task Less_signing_out_and_other_groups_for_people_may_be_weaker()
     {
         var (token, id, _) = await SignInTokenAsync(high: true);
         foreach (var (area, body, expected) in new[]
         {
             (Generic, """{"signOutAtProvider":true,"backChannelLogout":true,"frontChannelLogout":true}""", ""),
             (Generic, """{"signOutAtProvider":false,"backChannelLogout":false,"frontChannelLogout":false}""", "signOutAtProvider backChannelLogout frontChannelLogout"),
-            (Sso, """{"defaultGroupId":3}""", "defaultGroupId"), (Sso, """{"defaultGroupId":4}""", ""), (Sso, """{"defaultGroupId":null}""", ""),
-            (Generic, """{"groupMappings":{"staff":3}}""", "groupMappings"), (Generic, """{"groupMappings":{"staff":4}}""", ""),
-            ("directory-groups", """{"defaultGroupId":4}""", "defaultGroupId"), ("directory-groups", """{"defaultGroupId":3}""", "defaultGroupId"), ("directory-groups", """{"defaultGroupId":4}""", ""),
+            (Sso, """{"defaultGroupId":3}""", "defaultGroupId"), (Sso, """{"defaultGroupId":4}""", "defaultGroupId"), (Sso, """{"defaultGroupId":null}""", "defaultGroupId"),
+            (Generic, """{"groupMappings":{"staff":3}}""", "groupMappings"), (Generic, """{"groupMappings":{"staff":4}}""", "groupMappings"),
+            ("directory-groups", """{"defaultGroupId":4}""", "defaultGroupId"), ("directory-groups", """{"defaultGroupId":3}""", "defaultGroupId"), ("directory-groups", """{"defaultGroupId":4}""", "defaultGroupId"),
             ("recovery", """{"registrationGroupId":4}""", ""), ("recovery", """{"registrationGroupId":3}""", "registrationGroupId"), ("recovery", """{"registrationGroupId":null}""", ""),
         })
         {
@@ -1561,23 +1554,23 @@ public sealed partial class SettingsApiTests
         Assert.Contains("(weaker: up to 50)", await ChangeAsync("sign-in", """{"maxLoginAttempts":50}"""), StringComparison.Ordinal);
 
         // Anything else: when it's something that neither alerted nor was there before.
-        Assert.Contains("sign-in returnHosts (weaker)", await ChangeAsync("sign-in", """{"returnHosts":["a.example.com"]}"""), StringComparison.Ordinal);
+        Assert.Contains("sign-in returnHosts (may be weaker)", await ChangeAsync("sign-in", """{"returnHosts":["a.example.com"]}"""), StringComparison.Ordinal);
         Assert.Null(await ChangeAsync("sign-in", """{"returnHosts":[]}"""));
         Assert.Null(await ChangeAsync("sign-in", """{"returnHosts":["a.example.com"]}"""));
         Assert.Contains("returnHosts", await ChangeAsync("sign-in", """{"returnHosts":["b.example.com"]}"""), StringComparison.Ordinal);
 
         // Another provider address asks who signs in; back to the one before is nothing new.
         static string Provider(string name) => $$"""{"enabled":true,"clientId":"homeport","discoveryUrl":"https://{{name}}.example.com/.well-known/openid-configuration"{{Flags}}}""";
-        Assert.Contains("single-sign-on/generic discoveryUrl (weaker)", await ChangeAsync(Generic, Provider("one")), StringComparison.Ordinal);
-        Assert.Contains("discoveryUrl (weaker)", await ChangeAsync(Generic, Provider("two")), StringComparison.Ordinal);
+        Assert.Contains("single-sign-on/generic discoveryUrl (may be weaker)", await ChangeAsync(Generic, Provider("one")), StringComparison.Ordinal);
+        Assert.Contains("discoveryUrl (may be weaker)", await ChangeAsync(Generic, Provider("two")), StringComparison.Ordinal);
         Assert.Null(await ChangeAsync(Generic, Provider("one")));
         Assert.Null(await ChangeAsync(Generic, Provider("two")));
-        Assert.Contains("discoveryUrl (weaker)", await ChangeAsync(Generic, Provider("three")), StringComparison.Ordinal);
+        Assert.Contains("discoveryUrl (may be weaker)", await ChangeAsync(Generic, Provider("three")), StringComparison.Ordinal);
 
         // What was held back, the weaker ones first.
         var later = DateTime.UtcNow + SecurityAlertThrottle.Window;
         var summary = Assert.Single(throttle.Due(later, later));
-        Assert.Contains("These got weaker: sign-in maxLoginAttempts (up to 20), sign-in returnHosts, single-sign-on/generic discoveryUrl.", summary.Text, StringComparison.Ordinal);
+        Assert.Contains("These got or may have got weaker: sign-in maxLoginAttempts (up to 20), sign-in returnHosts, single-sign-on/generic discoveryUrl.", summary.Text, StringComparison.Ordinal);
         Assert.DoesNotContain("#", summary.Text, StringComparison.Ordinal);
         Assert.DoesNotContain("Others", summary.Text, StringComparison.Ordinal);
     }
@@ -1592,19 +1585,22 @@ public sealed partial class SettingsApiTests
             var alert = new SecurityAlert(SecurityEvent.ProtectionOff, "Changed", "Changed.", now, "token")
             {
                 Always = true, NameAgain = true, Subjects = [.. fields.Select(f => f.Name)], Kinds = [.. fields.Select(f => f.Name)], Weakened = [.. fields.Where(f => f.Weaker)],
+                Numbers = [.. fields.Where(f => f.Level is not null)],
             };
             return throttle.TryPass(alert, now, out var extra) ? [.. extra, alert] : [.. extra];
         }
 
-        for (var level = 1; level < SecurityAlertThrottle.KindCap; level++)
+        for (var level = 1; level <= SecurityAlertThrottle.OrdinaryPlaces; level++)
         {
-            Assert.StartsWith(level == SecurityAlertThrottle.KindCap - SecurityAlertThrottle.WeakerPlaces ? "Changed. More ordinary changes like these wait" : "Changed.",
+            Assert.StartsWith(level == SecurityAlertThrottle.OrdinaryPlaces ? "Changed. More ordinary changes like these wait" : "Changed.",
                 Assert.Single(Raise(new WeakerField("sign-in rememberMeDays", true, level))).Text, StringComparison.Ordinal);
         }
 
         var last = Assert.Single(Raise(new WeakerField("sign-in rememberMeDays", true, 50)));
-        Assert.Contains("10 in 10 minutes is the limit", last.Text, StringComparison.Ordinal);
+        Assert.Contains("That's the last about other sign-in settings that HomePort sends at once", last.Text, StringComparison.Ordinal);
         Assert.Contains("also when they make something weaker", last.Text, StringComparison.Ordinal);
+        // The other kinds the rest of this is about have had theirs too.
+        Assert.Single(Raise(new WeakerField("directory hosts", true, Now: "a", Was: "b"), new WeakerField("recovery recoveryEnabled", true, Now: "a", Was: "b"), new WeakerField("sign-in lockoutMs", true, -90000)));
 
         // First more ordinary ones than a summary names, then the weaker ones, one of them named as an ordinary one already.
         for (var i = 0; i < 30; i++)
@@ -1624,16 +1620,16 @@ public sealed partial class SettingsApiTests
 
         var summary = Assert.Single(throttle.Due(now + SecurityAlertThrottle.Window, now + SecurityAlertThrottle.Window));
         Assert.Equal(64, summary.Count);
-        Assert.Contains($" These got weaker: {string.Join(", ", Enumerable.Range(0, 30).Select(i => $"recovery field{i}"))}, directory field0, sign-in rememberMeDays (up to 300), " +
+        Assert.Contains($" These got or may have got weaker: {string.Join(", ", Enumerable.Range(0, 30).Select(i => $"recovery field{i}"))}, directory field0, sign-in rememberMeDays (up to 300), " +
             "sign-in lockoutMs (down to 60000). Others were about directory field1, ", summary.Text, StringComparison.Ordinal);
     }
 
     /// <summary>What a token may change, and whether that's weaker.</summary>
     [Theory]
     [InlineData("rememberMeDays", "3", "5", "up to 5")]
-    [InlineData("rememberMeDays", "5", "3", null)]
+    [InlineData("rememberMeDays", "5", "3", "stricter: down to 3")]
     [InlineData("lockoutMs", "300000", "60000", "down to 60000")]
-    [InlineData("lockoutMs", "60000", "300000", null)]
+    [InlineData("lockoutMs", "60000", "300000", "stricter: up to 300000")]
     [InlineData("matchUserIp", "true", "false", "")]
     [InlineData("matchUserIp", "false", "true", null)]
     [InlineData("organizrCookieForwardAuthOnly", "null", "false", "")]
@@ -1651,7 +1647,7 @@ public sealed partial class SettingsApiTests
 
         var changed = TokenFields.After("sign-in", field, Of(field, before), Of(field, after), asked: false);
 
-        Assert.Equal(weaker is null ? $"sign-in {field}" : weaker.Length == 0 ? $"sign-in {field} (weaker)" : $"sign-in {field} (weaker: {weaker})", changed.Words);
+        Assert.Equal(weaker is null ? $"sign-in {field}" : weaker.Length == 0 ? $"sign-in {field} (may be weaker)" : $"sign-in {field} ({(weaker.StartsWith("stricter", StringComparison.Ordinal) ? weaker : "weaker: " + weaker)})", changed.Words);
         Assert.Equal(changed, WeakerField.Read(changed.Saved));
         Assert.Equal($": {changed.Words}", WeakerField.WithoutMarks($": {changed.Saved}"));
     }

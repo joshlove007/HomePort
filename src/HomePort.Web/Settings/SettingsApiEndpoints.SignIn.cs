@@ -154,10 +154,6 @@ internal static partial class SettingsApiEndpoints
 
         /// <summary>Refuse people no mapping matches.</summary>
         public bool DenyWhenNoMatch { get; set; }
-
-        /// <summary>The group of people no mapping matches: null is the one they have, and a number above all groups none at all.</summary>
-        [JsonIgnore]
-        public int? EveryoneElse => DenyWhenNoMatch ? int.MaxValue : DefaultGroupId;
     }
 
     internal sealed class DirectoryGroupsChange : DirectoryGroupsArea, IConfirmed, IGivesAdminRights

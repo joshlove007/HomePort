@@ -23,13 +23,11 @@ internal sealed class SecurityAlertThrottle
     public const int FailureCap = 5;
 
     /// <summary>
-    /// At most this many alerts of one key go out per window for their new <see cref="SecurityAlert.Kinds"/> and for what they made
-    /// weaker, the first one included. The last of them says that the rest come in the summary.
+    /// This many alerts of one key go out per window for their new <see cref="SecurityAlert.Kinds"/> and for what they made weaker, the
+    /// first one included. After those, only the first of each kind of setting (<see cref="Settings.TokenFields.KindOf"/>) that
+    /// made something weaker or changes who signs in. So nothing that came before keeps one of those from alerting.
     /// </summary>
-    public const int KindCap = 10;
-
-    /// <summary>Of those, the places only for what makes something weaker or changes who signs in, so ordinary changes can't use them up.</summary>
-    public const int WeakerPlaces = 3;
+    public const int OrdinaryPlaces = 7;
 
     // How many held-back accounts or addresses a summary names.
     private const int NamesKept = 20;
@@ -49,8 +47,8 @@ internal sealed class SecurityAlertThrottle
     /// <summary>
     /// Whether <paramref name="alert"/> goes out now. When it doesn't, it's counted (and its accounts or addresses
     /// named) for its key's summary. Alerts to send first come back in <paramref name="extra"/>: a summary due from an
-    /// earlier window of the same key, the prompt note that failed sign-ins went over <see cref="FailureCap"/>, or in place
-    /// of <paramref name="alert"/> the last one that <see cref="KindCap"/> lets through.
+    /// earlier window of the same key, the prompt note that failed sign-ins went over <see cref="FailureCap"/>, or
+    /// <paramref name="alert"/> itself with more to say, such as what waits for the summary from here on.
     /// Windows follow the alerts' own times, except those later than the clock (<paramref name="now"/>): one that opened
     /// while the clock ran ahead holds nothing back.
     /// </summary>
@@ -81,25 +79,27 @@ internal sealed class SecurityAlertThrottle
 
             if (open)
             {
-                if (!slot!.PassNews(alert, othersSignIn))
+                if (!slot!.PassNews(alert, othersSignIn, out var spent))
                 {
                     slot.Hold(alert);
                     return false;
                 }
 
                 var full = NameWhoSignsIn(alert);
-                if (slot.Passed < KindCap)
+                var minutes = ((int)Window.TotalMinutes).ToString(CultureInfo.InvariantCulture);
+                if (slot.Passed == OrdinaryPlaces)
                 {
-                    var last = slot.Passed == KindCap - WeakerPlaces;
-                    extra = last ? [full with { Text = full.Text + " More ordinary changes like these wait for one summary now. The next " +
-                        $"{WeakerPlaces.ToString(CultureInfo.InvariantCulture)} that make something weaker or change who signs in still come at once." }] : full == alert ? [] : [full];
-                    return extra.Count == 0;
+                    full = full with { Text = full.Text + " More ordinary changes like these wait for one summary now. Of those that may make something weaker or change who signs in, " +
+                        "the first about each kind of setting still comes at once." };
+                }
+                else if (spent.Count > 0)
+                {
+                    full = full with { Text = full.Text + $" That's the last about {string.Join(" and ", spent)} that HomePort sends at once for now: more until {minutes} minutes after the first " +
+                        "wait for one summary, also when they make something weaker; it names those first. Don't wait for it: check what's making these changes now." };
                 }
 
-                var minutes = ((int)Window.TotalMinutes).ToString(CultureInfo.InvariantCulture);
-                extra = [full with { Text = full.Text + $" That's the last of these HomePort sends one by one for now: {KindCap.ToString(CultureInfo.InvariantCulture)} in {minutes} minutes is the limit. " +
-                    $"Any more until {minutes} minutes after the first wait for one summary, also when they make something weaker; it names what got weaker first. Don't wait for it: check what's making these changes now." }];
-                return false;
+                extra = full == alert ? [] : [full];
+                return extra.Count == 0;
             }
 
             var first = NameWhoSignsIn(alert);
@@ -123,8 +123,8 @@ internal sealed class SecurityAlertThrottle
         }
     }
 
-    /// <summary>Notes what it changed of that. Whether anything sign-in uses after it isn't as it was at the last alert.</summary>
-    private bool NoteWhoSignsIn(SecurityAlert alert)
+    /// <summary>Notes what it changed of that. Returns what sign-in uses after it that isn't as it was at the last alert.</summary>
+    private List<string> NoteWhoSignsIn(SecurityAlert alert)
     {
         foreach (var field in alert.WhoSignsIn)
         {
@@ -136,7 +136,7 @@ internal sealed class SecurityAlertThrottle
             _sinceAlert.Remove(field.Name);
         }
 
-        return _sinceAlert.Keys.Any(name => alert.InUse.Contains(Settings.TokenFields.PartOf(name), StringComparer.Ordinal));
+        return [.. _sinceAlert.Keys.Where(name => alert.InUse.Contains(Settings.TokenFields.PartOf(name), StringComparer.Ordinal))];
     }
 
     /// <summary>
@@ -254,7 +254,7 @@ internal sealed class SecurityAlertThrottle
         var minutes = ((int)Window.TotalMinutes).ToString(CultureInfo.InvariantCulture);
         // All of them, however many: a token can only name HomePort's own fields.
         var weaker = slot.Weaker.Count == 0 ? string.Empty
-            : $" These got weaker: {string.Join(", ", slot.Weaker.Select(field => field.Value is { } level ? $"{field.Key} ({Settings.WeakerField.LevelWords(level)})" : field.Key))}.";
+            : $" These got or may have got weaker: {string.Join(", ", slot.Weaker.Select(field => field.Value is { } level ? $"{field.Key} ({Settings.WeakerField.LevelWords(level)})" : field.Key))}.";
         var named = weaker + (slot.Names.Count == 0 ? string.Empty
             : weaker.Length > 0 ? $" Others were about {string.Join(", ", slot.Names)}{(slot.OtherNames > 0 ? $" and {slot.OtherNames.ToString(CultureInfo.InvariantCulture)} more" : string.Empty)}."
             : $" They were about {string.Join(", ", slot.Names)}{(slot.OtherNames > 0 ? $" and {slot.OtherNames.ToString(CultureInfo.InvariantCulture)} more" : string.Empty)}.");
@@ -277,8 +277,8 @@ internal sealed class SecurityAlertThrottle
         {
             (Passed, HeldBack, OtherNames) = (saved.Passed, saved.HeldBack, saved.OtherNames);
             _kinds.UnionWith(saved.Kinds);
+            _spent.UnionWith(saved.Spent);
             Names.AddRange(saved.Names);
-            _levels.Clear();
             foreach (var (name, level) in saved.Levels)
             {
                 _levels[name] = level;
@@ -290,7 +290,7 @@ internal sealed class SecurityAlertThrottle
             }
         }
 
-        public AlertWindow Save() => new(First, Start, Passed, HeldBack, [.. _kinds], new(_levels), new(Weaker), [.. Names], OtherNames);
+        public AlertWindow Save() => new(First, Start, Passed, HeldBack, [.. _kinds], [.. _spent], new(_levels), new(Weaker), [.. Names], OtherNames);
 
         public SecurityAlert First { get; } = first;
 
@@ -303,46 +303,51 @@ internal sealed class SecurityAlertThrottle
 
         private readonly HashSet<string> _kinds = new(first.Kinds, StringComparer.Ordinal);
 
+        // The kinds of setting whose place after the ordinary ones is taken.
+        private readonly HashSet<string> _spent = new(StringComparer.Ordinal);
+
         // What alerted last of each field: how far a number went, and the marks of anything else, with what it
         // was before. So back and forth is nothing new.
-        private readonly Dictionary<string, long> _levels = first.Weakened.Where(field => field.Level is not null).ToDictionary(field => field.Name, field => field.Level!.Value, StringComparer.Ordinal);
+        private readonly Dictionary<string, long> _levels = first.Numbers.ToDictionary(field => field.Name, field => field.Level!.Value, StringComparer.Ordinal);
         private readonly HashSet<(string, string?)> _marks = [.. first.Weakened.Where(field => field.Level is null).SelectMany(Marks)];
 
         /// <summary>The fields that got weaker and were held back, and how far the weakest of a number went.</summary>
         public Dictionary<string, long?> Weaker { get; } = new(StringComparer.Ordinal);
 
         /// <summary>
-        /// Whether it's about a kind of change none of those that went out had, made something weaker than they did, or left others
-        /// deciding who signs in (<paramref name="othersSignIn"/>), and there's room for it (<see cref="KindCap"/>, <see cref="WeakerPlaces"/>).
+        /// Whether it's about a kind of change none of those that went out had, made something weaker than they said, or left others
+        /// deciding who signs in (<paramref name="othersSignIn"/>), and there's room for it: <see cref="OrdinaryPlaces"/>, and then one
+        /// place for each kind of setting, which come back in <paramref name="spent"/> when this took them.
         /// </summary>
-        public bool PassNews(SecurityAlert alert, bool othersSignIn)
+        public bool PassNews(SecurityAlert alert, IEnumerable<string> othersSignIn, out List<string> spent)
         {
-            var weaker = othersSignIn || alert.Weakened.Any(IsNews);
-            if (Passed >= (weaker ? KindCap : KindCap - WeakerPlaces) || (!weaker && alert.Kinds.All(_kinds.Contains)))
+            spent = [];
+            List<string> weaker = [.. alert.Weakened.Where(IsNews).Select(field => field.Name).Concat(othersSignIn).Select(Settings.TokenFields.KindOf).Distinct(StringComparer.Ordinal)];
+            if (Passed < OrdinaryPlaces)
             {
-                return false;
+                if (weaker.Count == 0 && alert.Kinds.All(_kinds.Contains))
+                {
+                    return false;
+                }
+            }
+            else
+            {
+                spent = [.. weaker.Where(_spent.Add)];
+                if (spent.Count == 0)
+                {
+                    return false;
+                }
             }
 
-            _kinds.UnionWith(alert.Kinds);
             // This is the last people heard of these, so what counts is how they are now: getting weaker from here is news again.
-            foreach (var name in alert.Kinds.Except(alert.Weakened.Select(field => field.Name), StringComparer.Ordinal))
+            _kinds.UnionWith(alert.Kinds);
+            foreach (var field in alert.Numbers)
             {
-                _levels.Remove(name);
-                _marks.RemoveWhere(mark => mark.Item1 == name);
+                _levels[field.Name] = field.Level!.Value;
             }
 
-            foreach (var field in alert.Weakened)
-            {
-                if (field.Level is { } level)
-                {
-                    _levels[field.Name] = level;
-                }
-                else
-                {
-                    _marks.UnionWith(Marks(field));
-                }
-            }
-
+            _marks.RemoveWhere(mark => alert.Kinds.Contains(mark.Item1, StringComparer.Ordinal) && !alert.Weakened.Any(field => field.Name == mark.Item1));
+            _marks.UnionWith(alert.Weakened.Where(field => field.Level is null).SelectMany(Marks));
             Passed++;
             return true;
         }
@@ -386,4 +391,4 @@ internal sealed record ThrottleState(List<AlertWindow> Windows, Dictionary<strin
 
 /// <summary>A window still running (<see cref="SecurityAlertThrottle.Window"/>): what went out in it and what waits for its summary.</summary>
 internal sealed record AlertWindow(
-    SecurityAlert First, DateTime Start, int Passed, int HeldBack, List<string> Kinds, Dictionary<string, long> Levels, Dictionary<string, long?> Weaker, List<string> Names, int OtherNames);
+    SecurityAlert First, DateTime Start, int Passed, int HeldBack, List<string> Kinds, List<string> Spent, Dictionary<string, long> Levels, Dictionary<string, long?> Weaker, List<string> Names, int OtherNames);
