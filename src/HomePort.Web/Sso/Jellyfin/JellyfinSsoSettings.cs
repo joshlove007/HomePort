@@ -21,9 +21,11 @@ internal sealed class JellyfinSsoSettings : ReadableWhenDamaged
     public bool Enabled { get; set; }
 
     /// <summary><c>jellyfinURL</c>: where HomePort reaches Jellyfin's API.</summary>
+    [Decides]
     public string Url { get; set; } = string.Empty;
 
     /// <summary><c>jellyfinSSOURL</c>: the address browsers use, written into the <c>jellyfin_credentials</c> cookie.</summary>
+    [Decides]
     public string PublicUrl { get; set; } = string.Empty;
 
     /// <summary><c>jellyfinOIDCQuickConnect</c>: sign single sign-on users in to Jellyfin and Seerr with Quick Connect.</summary>
@@ -36,9 +38,11 @@ internal sealed class JellyfinSsoSettings : ReadableWhenDamaged
     public bool UseCustomCertificate { get; set; }
 
     /// <summary><c>jellyfinPluginRepository</c>: the manifest the one-click plugin install adds to Jellyfin.</summary>
+    [Decides]
     public string PluginRepository { get; set; } = DefaultPluginRepository;
 
     /// <summary>Optional <c>file:/run/secrets/...</c> to read the API key from instead of storing it.</summary>
+    [Decides]
     public string ApiKeyFile { get; set; } = string.Empty;
 
     /// <summary>The most <see cref="CookieMinutes"/> can be: 30 days.</summary>

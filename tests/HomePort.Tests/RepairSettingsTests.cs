@@ -228,11 +228,19 @@ public sealed class RepairSettingsTests : IDisposable
     public async Task The_sign_in_form_saved_as_it_is_repairs_both_parts()
     {
         var caller = await AdminAsync();
-        await _fixture.AddUserAsync("emergency", "Correct-horse-1", GroupLevels.Admin, change: u => (u.IsLocalAccount, u.DirectorySignInDisabled) = (true, true));
+        var local = await _fixture.AddUserAsync("emergency", "Correct-horse-1", GroupLevels.Admin, change: u => (u.IsLocalAccount, u.DirectorySignInDisabled) = (true, true));
         await StoreAsync(LdapSettings.Section, "{");
         await StoreAsync(SigninSettings.Section, "{}");
 
         Assert.Equal("stepup.code", (await SaveSigninAsync(caller, code: null))?.Code);
+        // Without its code nobody gets in with the Local account.
+        Assert.Equal(SigninSettingsAdmin.ChooseAgain, (await SaveSigninAsync(caller, Code()))?.Message);
+        await ForgetCodesAsync();
+        await _fixture.WithScopeAsync(async services =>
+        {
+            await services.GetRequiredService<SecretStore>().SetAsync(PasswordSignIn.TotpSecretName(local.Id), Secret, Ct);
+            return true;
+        });
         Assert.Null(await SaveSigninAsync(caller, Code()));
         Assert.False((await ReadAsync<LdapSettings>(LdapSettings.Section)).Damaged);
         Assert.False((await ReadAsync<SigninSettings>(SigninSettings.Section)).Damaged);
@@ -396,7 +404,7 @@ public sealed class RepairSettingsTests : IDisposable
     [InlineData("portal", "{", false)]
     [InlineData("nobodys", "{}", true)]
     [InlineData("sso.jellyfin", """{"enabled":"perhaps"}""", false)]
-    [InlineData("sso.jellyfin", """{"enabled":true,"url":null}""", true)]
+    [InlineData("sso.jellyfin", """{"enabled":true,"url":null}""", false)]
     [InlineData("gate", """{"hosts":[null]}""", false)]
     public void A_restore_and_the_import_know_what_can_be_read(string section, string json, bool readable) =>
         Assert.Equal(readable, SettingsCheck.CanBeRead(section, json));
@@ -407,6 +415,13 @@ public sealed class RepairSettingsTests : IDisposable
     [InlineData(ShipDirectorySettings.Section, "/admin/oidc/ship/people", "hp-ship-unreadable")]
     [InlineData(LdapSettings.Section, "/admin/signin/directory-groups", "hp-dirgroups-unreadable")]
     public Task Admin_pages_open_and_say_what_cant_be_read(string section, string page, string? note) => PageSaysAsync(section, "{", page, note);
+
+    /// <summary>Single sign-on and a provider both say that they're off, and not only what's lost.</summary>
+    [Theory]
+    [InlineData("oidc", "/admin/oidc", "Not readable: groupMappings. Single sign-on is off until")]
+    [InlineData("oidc.generic", "/admin/oidc/generic", "Not readable: groupMappings. It&#x27;s off until")]
+    public Task A_single_sign_on_page_says_that_its_off(string section, string page, string note) =>
+        PageSaysAsync(section, """{"enabled":true,"clientId":"homeport","twoFactor":"none","groupMappings":[[]]}""", page, note);
 
     private async Task PageSaysAsync(string section, string json, string page, string? note)
     {
@@ -559,6 +574,47 @@ public sealed class RepairSettingsTests : IDisposable
         var left = await ToRepairAsync<LdapSettings>(LdapSettings.Section);
         Assert.Equal((LdapSettings.External, false, 1), (left.Mode, left.GroupsLost, left.Groups.Mappings.Count));
         Assert.Single(await RepairsAsync());
+    }
+
+    /// <summary>
+    /// Nobody can tell which address the directory had, so the links go to the one that's saved, and a directory-only Admin still gets
+    /// in afterwards.
+    /// </summary>
+    [Theory]
+    [InlineData(LdapSettings.External, "useSsl")]
+    [InlineData(LdapSettings.External, "useStartTls")]
+    [InlineData(LdapSettings.Both, "useSsl")]
+    [InlineData(LdapSettings.Both, "useStartTls")]
+    public async Task An_Admin_from_the_directory_signs_in_after_its_repair(string mode, string lost)
+    {
+        _fixture.Ldap.Accounts["ada"] = "Dir-pass-1";
+        _fixture.Ldap.People["ada"] = new LdapPerson("ada@example.com", "Ada", null, Groups: new LdapGroups([new LdapGroup("CN=Admins,DC=example,DC=com", ["Admins"])]));
+        var json = $$$"""{"enabled":true,"mode":"{{{mode}}}","hosts":["dc.example.com"],"useSsl":false,"useStartTls":false,"baseDn":"DC=example,DC=com","verifyCertificate":true,"groups":{"enabled":true,"mappings":{"Admins":0},"denyWhenNoMatch":true}}""";
+        await StoreAsync(LdapSettings.Section, json);
+        await StoreAsync(StepUpSettings.Section, """{"required":false,"ask":true}""");
+        Assert.True(await SignedInAsync());
+        var ada = await _fixture.WithScopeAsync(services => services.GetRequiredService<HomePortDb>().Users.AsNoTracking().SingleAsync(u => u.Username == "ada", Ct));
+        Assert.Equal(GroupLevels.Admin, ada.GroupId);
+        var caller = await SessionAsync(ada);
+
+        await StoreAsync(LdapSettings.Section, json.Replace($"\"{lost}\":false", $"\"{lost}\":\"false\"", StringComparison.Ordinal));
+        var (signin, ldap) = (FormSnapshot.Copy(await ToRepairAsync<SigninSettings>(SigninSettings.Section)), FormSnapshot.Copy(await ToRepairAsync<LdapSettings>(LdapSettings.Section)));
+        var moved = 0;
+        Assert.Null(await AdminPage.RunAsCallerAsync(Scopes, caller, TimeProvider.System, (services, current) =>
+        {
+            Confirmed.WithPassword(services, caller.SessionId!, ada.SecurityStamp);
+            return SigninSettingsAdmin.SaveAsync(AdminCall.ForPage(services, current), signin, ldap, SecretStore.Masked, null, "again", count => moved = count, Ct);
+        }));
+        Assert.Equal(ldap.UseSsl ? 1 : 0, moved);
+        Assert.False((await ReadAsync<LdapSettings>(LdapSettings.Section)).Damaged);
+        Assert.True(await SignedInAsync());
+
+        async Task<bool> SignedInAsync()
+        {
+            using var client = _fixture.Factory.AnonymousClient();
+            using var response = await SigninFixture.PostSignInPageAsync(client, SigninFixture.NewIp(), "", "signin", ("Username", "ada"), ("Password", "Dir-pass-1"));
+            return SigninFixture.FindCookie(response, AuthSetup.CookieName) is not null;
+        }
     }
 
     /// <summary>The email password and a client secret are typed again after a repair, when nobody can tell where they went.</summary>

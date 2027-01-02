@@ -21,12 +21,15 @@ internal sealed class SeerrSsoSettings : ReadableWhenDamaged
     public bool Enabled { get; set; }
 
     /// <summary><c>overseerrURL</c>: where HomePort reaches Seerr.</summary>
+    [Decides]
     public string Url { get; set; } = string.Empty;
 
     /// <summary><c>overseerrAuthType</c>: <c>auto</c> (ask Seerr which media server it uses), <c>local</c> or <c>jellyfin</c>.</summary>
+    [Decides]
     public string AuthType { get; set; } = AuthAuto;
 
     /// <summary><c>overseerrFallbackUser</c>: the Seerr account (email) people get when their own sign-in fails. Empty for none.</summary>
+    [Decides]
     public string FallbackUser { get; set; } = string.Empty;
 
     /// <summary><c>overseerrDisableCertCheck</c>: accept any TLS certificate from <see cref="Url"/> (wins over <see cref="UseCustomCertificate"/>).</summary>
@@ -36,9 +39,11 @@ internal sealed class SeerrSsoSettings : ReadableWhenDamaged
     public bool UseCustomCertificate { get; set; }
 
     /// <summary>Optional <c>file:/run/secrets/...</c> to read the API key from instead of storing it.</summary>
+    [Decides]
     public string ApiKeyFile { get; set; } = string.Empty;
 
     /// <summary>Optional <c>file:/run/secrets/...</c> to read the fallback password from instead of storing it.</summary>
+    [Decides]
     public string FallbackPasswordFile { get; set; } = string.Empty;
 
     // As for Jellyfin's.

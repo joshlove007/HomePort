@@ -11,8 +11,10 @@ internal static class DirectoryLinks
     /// DN), moves every directory link to <paramref name="newIssuer"/>: the admin vouches that it's the same directory.
     /// Links under <paramref name="oldIssuer"/> (the directory in use until now) go first; a name already linked in the
     /// new directory keeps that link and the older one stays where it was. Saves; returns how many moved.
+    /// <paramref name="oldIssuer"/> is null when what was stored couldn't be read: nobody can tell then whether the address is
+    /// still the same, so every link goes to the one the Admin saves now.
     /// </summary>
-    public static async Task<int> MoveToIssuerAsync(HomePortDb db, string oldIssuer, string newIssuer, DateTime now, CancellationToken cancellationToken)
+    public static async Task<int> MoveToIssuerAsync(HomePortDb db, string? oldIssuer, string newIssuer, DateTime now, CancellationToken cancellationToken)
     {
         if (oldIssuer == newIssuer)
         {

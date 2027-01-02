@@ -147,6 +147,10 @@ internal static class ShipFollower
         {
             problem = exception.Message.TrimEnd('.');
         }
+        catch (System.Text.Json.JsonException)
+        {
+            problem = "HomePort can't read what's saved about following SHIP";
+        }
 
         return disabled.ToDictionary(u => u.Key, u =>
             (reasons.GetValueOrDefault(u.Key) ?? ties.OutReason(u.Key)) is { } reason ? Out(u.Value, reason)

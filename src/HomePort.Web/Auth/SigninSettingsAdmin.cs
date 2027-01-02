@@ -163,7 +163,8 @@ internal static class SigninSettingsAdmin
 
         // An import can leave it empty, or as Organizr had it, while no directory is used.
         ldap.Mode = ldap.ModeInUse;
-        var oldIssuer = PasswordSignIn.DirectoryIssuer(storedLdap);
+        // What's put together for a repair isn't the address the links were made with.
+        var oldIssuer = storedLdap.Damaged ? null : PasswordSignIn.DirectoryIssuer(storedLdap);
         // The attribute and group mappings have their own pages (User attributes, Directory groups); keep what they saved.
         ldap.Attributes = storedLdap.Attributes;
         ldap.Groups = storedLdap.Groups;

@@ -271,6 +271,81 @@ public sealed class EverySettingsSectionTests : IDisposable
         Assert.True(wrong.Count == 0, string.Join("\n", wrong));
     }
 
+    /// <summary>What earlier versions really stored as null, found in settings they saved.</summary>
+    [Theory]
+    [InlineData("address", "pending", "saved.additionalHosts", "saved.cookieDomain", "saved.frameAncestors", "saved.publicUrl", "saved.trustedProxyNetworks")]
+    [InlineData("backups", "interval")]
+    [InlineData("backups.schedule", "lastRun")]
+    [InlineData("certificates", "defaultId")]
+    [InlineData("cleanup.clock", "looked", "waitingSince", "countFrom")]
+    [InlineData("gate", "appDomain", "wildcard")]
+    [InlineData("health.credentialReminders", "reminded")]
+    [InlineData("https", "address", "localAddress", "tunnels")]
+    [InlineData("invites", "defaultGroupId")]
+    [InlineData("logbook", "homeportId")]
+    [InlineData("overview", "hidden")]
+    [InlineData("ldap", "groups.defaultGroupId")]
+    [InlineData("oidc", "defaultGroupId")]
+    [InlineData("oidc.generic", "connectionChanged")]
+    [InlineData("signin.background", "file")]
+    [InlineData("signin.selfservice", "registrationGroupId")]
+    [InlineData("shipDirectory", "issuer")]
+    [InlineData("shipDirectoryRoles", "issuer")]
+    [InlineData("shipDirectoryState", "cursor", "cursorAt", "issuer", "snapshotAt")]
+    public void A_null_an_earlier_version_saved_can_be_read(string section, params string[] fields)
+    {
+        // Not every section is one of the …Settings classes a restore looks at.
+        var types = typeof(SettingsCheck).Assembly.GetTypes().Concat(typeof(SettingsStore).Assembly.GetTypes())
+            .Where(t => t is { IsClass: true, IsAbstract: false } && t.GetField("Section", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static) is { IsLiteral: true } f && f.GetRawConstantValue() as string == section)
+            .Union(SettingsCheck.TypesOf(section)).ToList();
+        Assert.NotEmpty(types);
+        foreach (var type in types)
+        {
+            var stored = Defaults(type);
+            foreach (var path in fields.Select(f => f.Split('.')))
+            {
+                var at = stored;
+                foreach (var name in path[..^1])
+                {
+                    at = at[name]!.AsObject();
+                }
+
+                // The name is the one that's really saved.
+                Assert.True(at.ContainsKey(path[^1]), $"{type.Name}: {string.Join('.', path)}");
+                at[path[^1]] = null;
+            }
+
+            Assert.True(SettingsCheck.CanBeRead(section, stored.ToJsonString()), stored.ToJsonString());
+            Assert.False(SettingsStore.IsDamaged(stored.ToJsonString(), type));
+            Assert.NotNull(SettingsStore.Deserialize(stored.ToJsonString(), type));
+        }
+    }
+
+    /// <summary>No version ever saved a text of a homepage widget or an app's sign-on as null, so there it can't be read.</summary>
+    [Fact]
+    public void A_null_text_of_a_widget_or_an_apps_sign_on_cant_be_read()
+    {
+        var wrong = new List<string>();
+        foreach (var (section, type) in Sections().Where(s => s.Section.StartsWith("homepage.", StringComparison.Ordinal) || s.Section.StartsWith("sso.", StringComparison.Ordinal)))
+        {
+            foreach (var text in type.GetProperties().Where(p => p.PropertyType == typeof(string) && new NullabilityInfoContext().Create(p).WriteState == NullabilityState.NotNull))
+            {
+                var stored = Defaults(type);
+                var name = JsonNamingPolicy.CamelCase.ConvertName(text.Name);
+                if (stored.ContainsKey(name))
+                {
+                    stored[name] = null;
+                    if (SettingsCheck.CanBeRead(section, stored.ToJsonString()))
+                    {
+                        wrong.Add($"{section}.{name}");
+                    }
+                }
+            }
+        }
+
+        Assert.True(wrong.Count == 0, string.Join("\n", wrong));
+    }
+
     /// <summary>
     /// The import never writes over what HomePort can't read, nor over the secrets that go with it. The config API may repair what
     /// doesn't decide who signs in, if all of it can be read afterwards.
