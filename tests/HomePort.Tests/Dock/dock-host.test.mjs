@@ -906,44 +906,68 @@ test('opening and closing again and again gets no more than those 5 minutes', t 
   assert.equal(dimmed(), false);
 });
 
-test('a card that loads again with a box open starts plain, whether its hello or its load comes first', t => {
+test('a box stays dimmed whether its page has finished loading or not', t => {
   const { surface, host, welcome, say, dimmed } = asking(t);
-  // Each page's hello comes before its load.
-  host.load(surface);
+  // hello, open, load
   say(true);
-  welcome();
-  assert.equal(dimmed(), false);
   host.load(surface);
-  say(true);
-  // And now after it.
+  assert.equal(dimmed(), true);
+  // load, hello, open
   host.load(surface);
   assert.equal(dimmed(), false);
   welcome();
   say(true);
   assert.equal(dimmed(), true);
+});
+
+test('a card that loads again with a box open starts plain', t => {
+  const { surface, host, welcome, say, dimmed } = asking(t);
   host.load(surface);
+  say(true);
+  // Its hello comes first, then its load.
+  welcome();
+  assert.equal(dimmed(), false);
+  host.load(surface);
+  assert.equal(dimmed(), false);
+  say(true);
+  // Its load comes first, then its hello.
+  host.load(surface);
+  assert.equal(dimmed(), false);
+  welcome();
   assert.equal(dimmed(), false);
 });
 
-test('a box that opens before its own page has finished loading stays dimmed', t => {
+test('a box opens dimmed after a page that said nothing, by a retry or by going on from it', t => {
   const { surface, host, welcome, say, dimmed } = asking(t);
-  say(true);
   host.load(surface);
-  assert.equal(dimmed(), true);
-  // The same after a reload, and after a page that only said hello once it had loaded.
+  // A page without a hello, and HomePort tries again.
+  const loads = countLoads(surface);
+  host.load(surface);
+  host.runAfter(4000);
+  host.runAfter(5000);
+  assert.equal(loads(), 1);
   welcome();
   say(true);
   host.load(surface);
   assert.equal(dimmed(), true);
+
+  // A sign-in page without a hello, and from there to the app.
   host.load(surface);
-  welcome();
-  host.load(surface);
-  welcome();
-  host.load(surface);
+  assert.equal(dimmed(), false);
   welcome();
   say(true);
   host.load(surface);
-  assert.equal(dimmed(), false, 'the last page only said hello after its load');
+  assert.equal(dimmed(), true);
+});
+
+test('an emptied card is plain, also when its page had said hello', t => {
+  const { surface, host, welcome, say, dimmed } = asking(t);
+  host.load(surface);
+  welcome();
+  say(true);
+  surface.frame.src = 'about:blank';
+  host.load(surface);
+  assert.equal(dimmed(), false);
 });
 
 test('a surface that never says hello gives way to its link', () => {
