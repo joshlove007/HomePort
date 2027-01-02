@@ -145,7 +145,7 @@
                         </HeaderContent>
                         <RowTemplate>
                             <MudTd DataLabel="Web address">
-                                @(context.Host + context.PathPrefix)
+                                <BreakableName Value="@(context.Host + context.PathPrefix)" />
                                 @if (context.TabId is not null)
                                 {
                                     <MudTooltip Text="HomePort made this app for a tab that opens in this window with the HomePort bar; the tab editor changes or removes it.">
@@ -153,7 +153,7 @@
                                     </MudTooltip>
                                 }
                             </MudTd>
-                            <MudTd DataLabel="Where the app listens"><code>@context.BackendUrl</code></MudTd>
+                            <MudTd DataLabel="Where the app listens"><code><BreakableName Value="@context.BackendUrl" /></code></MudTd>
                             <MudTd DataLabel="Sign-in">
                                 <MudTooltip Inline="true">
                                     <ChildContent>@GateSummary.ModeText(context)</ChildContent>

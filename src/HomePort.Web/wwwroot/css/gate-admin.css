@@ -226,7 +226,7 @@
 }
 
 /* On a phone "To the app" and "To the browser" would both be cut to "To the...". */
-@media (max-width: 480px) {
+@media (max-width: 480px), (max-width: 30rem) {
   .hp-gate-header-rule {
     grid-template-areas: "on on remove" "action action action" "name name name" "value value value";
   }
@@ -249,7 +249,7 @@
   }
 }
 
-@media (max-width: 599.98px) {
+@media (max-width: 599.98px), (max-width: 37.49875rem) {
   .hp-gate-drawer {
     border-left: 0;
   }
@@ -294,7 +294,7 @@
 }
 
 /* The list of apps: the sentences about sign-in need room. */
-@media (min-width: 960.02px) {
+@media (min-width: 960.02px) and (min-width: 60.00125rem) {
   .hp-gate-table .mud-table-root .mud-table-row .mud-table-cell {
     padding-inline: 8px;
   }
@@ -322,7 +322,7 @@
 }
 
 /* Next to the admin menu on a small laptop: everything still fits, so the status isn't under the buttons. */
-@media (min-width: 960.02px) and (max-width: 1279.98px) {
+@media (min-width: 960.02px) and (min-width: 60.00125rem) and (max-width: 1279.98px), (min-width: 960.02px) and (min-width: 60.00125rem) and (max-width: 79.99875rem) {
   .hp-gate-table .mud-table-cell[data-label="Web address"] {
     min-width: 8rem;
   }
@@ -338,7 +338,7 @@
 }
 
 /* In a card the label stands beside its value and stays whole. */
-@media (max-width: 960px) {
+@media (max-width: 960px), (max-width: 60rem) {
   .hp-gate-table .mud-table-cell[data-label="Sign-in"]::before,
   .hp-gate-table .mud-table-cell[data-label="Status"]::before,
   .hp-gate-table .mud-table-cell[data-label="Who gets in"]::before {

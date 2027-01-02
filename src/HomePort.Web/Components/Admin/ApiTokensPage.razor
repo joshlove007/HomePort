@@ -282,7 +282,7 @@
     private RenderFragment ScopeBox((string Name, string Description) scope) => __builder =>
     {
         <MudCheckBox T="bool" Value="_form.Scopes.Contains(scope.Name)" ValueChanged="on => _form.Toggle(scope.Name, on)" Dense="true" Color="Color.Primary">
-            <span class="hp-choice-name">@ApiTokenScopeWords.Title(scope.Name) <code class="hp-scope-id">@scope.Name</code></span>
+            <span class="hp-choice-name">@ApiTokenScopeWords.Title(scope.Name) <code class="hp-scope-id"><BreakableName Value="@scope.Name" /></code></span>
             <span class="hp-choice-hint">@scope.Description</span>
         </MudCheckBox>
         @if (scope.Name == AgentScopes.ConfigPlan)

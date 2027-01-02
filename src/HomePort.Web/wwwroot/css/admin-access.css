@@ -28,14 +28,14 @@
   white-space: nowrap;
 }
 
-@media (max-width: 1099px) {
+@media (max-width: 1099px), (max-width: 68.6875rem) {
   .hp-access-filters .hp-dock-status-source {
     align-content: flex-start;
     min-height: 60px;
   }
 }
 
-@media (max-width: 799px) {
+@media (max-width: 799px), (max-width: 49.9375rem) {
   .hp-access-filters .hp-dock-status-source {
     min-height: 94px;
   }
@@ -236,7 +236,7 @@
 
 /* A table wider than its card scrolls sideways under its last column, so a row's actions are always in reach. (Below 960px
    the rows are cards.) */
-@media (min-width: 960px) {
+@media (min-width: 960px) and (min-width: 60rem) {
   .hp-access-table .mud-table-cell:last-child {
     position: sticky;
     right: 0;
@@ -279,7 +279,7 @@
 }
 
 /* As a table, the columns keep room for a short name, "Co-Admin", "Can't sign in with SHIP" and "Active just". */
-@media (min-width: 960.02px) {
+@media (min-width: 960.02px) and (min-width: 60.00125rem) {
   .hp-users-table .mud-table-body .mud-table-cell[data-label="Person"] {
     min-width: 12.65rem;
   }
@@ -298,13 +298,13 @@
 }
 
 /* With a docked app's status column (js/dock-status.js) the other columns leave room for a name. */
-@media (min-width: 1280px) {
+@media (min-width: 1280px) and (min-width: 80rem) {
   .hp-access-table:has(.hp-dock-status) .mud-table-cell[data-label="Person"] .hp-access-person-text {
     min-width: 10.5rem;
   }
 }
 
-@media (max-width: 959.98px) {
+@media (max-width: 959.98px), (max-width: 59.99875rem) {
   .hp-access-table .mud-table-cell[data-label="Person"] .hp-access-person-email {
     max-width: min(60vw, 20rem);
   }
@@ -321,7 +321,7 @@
 }
 
 /* Next to the admin menu on a small laptop: closer columns. */
-@media (min-width: 960px) and (max-width: 1279.98px) {
+@media (min-width: 960px) and (min-width: 60rem) and (max-width: 1279.98px), (min-width: 960px) and (min-width: 60rem) and (max-width: 79.99875rem) {
   .hp-access-table .mud-table-cell {
     padding-right: 8px;
     padding-left: 8px;
@@ -338,7 +338,7 @@
 
 /* With a status column too there's no room for a table beside the admin menu. Each person takes two lines, in columns that
    line up: who, their status and the actions, then group, sign-in and last active. MudBlazor's cards end at 960px. */
-@media (min-width: 960.02px) and (max-width: 1279.98px) {
+@media (min-width: 960.02px) and (min-width: 60.00125rem) and (max-width: 1279.98px), (min-width: 960.02px) and (min-width: 60.00125rem) and (max-width: 79.99875rem) {
   .hp-access-table:has(.hp-dock-status) :is(.mud-table-root, .mud-table-body) {
     display: block;
   }
@@ -401,7 +401,7 @@
 
 /* A status column takes more room, so the columns stay closer on wider screens too: "Can't sign in with SHIP" has to fit
    beside it. */
-@media (min-width: 1280px) and (max-width: 1535.98px) {
+@media (min-width: 1280px) and (min-width: 80rem) and (max-width: 1535.98px), (min-width: 1280px) and (min-width: 80rem) and (max-width: 95.99875rem) {
   .hp-access-table:has(.hp-dock-status) .mud-table-cell {
     padding-right: 8px;
     padding-left: 8px;
@@ -666,7 +666,7 @@
   font-size: .8125rem;
 }
 
-@media (max-width: 599.98px) {
+@media (max-width: 599.98px), (max-width: 37.49875rem) {
   /* Stacked table rows: the person (or device) leads the card without a "Person" label. */
   .hp-access-table .mud-table-cell[data-label="Person"],
   .hp-access-table .mud-table-cell[data-label="Device"] {
@@ -734,7 +734,7 @@
   overflow-wrap: anywhere;
 }
 
-@media (max-width: 599.98px) {
+@media (max-width: 599.98px), (max-width: 37.49875rem) {
   .hp-access-lookup .hp-access-lookup-mapping {
     display: none;
   }
@@ -754,7 +754,7 @@
   overflow-wrap: anywhere;
 }
 
-@media (max-width: 599.98px) {
+@media (max-width: 599.98px), (max-width: 37.49875rem) {
   .hp-ship-preview.mud-simple-table table thead {
     display: none;
   }
@@ -801,7 +801,7 @@
 .hp-ship-rest > summary { min-height: 24px; cursor: pointer; }
 #levels, #people, [id^="people-"] { scroll-margin-top: calc(var(--hp-header-height, 64px) + 16px); }
 /* The steps to follow in SHIP (ShipSetupPage.razor): room for the numbers inside the card, which the browser puts left of the text. */
-.hp-ship-setup-steps { margin: 8px 0 0; padding-left: 24px; }
+.hp-ship-setup-steps { margin: 8px 0 0; padding-left: 1.75rem; }
 .hp-ship-setup-steps > li + li { margin-top: 4px; }
 
 .hp-ship-steps { list-style: none; margin: 0 0 16px; padding: 0; }

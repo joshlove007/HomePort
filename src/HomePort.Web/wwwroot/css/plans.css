@@ -229,7 +229,7 @@
   flex: 1 1 18rem;
 }
 
-@media (max-width: 600px) {
+@media (max-width: 600px), (max-width: 37.5rem) {
   .hp-plan-facts {
     grid-template-columns: 1fr;
   }

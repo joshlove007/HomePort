@@ -34,8 +34,10 @@ else
         </HeaderContent>
         <RowTemplate>
             <MudTd DataLabel="Source">
-                <MudLink Href="@($"{LogbookSources.SourcesPath}/{context.Id}")" Class="hp-logbook-name">@LogbookSourcePage.Shown(context)</MudLink>
-                <div class="mud-text-secondary">@context.Kind · <code>@context.Source[(context.Kind.Length + 3)..][..8]</code></div>
+                <div>
+                    <MudLink Href="@($"{LogbookSources.SourcesPath}/{context.Id}")" Class="hp-logbook-name">@LogbookSourcePage.Shown(context)</MudLink>
+                    <div class="mud-text-secondary">@context.Kind · <code>@context.Source[(context.Kind.Length + 3)..][..8]</code></div>
+                </div>
             </MudTd>
             <MudTd DataLabel="Address"><span class="hp-logbook-address">@context.SourceUrl</span></MudTd>
             <MudTd DataLabel="Token"><span class="hp-logbook-name">@(context.Token?.Name ?? "Cleared")</span></MudTd>

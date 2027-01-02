@@ -164,7 +164,7 @@
   font-size: .875rem;
 }
 
-@media (max-width: 599.98px) {
+@media (max-width: 599.98px), (max-width: 37.49875rem) {
   .hp-backup-schedule,
   .hp-backup-facts {
     grid-template-columns: minmax(0, 1fr);

@@ -755,6 +755,10 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
 - **Nothing scrolls sideways**, on a 320 px wide screen or with text at 200%. Long names, addresses and code break
   (`admin.css`, "Nothing makes a page wider than the screen"); a `min-width` in rem is written `min(12rem, 100%)`, and a
   `MudTable` gets `Breakpoint="Breakpoint.Sm"`, so it shows as cards below 960 px. Only a block of code to copy scrolls.
+- **Large text needs the room of a wider screen**, so a width in a media or container query of the admin styles is written
+  twice, in px and in rem: `@media (max-width: 960px), (max-width: 60rem)`, `@media (min-width: 960px) and (min-width:
+  60rem)`. At 100% they're the same. `LargeTextTests` fails when one is missing. A host, address or scope that may run
+  out of room goes through `<BreakableName Value="..." />`, so it breaks after a dot before it breaks inside a word.
 - **Labels say what, helper text says why.** The label is short; `HelperText` (shown below the field) explains it.
 - **Choices that need explaining** are a `MudRadioGroup` with `Class="hp-radio-stack"`: one per row, each `MudRadio`
   holding a `.hp-radio-title` and a one-line `.hp-radio-hint` (Recovery's self-registration).
