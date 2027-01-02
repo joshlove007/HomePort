@@ -13,6 +13,7 @@
 @inject ShipConnect Connect
 @inject ShipConnectAttempts Attempts
 @inject TimeProvider Time
+@inject IJSRuntime JS
 
 <PageTitle>Connect SHIP · Admin · HomePort</PageTitle>
 
@@ -179,12 +180,22 @@
                 </MudAlert>
             }
         </div>
-        <div class="hp-dock-actions mt-3">
-            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="ContinueAsync"
-                       Disabled="@(_busy || _look is not { Problem: null } || (_look.Cookies.Count > 0 && !_cookiesAccepted) || (_replaces && !_replaceAccepted))">@(_busy ? "Asking SHIP…" : "Continue to SHIP")</MudButton>
-            <MudButton Variant="Variant.Text" Href="/admin/oidc/ship/setup">Set up sign-in by hand</MudButton>
-        </div>
-        <p class="hp-choice-hint mt-2">SHIP's own page opens, where a SHIP admin approves. You come back here after.</p>
+        @if (_framed)
+        {
+            <MudAlert Severity="Severity.Info" Class="mt-3" role="status">HomePort is shown inside another page here, and SHIP only lets its admin approve in a tab of its own. Nothing was started. Continue there.</MudAlert>
+            <div class="hp-dock-actions mt-3">
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" Href="@OwnTabUrl" Target="_blank" rel="noopener">Continue in a new tab</MudButton>
+            </div>
+        }
+        else
+        {
+            <div class="hp-dock-actions mt-3">
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="ContinueAsync"
+                           Disabled="@(_busy || _look is not { Problem: null } || (_look.Cookies.Count > 0 && !_cookiesAccepted) || (_replaces && !_replaceAccepted))">@(_busy ? "Asking SHIP…" : "Continue to SHIP")</MudButton>
+                <MudButton Variant="Variant.Text" Href="/admin/oidc/ship/setup">Set up sign-in by hand</MudButton>
+            </div>
+            <p class="hp-choice-hint mt-2">SHIP's own page opens, where a SHIP admin approves. You come back here after.</p>
+        }
     }
 </AdminPageShell>
 
@@ -218,9 +229,12 @@
     private bool _canDock;
     private bool _failed;
     private bool _linked = true;
+    private bool _framed;
     private string? _message;
 
     private Uri Current => new(Navigation.BaseUri);
+
+    private string OwnTabUrl => _look?.Ship is { } ship ? $"{ShipConnect.PagePath}?address={Uri.EscapeDataString(ship)}" : ShipConnect.PagePath;
 
     protected override void OnInitialized()
     {
@@ -256,6 +270,31 @@
             await AddressChangedAsync(ShipConnect.AddressOf(Address, typed: false) ?? string.Empty);
         }
     }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            await LookAtWindowAsync();
+            StateHasChanged();
+        }
+    }
+
+    // SHIP's page must be at the top level (C29), and from inside a frame it would open in that frame.
+    private async Task LookAtWindowAsync()
+    {
+        try
+        {
+            await using var module = await JS.InvokeAsync<IJSObjectReference>("import", $"./{Assets["js/admin-plans.js"]}");
+            SetFramed(!await module.InvokeAsync<bool>("isTopLevel"));
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException)
+        {
+            SetFramed(true);
+        }
+    }
+
+    internal void SetFramed(bool framed) => _framed = framed;
 
     // The box can't be unticked when HomePort follows this SHIP.
     internal static string KeepsSignIn(bool follows) => follows
@@ -311,12 +350,20 @@
 
     private async Task StartAsync(bool dockOnly)
     {
-        if (_busy)
+        // A click can come before the first look at the window is done.
+        if (_busy || _framed)
         {
             return;
         }
 
         _busy = true;
+        await LookAtWindowAsync();
+        if (_framed)
+        {
+            _busy = false;
+            return;
+        }
+
         (_message, _nothing, _canDock, _failed) = (null, false, false, false);
         try
         {

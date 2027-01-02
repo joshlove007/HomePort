@@ -307,6 +307,9 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
                 WasDocked = docked is not null,
                 AsksSignIn = asksSignIn,
                 AsksPeople = asksSignIn && people,
+                KeepsSignIn = signInWorks && !asksSignIn,
+                KeepsPeople = people && peopleWork && !asksSignIn,
+                PeopleShared = people && peopleWork && !asksSignIn,
                 AsksFullApp = fullApp,
                 ProviderId = look.ProviderId,
                 RedirectUri = redirect,
@@ -492,8 +495,12 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
             {
                 attempt[ConnectPart.SignIn] = new(ConnectState.Waiting);
             }
+            else if (attempt.KeepsSignIn)
+            {
+                attempt[ConnectPart.SignIn] = new(ConnectState.Done, "“Sign in with SHIP” was on when you started, and HomePort left it as it is.");
+            }
 
-            if (attempt.AsksPeople)
+            if (attempt.AsksPeople || attempt.KeepsPeople)
             {
                 attempt[ConnectPart.People] = new(ConnectState.Waiting);
             }
@@ -567,7 +574,7 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
         if (!attempt.Sorted)
         {
             await SortAsync(attempt);
-            attempt.Sorted = true;
+            attempt.SortedOut();
         }
 
         if (attempt.Ended is null && AddressChanged(attempt))
@@ -585,7 +592,7 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
             await DockAsync(attempt);
         }
 
-        if (attempt.Ended is null && attempt.AsksPeople && attempt[ConnectPart.People].State != ConnectState.Done)
+        if (attempt.Ended is null && (attempt.AsksPeople || attempt.KeepsPeople) && attempt[ConnectPart.People].State != ConnectState.Done)
         {
             await PeopleAsync(attempt);
         }
@@ -760,7 +767,7 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
         }
 
         // Spent, whatever the answer was.
-        (attempt.Code, attempt.Verifier) = (null, null);
+        attempt.Forget();
         if (answer is { Result: ExchangeResult.Granted, Registration: { } registration })
         {
             attempt.Registration = registration;
@@ -983,7 +990,7 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
             await db.SaveChangesAsync(CancellationToken.None);
             return null;
 
-            Task<string?> QuestionAsync(IReadOnlyList<string> held, bool whileFollowing) =>
+            Task<RightsQuestion?> QuestionAsync(IReadOnlyList<string> held, bool whileFollowing) =>
                 OidcAdminRights.QuestionAsync(db, store, now => After(now, held), CancellationToken.None, whileFollowing);
 
             OidcConfig After(OidcConfig now, IReadOnlyList<string> held)

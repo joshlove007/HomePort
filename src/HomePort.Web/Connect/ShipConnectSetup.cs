@@ -21,7 +21,7 @@ internal static class ShipConnectSetup
     /// SHIP's return (C29 §4), before anything else can put its address somewhere: the values of one of the caller's attempts are
     /// taken and the browser goes on to a page without them, so the code is out of the address bar at once. A <c>connect_*</c>
     /// value nobody asked for is dropped the same way, also for somebody who isn't signed in (the sign-in page would carry it along).
-    /// An ordinary pairing's return goes on untouched.
+    /// An ordinary pairing's return goes on untouched, and one that nothing is known about goes to the Connect page.
     /// </summary>
     public static IApplicationBuilder UseShipConnect(this IApplicationBuilder app) => app.Use((http, next) =>
     {
@@ -39,6 +39,11 @@ internal static class ShipConnectSetup
                 new(One("result"), One("capabilities"), One("surfaces"), One("gated"), All("connect_result"), All("connect_code"), All("connect_issuer"))) is { } attempt)
         {
             target = QueryHelpers.AddQueryString(request.PathBase + ShipConnect.PagePath, "attempt", attempt.Id);
+        }
+        else if (query.Keys.Any(IsConnect) && !http.RequestServices.GetRequiredService<DockPairing>().Knows(One("state")))
+        {
+            // HomePort restarted while SHIP's page was open, or it's long over: it began on the Connect page, which says so.
+            target = QueryHelpers.AddQueryString(request.PathBase + ShipConnect.PagePath, "attempt", "over");
         }
         else if (query.Keys.Any(IsConnect))
         {

@@ -10,6 +10,7 @@ using HomePort.Web.Components.Admin.Oidc;
 using HomePort.Web.Connect;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Authorization;
+using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -166,10 +167,60 @@ public sealed partial class ShipConnectTests
         Assert.Equal(HeldMappings.Changed, (await HeldMappings.AllowAsync(_app.Scopes, admin.User, seen, Confirmed.Passed, Ct))?.Message);
     }
 
+    private static OidcPreset Ship => OidcPresets.Find(OidcPresets.Ship)!;
+
+    private Task<RightsQuestion?> AskAsync(OidcProviderSettings form) =>
+        OidcAdminRights.QuestionAsync(_app.Scopes, now => now.With(OidcPresets.Ship, OidcAdminRights.AsSaved(Ship, now.GetProvider(OidcPresets.Ship), form)), Ct);
+
+    private Task<string?> SaveFormAsync(Admin admin, OidcProviderSettings form, IReadOnlyList<LetGoMapping>? agreed) =>
+        OidcAdminActions.SaveProviderAsync(_app.Scopes, admin.User, OidcPresets.Ship, FormSnapshot.Copy(form), "another-secret", Confirmed.Passed, Ct, agreed: agreed);
+
+    private async Task<OidcProviderSettings> FormElsewhereAsync()
+    {
+        var form = FormSnapshot.Copy(await ProviderAsync());
+        (form.DiscoveryUrl, form.ClientId) = (Elsewhere, "other-client");
+        return form;
+    }
+
+    private async Task MapAsync(string group, int level)
+    {
+        await using var scope = _app.App.Services.CreateAsyncScope();
+        var store = scope.ServiceProvider.GetRequiredService<SettingsStore>();
+        var global = await store.GetAsync<OidcSettings>(OidcSettings.Section, Ct);
+        global.GroupMappings = new(global.GroupMappings ?? []) { [group] = level };
+        await store.SaveAsync(OidcSettings.Section, global, Ct);
+    }
+
+    [Theory]
+    [InlineData(GroupLevels.Admin)]
+    [InlineData(GroupLevels.CoAdmin)]
+    [InlineData(GroupLevels.PowerUser)]
+    public async Task Pointed_at_another_address_the_question_names_them_and_only_its_yes_lets_them_go(int level)
+    {
+        var admin = await ConnectedWithLeftoversAsync();
+        var form = await FormElsewhereAsync();
+        form.GroupMappings = new() { ["Crew"] = level };
+
+        var question = await AskAsync(form);
+        Assert.Contains("\"Crew\"", question!.Text, StringComparison.Ordinal);
+        Assert.Equal([new(OidcPresets.Ship, "Crew", level)], question.LetGo);
+
+        // Nobody was asked, or about another group: it stays.
+        Assert.Null(await SaveFormAsync(admin, form, null));
+        Assert.Null(await SaveFormAsync(admin, form, [new(OidcPresets.Ship, "Others", level)]));
+        Assert.Equal(("other-client", "Crew"), ((await ProviderAsync()).ClientId, Assert.Single((await ProviderAsync()).HeldGroups!)));
+        // Nor with another level than it said.
+        Assert.Equal(OidcAdminActions.HeldChanged, await SaveFormAsync(admin, form, [new(OidcPresets.Ship, "Crew", GroupLevels.User)]));
+
+        Assert.Null(await SaveFormAsync(admin, form, question.LetGo));
+        Assert.Empty((await ProviderAsync()).HeldGroups!);
+        Assert.Null((await ProviderAsync()).HeldFor);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Pointed_at_another_provider_the_question_names_them_and_only_its_yes_lets_them_go(bool following)
+    public async Task Another_client_at_the_same_ship_keeps_them_waiting(bool following)
     {
         var admin = await ConnectedWithLeftoversAsync();
         if (following)
@@ -179,39 +230,115 @@ public sealed partial class ShipConnectTests
         }
 
         var form = FormSnapshot.Copy(await ProviderAsync());
-        // HomePort keeps the address while it follows this SHIP.
-        (form.DiscoveryUrl, form.ClientId) = (following ? form.DiscoveryUrl : Elsewhere, "other-client");
-        var preset = OidcPresets.Find(OidcPresets.Ship)!;
-        Assert.Equal(["Crew"], OidcAdminRights.LetGo(preset, await ProviderAsync(), form));
-        Assert.Contains("\"Crew\"", await OidcAdminRights.QuestionAsync(_app.Scopes, now => now.With(OidcPresets.Ship, OidcAdminRights.AsSaved(preset, now.GetProvider(OidcPresets.Ship), form)), Ct), StringComparison.Ordinal);
+        form.ClientId = "other-client";
 
-        // Nobody was asked, or about another group: it stays.
-        Assert.Equal(OidcAdminActions.HeldChanged, await SaveAsync([]));
-        Assert.Null(await SaveAsync(null));
+        Assert.Empty((await AskAsync(form))?.LetGo ?? []);
+        Assert.Null(await SaveFormAsync(admin, form, [new(OidcPresets.Ship, "Crew", GroupLevels.Admin)]));
         Assert.Equal(("other-client", "Crew"), ((await ProviderAsync()).ClientId, Assert.Single((await ProviderAsync()).HeldGroups!)));
-        if (!following)
-        {
-            Assert.Contains("Save the provider", (await HeldAsync(admin)).Unknown, StringComparison.Ordinal);
-        }
-
-        Assert.Null(await SaveAsync(["Crew"]));
-        Assert.Empty((await ProviderAsync()).HeldGroups!);
-        Assert.Null((await ProviderAsync()).HeldFor);
-
-        Task<string?> SaveAsync(IReadOnlyList<string>? agreed) =>
-            OidcAdminActions.SaveProviderAsync(_app.Scopes, admin.User, OidcPresets.Ship, FormSnapshot.Copy(form), "another-secret", Confirmed.Passed, Ct, agreed: agreed);
+        Assert.False((await HeldAsync(admin)).Elsewhere);
     }
 
     [Fact]
-    public async Task At_another_provider_a_mapping_that_makes_no_admin_goes_without_a_question()
+    public async Task The_question_names_them_too_when_ship_isnt_asked_for_its_groups()
+    {
+        await ConnectedWithLeftoversAsync();
+        var form = await FormElsewhereAsync();
+        (form.Scopes, form.LinkAdmins, form.TrustUsernames) = (["openid", "profile"], true, true);
+
+        var question = await AskAsync(form);
+
+        Assert.Contains("\"Crew\"", question!.Text, StringComparison.Ordinal);
+        Assert.Contains("can sign in as them", question.Text, StringComparison.Ordinal);
+        Assert.Equal("Crew", Assert.Single(question.LetGo).Group);
+    }
+
+    [Fact]
+    public async Task A_shared_mapping_raised_after_the_question_isnt_let_go()
     {
         var admin = await ConnectedWithLeftoversAsync();
-        var form = FormSnapshot.Copy(await ProviderAsync());
-        (form.DiscoveryUrl, form.ClientId, form.GroupMappings) = (Elsewhere, "other-client", new() { ["Crew"] = GroupLevels.PowerUser });
+        await ChangeAsync(p => p.GroupMappings = null);
+        await MapAsync("Crew", GroupLevels.CoAdmin);
+        var form = await FormElsewhereAsync();
+        var question = await AskAsync(form);
+        Assert.Equal(GroupLevels.CoAdmin, Assert.Single(question!.LetGo).Level);
+        await MapAsync("Crew", GroupLevels.Admin);
 
-        Assert.Null(await OidcAdminActions.SaveProviderAsync(_app.Scopes, admin.User, OidcPresets.Ship, form, "another-secret", Confirmed.Passed, Ct));
+        Assert.Equal(OidcAdminActions.HeldChanged, await SaveFormAsync(admin, form, question.LetGo));
 
+        Assert.Equal(["Crew"], (await ProviderAsync()).HeldGroups!);
+    }
+
+    [Fact]
+    public async Task An_address_changed_without_the_page_can_still_be_decided()
+    {
+        var admin = await ConnectedWithLeftoversAsync();
+        await ChangeAsync(p => p.DiscoveryUrl = Elsewhere);
+        var held = await HeldAsync(admin);
+        Assert.True(held.Elsewhere);
+        Assert.Contains("another address", held.Unknown, StringComparison.Ordinal);
+        var question = (await HeldMappings.QuestionAsync(_app.Scopes, OidcPresets.Ship, Ct))!;
+        Assert.Contains("\"Crew\"", question.Text, StringComparison.Ordinal);
+
+        // Changed again after the question.
+        await ChangeAsync(p => p.DiscoveryUrl = "https://third.example.test/.well-known/openid-configuration");
+        Assert.Equal(OidcAdminActions.HeldChanged, (await HeldMappings.LetGoAsync(_app.Scopes, admin.User, held, question, Confirmed.Passed, Ct))?.Message);
+        await ChangeAsync(p => p.DiscoveryUrl = Elsewhere);
+        Assert.Equal(StatusCodes.Status403Forbidden, (await HeldMappings.LetGoAsync(_app.Scopes, (await SignInAsync(GroupLevels.CoAdmin)).User, held, question, Confirmed.Passed, Ct))?.Status);
+        Assert.NotNull((await HeldMappings.LetGoAsync(_app.Scopes, admin.User, held, question, new Confirmation(null), Ct))?.Ask);
+        Assert.Equal(["Crew"], (await ProviderAsync()).HeldGroups!);
+
+        Assert.Null(await HeldMappings.LetGoAsync(_app.Scopes, admin.User, held, question, Confirmed.Passed, Ct));
         Assert.Empty((await ProviderAsync()).HeldGroups!);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Inside_another_page_it_goes_on_in_a_tab_of_its_own(bool framed)
+    {
+        var admin = await SignInAsync();
+        await using var scope = _app.App.Services.CreateAsyncScope();
+        ((Microsoft.AspNetCore.Components.Routing.IHostEnvironmentNavigationManager)scope.ServiceProvider.GetRequiredService<NavigationManager>()).Initialize(Current.AbsoluteUri, Current.AbsoluteUri);
+        await using var renderer = new AdminPageRefreshTests.PageRenderer(scope.ServiceProvider);
+        ConnectShipPage page = null!;
+        var html = await renderer.Dispatcher.InvokeAsync(async () =>
+        {
+            var root = renderer.BeginRenderingComponent(typeof(CascadingValue<Task<AuthenticationState>>), ParameterView.FromDictionary(new Dictionary<string, object?>
+            {
+                ["Value"] = Task.FromResult(new AuthenticationState(Sessions.CreatePrincipal(admin.User.Id!.Value, admin.User.Username!, GroupLevels.Admin, admin.User.SessionId!))),
+                ["ChildContent"] = (RenderFragment)(builder =>
+                {
+                    builder.OpenComponent<ConnectShipPage>(0);
+                    builder.AddComponentReferenceCapture(1, instance => page = (ConnectShipPage)instance);
+                    builder.CloseComponent();
+                }),
+            }));
+            await root.QuiescenceTask;
+            page.SetFramed(framed);
+            await ((IHandleEvent)page).HandleEventAsync(new EventCallbackWorkItem(() => { }), null);
+            return root.ToHtmlString();
+        });
+
+        Assert.Equal(framed, html.Contains("Continue in a new tab", StringComparison.Ordinal));
+        Assert.Equal(framed, html.Contains("target=\"_blank\"", StringComparison.Ordinal));
+        Assert.Equal(!framed, html.Contains("Continue to SHIP", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_return_from_before_a_restart_goes_to_the_connect_page()
+    {
+        var admin = await SignInAsync();
+        var back = _ship.Allow(await StartAsync(admin));
+        back["state"] = new string('a', 43);
+
+        using var response = await ReturnAsync(admin, back);
+
+        var target = response.Headers.Location!.OriginalString;
+        Assert.Equal(ShipConnect.PagePath + "?attempt=over", target);
+        var page = await admin.Browser.GetStringAsync(new Uri(target, UriKind.Relative), Ct);
+        Assert.Contains("Start again", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("tab's editor", page, StringComparison.Ordinal);
+        Assert.Empty(_ship.Exchanges);
     }
 
     [Fact]
@@ -364,5 +491,71 @@ public sealed partial class ShipConnectTests
 
         Assert.Equal(ConnectState.Done, (await FinishAsync(admin, _ship.Allow(await StartAsync(admin))))[ConnectPart.SignIn].State);
         Assert.Equal(_ship.Secrets.Single(), await SecretAsync());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task What_works_already_is_shown_when_only_docking_was_missing(bool people)
+    {
+        var admin = await SignInAsync();
+        await FinishAsync(admin, _ship.Allow(await StartAsync(admin)));
+        var secret = await SecretAsync();
+        await using (var scope = _app.App.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+            await db.Tabs.ExecuteDeleteAsync(Ct);
+        }
+
+        var url = await StartAsync(admin, people: people);
+        Assert.DoesNotContain("connect_", url, StringComparison.Ordinal);
+        var attempt = await FinishAsync(admin, _ship.Allow(url));
+
+        Assert.Equal((ConnectState.Done, ConnectState.Done, people ? ConnectState.Done : ConnectState.NotAsked),
+            (attempt[ConnectPart.Docking].State, attempt[ConnectPart.SignIn].State, attempt[ConnectPart.People].State));
+        Assert.Contains("left it as it is", attempt[ConnectPart.SignIn].Message, StringComparison.Ordinal);
+        Assert.Single(_ship.Exchanges);
+        Assert.Equal(secret, await SecretAsync());
+    }
+
+    [Theory]
+    [InlineData("works")]
+    [InlineData("refused")]
+    [InlineData("declined")]
+    [InlineData("docks")]
+    [InlineData("unasked")]
+    public async Task No_copy_of_the_code_or_the_secret_outlives_its_use(string how)
+    {
+        var admin = await SignInAsync();
+        _ship.Instead = how == "refused" ? _ => FakeShip.Error(HttpStatusCode.BadRequest, "invalid_grant") : null;
+        var request = new ConnectRequest(FakeShip.Origin, true, true, CookiesAccepted: true, DockOnly: how == "unasked");
+        var back = _ship.Allow((await Connect.StartAsync(admin.User, Current, request, Confirmed.Passed, Ct)).Url!, how == "declined" ? "declined" : "allowed");
+        if (how == "unasked")
+        {
+            back["connect_code"] = new string('a', 43);
+        }
+
+        if (how == "docks")
+        {
+            // Sign-in works, and docking doesn't.
+            _ship.App.FrameAncestors.Clear();
+        }
+
+        var attempt = await FinishAsync(admin, back);
+
+        Assert.Empty(attempt.Return!.Code);
+        Assert.Equal((null, null, null), (attempt.Code, attempt.Verifier, attempt.Registration));
+    }
+
+    [Fact]
+    public async Task A_secret_that_wasnt_saved_goes_after_an_hour()
+    {
+        var attempt = await WaitingAsync(await SignInAsync());
+        Assert.Empty(attempt.Return!.Code);
+        _app.Time.Offset += TimeSpan.FromMinutes(61);
+
+        Assert.True(_app.App.Services.GetRequiredService<ShipConnectAttempts>().Expire(attempt));
+
+        Assert.Equal((null, null, null), (attempt.Code, attempt.Verifier, attempt.Registration));
     }
 }

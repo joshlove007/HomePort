@@ -91,8 +91,8 @@ internal sealed class OidcProviderSettings
     public List<string>? HeldGroups { get; set; } = [];
 
     /// <summary>
-    /// HomePort's own: the address and client <see cref="HeldGroups"/> were held for (<see cref="OidcAdminRights.TargetText"/>).
-    /// At any other, the ordinary question about Admin rights decides, and its yes lets them go (<see cref="OidcAdminRights.LetGo"/>).
+    /// HomePort's own: the address <see cref="HeldGroups"/> were held for (<see cref="OidcAdminRights.AddressText"/>). At any
+    /// other, the ordinary question about Admin rights decides, and its yes lets go of those it names (<see cref="OidcAdminRights.LetGo"/>).
     /// </summary>
     public string? HeldFor { get; set; }
 

@@ -10,6 +10,15 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Auth.Oidc;
 
+/// <summary>A mapping that stops waiting for an Admin (<see cref="OidcProviderSettings.HeldGroups"/>), and the level it gives then.</summary>
+internal sealed record LetGoMapping(string ProviderId, string Group, int Level)
+{
+    public bool Is(string providerId, string group) => ProviderId == providerId && Group.Equals(group, StringComparison.OrdinalIgnoreCase);
+}
+
+/// <summary>What an Admin is asked, and which waiting mappings its words name: a yes is about those and no others.</summary>
+internal sealed record RightsQuestion(string Text, IReadOnlyList<LetGoMapping> LetGo);
+
 /// <summary>
 /// The question the single sign-on pages ask before a save that can make more people Admins or Co-Admins, as Directory groups
 /// does. Only the question: the server confirms who's asking anyway.
@@ -17,7 +26,7 @@ namespace HomePort.Web.Auth.Oidc;
 internal static class OidcAdminRights
 {
     /// <summary>The question for saving what <paramref name="change"/> makes of the settings as they're stored now, or null.</summary>
-    public static async Task<string?> QuestionAsync(IServiceScopeFactory scopes, Func<OidcConfig, OidcConfig> change, CancellationToken cancellationToken)
+    public static async Task<RightsQuestion?> QuestionAsync(IServiceScopeFactory scopes, Func<OidcConfig, OidcConfig> change, CancellationToken cancellationToken)
     {
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
@@ -27,7 +36,7 @@ internal static class OidcAdminRights
 
     /// <summary>As above, inside the caller's own transaction or snapshot: the admin API refuses with it.</summary>
     /// <param name="whileFollowing">Also asks while HomePort follows SHIP: for a token, which isn't there when that stops.</param>
-    public static async Task<string?> QuestionAsync(
+    public static async Task<RightsQuestion?> QuestionAsync(
         HomePortDb db, SettingsStore store, Func<OidcConfig, OidcConfig> change, CancellationToken cancellationToken, bool whileFollowing = false)
     {
         var before = await OidcConfig.LoadAsync(store, cancellationToken);
@@ -40,17 +49,23 @@ internal static class OidcAdminRights
             return null;
         }
 
-        return Question(before, after, await db.Groups.AsNoTracking().ToListAsync(cancellationToken));
+        return Ask(before, after, await db.Groups.AsNoTracking().ToListAsync(cancellationToken));
     }
+
+    /// <summary>The words of <see cref="Ask"/>.</summary>
+    public static string? Question(OidcConfig before, OidcConfig after, IReadOnlyList<Group> groups) => Ask(before, after, groups)?.Text;
 
     /// <summary>
     /// Who gets admin rights under <paramref name="after"/>, when getting there from <paramref name="before"/> can give them to
     /// somebody new: for every provider that's on, any change to who is found, to their groups or to what those give, except
-    /// the few that can't raise anyone (<see cref="RaisesNobody"/>). Null when there's nothing to ask.
+    /// the few that can't raise anyone (<see cref="RaisesNobody"/>). Every mapping that stops waiting is named too, whatever it gives and
+    /// whether or not the provider is asked for its groups: sign-in goes by what it sends. Null when there's nothing to ask.
     /// </summary>
-    public static string? Question(OidcConfig before, OidcConfig after, IReadOnlyList<Group> groups)
+    public static RightsQuestion? Ask(OidcConfig before, OidcConfig after, IReadOnlyList<Group> groups)
     {
         var asked = new List<(string Provider, Rules Rules)>();
+        var letGo = new List<LetGoMapping>();
+        var unsaid = new List<LetGoMapping>();
         foreach (var (preset, provider) in after.UsableProviders())
         {
             var next = Rules.Of(preset, provider, after.Global, groups);
@@ -59,9 +74,19 @@ internal static class OidcAdminRights
             {
                 asked.Add((preset.DefaultName, next));
             }
+
+            var was = before.GetProvider(preset.Id);
+            foreach (var (group, level) in was.HeldGroups is { Count: > 0 } ? AllMappings(after, preset.Id, groups).Where(m => was.Holds(m.Group) && !provider.Holds(m.Group)) : [])
+            {
+                letGo.Add(new(preset.Id, group, level));
+                if (asked.Count == 0 || asked[^1].Rules != next || !next.Mapped.Contains((group, level)))
+                {
+                    unsaid.Add(letGo[^1]);
+                }
+            }
         }
 
-        if (asked.Count == 0)
+        if (asked.Count == 0 && letGo.Count == 0)
         {
             return null;
         }
@@ -92,8 +117,18 @@ internal static class OidcAdminRights
             parts.Add($"whoever has an Admin's or Co-Admin's user name or email at {Join(links, "or")} can sign in as them");
         }
 
-        var others = links.Count > 0 || mapped.Any(m => m.Updates) ? string.Empty : " People who already have an account keep their group.";
-        return $"With these settings, {Join(parts, "and")}.{others} Admins control all of HomePort and Co-Admins most of it: only confirm if you trust them with that.";
+        foreach (var level in unsaid.GroupBy(m => m.Level).OrderBy(g => g.Key))
+        {
+            parts.Add($"the mapping of {Join([.. level.Select(m => $"\"{m.Group}\"").Distinct(StringComparer.OrdinalIgnoreCase)], "and")} to {GroupLabels.Name(level.Key, groups)}, which waited for an Admin, counts from now on");
+        }
+
+        if (asked.Count == 0 && !letGo.Exists(m => Privileged(m.Level)))
+        {
+            return new($"With these settings, {Join(parts, "and")}. Only confirm if that's meant.", letGo);
+        }
+
+        var others = links.Count > 0 || unsaid.Count > 0 || mapped.Any(m => m.Updates) ? string.Empty : " People who already have an account keep their group.";
+        return new($"With these settings, {Join(parts, "and")}.{others} Admins control all of HomePort and Co-Admins most of it: only confirm if you trust them with that.", letGo);
     }
 
     /// <summary>
@@ -120,6 +155,13 @@ internal static class OidcAdminRights
     {
         var (address, tenant, client) = Target(preset, provider);
         return string.Join(' ', new[] { address, tenant, client }.Where(part => !string.IsNullOrEmpty(part)));
+    }
+
+    /// <summary>The address and tenant alone: what a mapping waits at (<see cref="OidcProviderSettings.HeldFor"/>), whatever the client is.</summary>
+    public static string AddressText(OidcPreset preset, OidcProviderSettings provider)
+    {
+        var (address, tenant, _) = Target(preset, provider);
+        return string.Join(' ', new[] { address, tenant }.Where(part => !string.IsNullOrEmpty(part)));
     }
 
     /// <summary>Whether both lead to the same address, tenant and client.</summary>
@@ -281,10 +323,11 @@ internal static class OidcAdminRights
 
     /// <summary>
     /// The groups <paramref name="stored"/> holds back that saving <paramref name="next"/> would let go: they were held for a SHIP
-    /// that <paramref name="next"/> doesn't point at. Only once an Admin said yes to the question, which names those that give rights.
+    /// that <paramref name="next"/> doesn't point at. Only once an Admin said yes to the question, and only those it named
+    /// (<see cref="RightsQuestion.LetGo"/>). Another client at the same address is still that SHIP.
     /// </summary>
     public static IReadOnlyList<string> LetGo(OidcPreset preset, OidcProviderSettings stored, OidcProviderSettings next) =>
-        stored is { HeldGroups: { Count: > 0 } held, HeldFor: { } from } && from != TargetText(preset, next) ? held : [];
+        stored is { HeldGroups: { Count: > 0 } held, HeldFor: { } from } && from != AddressText(preset, next) ? held : [];
 
     /// <summary>The names from <see cref="ForgetTrust"/> as a list in a sentence.</summary>
     public static string Listed(IReadOnlyList<string> off) => Join([.. off], "and");

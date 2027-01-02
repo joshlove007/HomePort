@@ -196,8 +196,12 @@ sends for the group at sign-in, which can also be the group's path in the direct
 later SHIP will say it. Until then, give people their level under Users, or take people from SHIP and choose the group
 there. It also stays held back when HomePort reads groups from another claim than `groups`.
 
-A held-back mapping belongs to the SHIP you connected. When you point the provider at another address or client, HomePort
-asks, with the groups' names, whether they may make people Admins there. They count only after you say yes.
+A held-back mapping belongs to the SHIP you connected. It stays with a new client at the same SHIP. When you
+point the provider at another address, HomePort names the groups and the level each gives, and asks whether they may count
+there. Only what it named counts after your yes. If the address was changed another way, the button next to the mapping asks.
+
+When HomePort is shown inside another page, **Connect SHIP** goes on in a tab of its own, because SHIP's approval has to be
+there.
 
 The approval holds for 2 minutes and works once. HomePort's server must be able to open SHIP's address. When SHIP's
 answer names another SHIP, or SHIP says the approval was used before, HomePort saves nothing and raises a security alert.

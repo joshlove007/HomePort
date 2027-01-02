@@ -420,21 +420,13 @@ else if (_provider is not null)
             _provider.TenantId = _provider.TenantId.Trim();
             _provider.DiscoveryUrl = _provider.DiscoveryUrl.Trim();
 
-            IReadOnlyList<string> waiting = [];
-            OidcConfig After(OidcConfig now)
-            {
-                var stored = now.GetProvider(_preset!.Id);
-                waiting = OidcAdminRights.LetGo(_preset, stored, _provider);
-                return now.With(_preset.Id, OidcAdminRights.AsSaved(_preset, stored, _provider));
-            }
-
-            var question = _isAdmin ? await OidcAdminRights.QuestionAsync(Scopes, After, CancellationToken.None) : null;
-            if (question is not null && !await UserConfirmDialog.AskAsync(Dialogs, new("Give admin rights?", question, "Confirm")))
+            var question = _isAdmin ? await OidcAdminRights.QuestionAsync(Scopes, now => now.With(_preset!.Id, OidcAdminRights.AsSaved(_preset, now.GetProvider(_preset.Id), _provider)), CancellationToken.None) : null;
+            if (question is not null && !await UserConfirmDialog.AskAsync(Dialogs, new("Give admin rights?", question.Text, "Confirm")))
             {
                 return;
             }
 
-            if (await ConfirmBox.RunAsync(Dialogs, confirmation => OidcAdminActions.SaveProviderAsync(Scopes, _caller, _preset!.Id, _provider, _secret, confirmation, CancellationToken.None, off => _forgotten = off, _loaded, question is null ? null : waiting)) is { } refused)
+            if (await ConfirmBox.RunAsync(Dialogs, confirmation => OidcAdminActions.SaveProviderAsync(Scopes, _caller, _preset!.Id, _provider, _secret, confirmation, CancellationToken.None, off => _forgotten = off, _loaded, question?.LetGo)) is { } refused)
             {
                 Snackbar.Add(refused, Severity.Error);
                 if (refused != OidcAdminActions.AdminOnly)

@@ -119,6 +119,9 @@ internal sealed class DockPairing(TimeProvider time)
         }
     }
 
+    /// <summary>Whether there is such a pairing at all, whoever's it is: after a restart there's none.</summary>
+    public bool Knows(string? state) => state is { Length: > 0 and <= 100 } && _pending.ContainsKey(Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(state))));
+
     /// <summary>
     /// The app's answer is here, and what has to come before docking may take a while: from now on only <see cref="KeptFor"/>
     /// counts. False when it came too late.
