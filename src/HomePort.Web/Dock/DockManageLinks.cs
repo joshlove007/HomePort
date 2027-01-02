@@ -16,11 +16,11 @@ public sealed record DockManageLink(string TabName, ShipLink Link);
 internal static class DockManageLinks
 {
     /// <summary>
-    /// One link for each docked app that has the page <paramref name="page"/> picks, from the manifest an Admin agreed to,
+    /// One link for each docked app that has the page <paramref name="page"/> picks (from its links and its origin), from the manifest an Admin agreed to,
     /// for a tab <paramref name="caller"/> can open. While HomePort follows SHIP it knows who SHIP's admins are, and nobody
     /// else gets SHIP's.
     /// </summary>
-    public static async Task<IReadOnlyList<DockManageLink>> FindAsync(IServiceProvider services, CurrentUser caller, Func<DockManifest, string?> page, string? back, CancellationToken cancellationToken)
+    public static async Task<IReadOnlyList<DockManageLink>> FindAsync(IServiceProvider services, CurrentUser caller, Func<DockManage, string, string?> page, string? back, CancellationToken cancellationToken)
     {
         if (!caller.Meets(GroupLevels.CoAdmin))
         {
@@ -42,7 +42,7 @@ internal static class DockManageLinks
         {
             var app = apps[tab.Id];
             if (!DockApps.Applies(tab, app) || DockManifest.FromSnapshot(app.Manifest, app.Origin) is not { } manifest ||
-                DockRules.Path(page(manifest), app.Origin) is not { } path || await DockGate.CurrentAsync(services, app, cancellationToken) is not null ||
+                DockRules.Path(page(DockHeldLinks.Shown(app, manifest), app.Origin), app.Origin) is not { } path || await DockGate.CurrentAsync(services, app, cancellationToken) is not null ||
                 (app.Origin == followed && !(await services.GetRequiredService<ShipRoles>().AccessAsync(db, caller.Id, cancellationToken)).SeesButtons))
             {
                 continue;
