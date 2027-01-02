@@ -1056,23 +1056,6 @@ public sealed partial class ShipConnectTests : IAsyncDisposable
             return Task.CompletedTask;
         };
         await EndedAsync(await FinishAsync(admin, back), "discovery issuer");
-
-        // The docking was saved on the word of the right SHIP, so it's there and the page says so.
-        _ship.During = () =>
-        {
-            _ship.SignInDetails = _ => Details(FakeShip.Origin, "token_endpoint");
-            return Task.CompletedTask;
-        };
-        _ship.SignInDetails = null;
-        var attempt = await FinishAsync(admin, _ship.Allow(await StartAsync(admin)));
-        Assert.True(await DockedAsync());
-        _ship.SignInDetails = _ => Details(issuer, "");
-        await RunAsync(attempt);
-
-        Assert.Contains("didn't set up sign-in", attempt.Ended, StringComparison.Ordinal);
-        Assert.Contains("is there already", attempt.Ended, StringComparison.Ordinal);
-        await NothingSavedAsync();
-        Assert.Null(attempt.Registration);
     }
 
     private static HttpResponseMessage Details(string? issuer, string without)

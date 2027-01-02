@@ -287,10 +287,11 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         await ScanAsync();
 
         await AuditAsync(HomePort.Web.Connect.ShipConnect.OtherShipAction, "Asked https://ship.example.test, and the answer names \"https://evil.example.test\"", admin);
+        await AuditAsync(HomePort.Web.Connect.ShipConnect.OtherIssuerAction, "https://ship.example.test: its sign-in details named it first, and then another address or none", admin);
         await AuditAsync(HomePort.Web.Connect.ShipConnect.ReusedAction, "https://ship.example.test: already_used", admin);
 
         var raised = await ScanAsync();
-        Assert.Equal(["Another SHIP answered", "SHIP's approval was used twice"], raised.Select(a => a.Title));
+        Assert.Equal(["Another SHIP answered", "Another SHIP answered", "SHIP's approval was used twice"], raised.Select(a => a.Title));
         // What the other side wrote stays in the audit log.
         Assert.All(raised, a => Assert.DoesNotContain("evil", a.Text, StringComparison.Ordinal));
     }

@@ -9,6 +9,7 @@ using HomePort.Web.Auth.ShipDirectory;
 using HomePort.Web.Components.Admin;
 using HomePort.Web.Components.Portal;
 using HomePort.Web.Dock;
+using HomePort.Web.Gate.Proxy;
 using HomePort.Web.Hosting;
 using HomePort.Web.Icons;
 using HomePort.Web.Tabs;
@@ -75,6 +76,12 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
     /// <summary>SHIP says the code was used before (it raises a security alert).</summary>
     public const string ReusedAction = "oidc.connect-reused";
     public const string MismatchAction = "oidc.connect-mismatch";
+
+    /// <summary>
+    /// SHIP's sign-in details named SHIP after the exchange, and then another address or none (it raises the same security
+    /// alert as <see cref="OtherShipAction"/>).
+    /// </summary>
+    public const string OtherIssuerAction = "oidc.connect-other-issuer";
     public const string ExpiredAction = "oidc.connect-expired";
 
     /// <summary>SHIP's id in its Dock manifest.</summary>
@@ -727,18 +734,27 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
         /// </summary>
         Mismatch,
 
+        /// <summary>
+        /// The discovery document names another issuer now, or none, after it named the right one. The docking was kept on that
+        /// word, and stays as a plain pairing.
+        /// </summary>
+        OtherIssuer,
+
         /// <summary>Somebody used the code before (§7).</summary>
         AlreadyUsed,
     }
 
     private async Task EndUnsafeAsync(ShipConnectAttempt attempt, UnsafeAnswer answer, string? detail)
     {
+        var docked = attempt[ConnectPart.Docking].State == ConnectState.Done;
         var (action, audit, text) = answer switch
         {
             UnsafeAnswer.OtherShip => (OtherShipAction, $"Asked {attempt.Ship}, and the answer names {detail}. Nothing was sent or saved",
                 "The answer came from another SHIP. HomePort sent it nothing and saved nothing. Check the address, then start again."),
             UnsafeAnswer.Mismatch => (MismatchAction, $"{attempt.Ship}: {detail}. Nothing was connected",
-                (detail == ShipExchange.Unreadable ? "HomePort couldn't read all of SHIP's answer, so it" : "SHIP's answer didn't match what HomePort asked for, so HomePort") + $" {(Added() ? "didn't set up sign-in" : "connected nothing")}. {Kept()}Check SHIP's address and its settings, then start again."),
+                (detail == ShipExchange.Unreadable ? "HomePort couldn't read all of SHIP's answer, so it" : "SHIP's answer didn't match what HomePort asked for, so HomePort") + $" connected nothing. {Kept()}Check SHIP's address and its settings, then start again."),
+            UnsafeAnswer.OtherIssuer => (OtherIssuerAction, $"{attempt.Ship}: its sign-in details named it first, and then another address or none. Sign-in wasn't set up{(docked ? $", and the tab {attempt.TabName} stays docked" : null)}",
+                $"SHIP's sign-in details name another address now, or none, so HomePort threw the secret away and didn't set up sign-in. {KeptDocked()}Check SHIP's address and its settings, then start again."),
             _ => (ReusedAction, $"{attempt.Ship}: {detail}. Nothing was connected",
                 "SHIP says this approval was used before, so somebody else may have had it. SHIP ended the secret it gave, and HomePort connected nothing. " +
                 $"{Kept()}Check the audit log in both apps, then start again."),
@@ -748,14 +764,60 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
             attempt[ConnectPart.SignIn] = new(ConnectState.Problem);
         }
 
+        if (answer == UnsafeAnswer.OtherIssuer)
+        {
+            attempt.RemovableTab = attempt.AddedTab;
+        }
+
         // Over first: what comes after may fail, and then nobody may go on with it.
         await EndAsync(attempt, text);
         await AuditAsync(attempt, action, audit);
 
-        // Only after SHIP's sign-in details named the right SHIP once, and weren't complete.
-        bool Added() => !attempt.WasDocked && attempt[ConnectPart.Docking].State == ConnectState.Done;
-        string? Kept() => attempt.WasDocked ? "The SHIP tab you had before stays. " : Added() ? $"The tab “{attempt.TabName}” is there already: remove it under Tabs if that isn't your SHIP. " : null;
+        string? Kept() => attempt.WasDocked ? "The SHIP tab you had before stays. " : null;
+        string? KeptDocked() => !docked ? null
+            : attempt.AddedTab is not null ? $"The tab “{attempt.TabName}” was added before that. HomePort kept it, as an ordinary docked app: remove it if that isn't your SHIP. "
+            : $"The tab “{attempt.TabName}”, which you had already, stays docked: look at it under Tabs if that isn't your SHIP. ";
     }
+    /// <summary>Whether the page offers <see cref="RemoveTabAsync"/>: only while the tab is exactly as this attempt saved it.</summary>
+    public async Task<bool> CanRemoveTabAsync(ShipConnectAttempt attempt)
+    {
+        if (attempt.RemovableTab is not { } tab)
+        {
+            return false;
+        }
+
+        await using var scope = scopes.CreateAsyncScope();
+        return await IsAsAddedAsync(scope.ServiceProvider, tab);
+    }
+
+    private static async Task<bool> IsAsAddedAsync(IServiceProvider services, (int Id, string Version) tab) =>
+        await DockConnect.VersionAsync(services.GetRequiredService<HomePortDb>(), services.GetRequiredService<SettingsStore>(), tab.Id, CancellationToken.None) == tab.Version;
+
+    /// <summary>Removes the tab this attempt added, as <b>Delete</b> under Tabs does, and no other.</summary>
+    public async Task<AdminError?> RemoveTabAsync(CurrentUser caller, string attemptId)
+    {
+        if (attempts.Find(attemptId, caller) is not { RemovableTab: { } tab } attempt)
+        {
+            return TabChanged;
+        }
+
+        var error = await AdminPage.RunAsCallerAsync(scopes, caller, time, async (services, current) =>
+            current.GroupId != GroupLevels.Admin ? AdminsOnly
+            : !await IsAsAddedAsync(services, tab) ? TabChanged
+            : await TabsAdmin.DeleteForPageAsync(services, current, time, tab.Id));
+        if (error is null)
+        {
+            attempt.RemovedTab();
+            await using var scope = scopes.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<GateConfig>().ReloadAsync(CancellationToken.None);
+        }
+
+        return error;
+    }
+
+    private static readonly AdminError AdminsOnly = new(StatusCodes.Status403Forbidden, OidcAdminActions.NotAllowed);
+    private static readonly AdminError TabChanged = new(StatusCodes.Status409Conflict, "This tab was changed or removed meanwhile, so nothing was removed here. Look at it under Tabs.");
+
     /// <summary>The exchange, as often as the contract allows (§7), and saving what came of it.</summary>
     private async Task SignInAsync(ShipConnectAttempt attempt)
     {
@@ -975,7 +1037,7 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
         }
         catch (OidcOtherIssuerException)
         {
-            await EndUnsafeAsync(attempt, UnsafeAnswer.Mismatch, "discovery issuer");
+            await EndUnsafeAsync(attempt, attempt.Outcome == ConnectOutcome.Granted ? UnsafeAnswer.OtherIssuer : UnsafeAnswer.Mismatch, "discovery issuer");
             return;
         }
         catch (OidcConfigurationException)
@@ -1213,6 +1275,7 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
             return;
         }
 
+        attempt.AddedTab = outcome is { TabId: { } tab, Added: { } version } ? (tab, version) : null;
         attempt[ConnectPart.Docking] = outcome.Succeeded ? new(ConnectState.Done, outcome.Message)
             : new(ConnectState.Problem, outcome.Message, outcome.CanRetry ? ConnectNext.TryAgain : ConnectNext.NewAllow);
     }

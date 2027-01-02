@@ -54,6 +54,7 @@ internal static partial class ActivityText
         ["oidc.connect-other-ship"] = "got an answer from another SHIP, and refused it",
         ["oidc.connect-done"] = "connected SHIP",
         ["oidc.connect-refused"] = "couldn't connect SHIP",
+        ["oidc.connect-other-issuer"] = "found another SHIP's sign-in details, and didn't set up sign-in",
         ["oidc.connect-reused"] = "was told by SHIP that an approval was used twice",
         ["oidc.connect-mismatch"] = "got an answer from SHIP that didn't match",
         ["oidc.connect-expired"] = "was too late with SHIP's approval",

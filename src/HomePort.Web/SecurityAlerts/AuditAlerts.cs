@@ -312,6 +312,13 @@ internal static partial class AuditAlerts
                     entry.Time, "protection-off:connect-other-ship:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username)
                 { Always = true });
                 break;
+            case Connect.ShipConnect.OtherIssuerAction:
+                scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "Another SHIP answered",
+                    $"{By(entry)} was connecting SHIP. SHIP's sign-in details named the SHIP that HomePort asked at first, and then another address or none. HomePort threw the secret away and didn't set up sign-in. " +
+                    "Somebody may have changed SHIP or its address: check both apps' audit logs, and the SHIP tab under Admin > Tabs.",
+                    entry.Time, "protection-off:connect-other-issuer:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username)
+                { Always = true });
+                break;
             case Connect.ShipConnect.ReusedAction:
                 scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "SHIP's approval was used twice",
                     $"{By(entry)} was connecting SHIP, and SHIP says the one-time approval was used before. Somebody else may have had it, so SHIP ended the secret it gave. " +

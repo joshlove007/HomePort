@@ -215,6 +215,9 @@ also raise a security alert. An answer HomePort can't read in full counts as one
 or an answer that got lost, docking goes on. If HomePort itself fails while it saves sign-in, **Try again** repeats only
 that, and nobody has to allow anything again. If it lost SHIP's answer, that counts as an answer that got lost. When SHIP's
 sign-in details aren't complete, the page says what's missing, docking goes on, and **Try again** reads only them again.
+If they name another address by then, or none, HomePort throws the secret away, doesn't set up sign-in, and raises a
+security alert. The SHIP tab stays as an ordinary docked app. When this attempt added it, and nobody changed it since,
+**Remove this tab** on the page deletes it, as **Delete** under Tabs does.
 
 Connecting again repairs a SHIP sign-in whose secret is missing or refused. For the same SHIP and the same client, the group
 mappings you had count again as they did before, and the page names each one that gives Admin or Co-Admin, with the people in
