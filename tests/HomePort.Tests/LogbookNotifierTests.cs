@@ -189,13 +189,6 @@ public sealed class LogbookNotifierTests : IClassFixture<SecurityAlertsFixture>
     [Fact]
     public void Shown_data_masks_secrets_value_by_value()
     {
-        // A name with characters that could disguise it isn't shown; an ordinary one and the fixed words are.
-        var weakened = LogbookPage.Data(Encoding.UTF8.GetBytes(
-            "{\"data\":{\"setting\":\"confirm-its-you\",\"by\":\"al\\u202Eex\",\"before\":\"second-step\",\"after\":\"password-only\"}}"));
-        Assert.Contains($"\"by\": \"{LogbookText.Unusual}\"", weakened, StringComparison.Ordinal);
-        Assert.Contains("\"setting\": \"confirm-its-you\"", weakened, StringComparison.Ordinal);
-        Assert.Contains("\"after\": \"password-only\"", weakened, StringComparison.Ordinal);
-
         var shown = LogbookPage.Data("""{"data":{"password":{"was":"household-password"},"note":"token=abc123","url":"/r?to%6ben=hunter22","app":"a+b","Abcdef0123456789Abcdef0123456789":1}}"""u8.ToArray());
 
         Assert.DoesNotContain("hunter22", shown, StringComparison.Ordinal);
@@ -203,6 +196,28 @@ public sealed class LogbookNotifierTests : IClassFixture<SecurityAlertsFixture>
         Assert.DoesNotContain("household-password", shown, StringComparison.Ordinal);
         Assert.DoesNotContain("abc123", shown, StringComparison.Ordinal);
         Assert.Contains("a+b", shown, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Shown_data_hides_disguised_names_and_untrusted_text_and_escapes_the_rest()
+    {
+        static string Show(string type, string data) => LogbookPage.Data(Encoding.UTF8.GetBytes($$"""{"type":"{{type}}","data":{{data}}}"""));
+
+        var weakened = Show(LogbookEvent.WeakenedType, """{"setting":"confirm-its-you","by":"al\u202Eex","before":"second-step","after":"password-only"}""");
+        Assert.Contains($"\"by\": \"{LogbookText.Unusual}\"", weakened, StringComparison.Ordinal);
+        Assert.Contains("\"setting\": \"confirm-its-you\"", weakened, StringComparison.Ordinal);
+        Assert.Contains("\"after\": \"password-only\"", weakened, StringComparison.Ordinal);
+        Assert.Contains("\"by\": \"alex\"", Show(LogbookEvent.WeakenedType, """{"by":"alex"}"""), StringComparison.Ordinal);
+
+        // Stored before HomePort checked the type.
+        Assert.Contains("\"by\": 7", Show(LogbookEvent.WeakenedType, """{"by":7}"""), StringComparison.Ordinal);
+
+        // In a type HomePort doesn't know, any string may hold a line break: it's shown, escaped (§9).
+        var unknown = Show("io.rigging.test.unknown.v1", """{"by":"al\u202Eex","note":" one\ntwo\tthree","tag":"\uDB40\uDC01","c":{"untrusted":"a\nb"}}""");
+        Assert.Contains("""al\u202Eex""", unknown, StringComparison.Ordinal);
+        Assert.Contains("""" one\ntwo\tthree"""", unknown, StringComparison.Ordinal);
+        Assert.Contains("""\uDB40\uDC01""", unknown, StringComparison.Ordinal);
+        Assert.Contains($"\"untrusted\": \"{LogbookText.Unusual}\"", unknown, StringComparison.Ordinal);
     }
 
     // One look that queues, and one after delivery that settles. Returns what the first queued.

@@ -213,14 +213,27 @@ else
     /// <summary>The data as JSON text, secrets masked and cut for display.</summary>
     internal static string Data(byte[] body)
     {
-        var data = System.Text.Json.Nodes.JsonNode.Parse(body)!["data"];
-        var text = Masked(data)?.ToJsonString(ShownJson) ?? "null";
+        var root = System.Text.Json.Nodes.JsonNode.Parse(body)!;
+        var data = root["data"];
+        // The one name in a type HomePort knows (§8.3). In other types it can't tell which strings are names. An entry from
+        // before HomePort knew the type may hold anything there.
+        if (root["type"]?.GetValue<string>() == LogbookEvent.WeakenedType && data?["by"] is System.Text.Json.Nodes.JsonValue by &&
+            by.GetValueKind() == JsonValueKind.String && !LogbookText.IsPlain(by.GetValue<string>()))
+        {
+            data["by"] = LogbookText.Unusual;
+        }
+
+        var text = LogbookText.EscapeFormat(Masked(data)?.ToJsonString(ShownJson) ?? "null");
         return text.Length > ShownData ? text[..ShownData] + "\n…" : text;
     }
 
     // Each value on its own, before escaping can hide a secret from the patterns; a secret's name masks all of its value.
     private static System.Text.Json.Nodes.JsonNode? Masked(System.Text.Json.Nodes.JsonNode? node) => node switch
     {
+        // Untrusted text with characters that could disguise it isn't shown (§2.5).
+        System.Text.Json.Nodes.JsonObject { Count: 1 } wrapper when wrapper["untrusted"] is System.Text.Json.Nodes.JsonValue text &&
+            text.GetValueKind() == JsonValueKind.String && !LogbookText.IsPlain(text.GetValue<string>()) =>
+            new System.Text.Json.Nodes.JsonObject { ["untrusted"] = LogbookText.Unusual },
         System.Text.Json.Nodes.JsonObject members => new System.Text.Json.Nodes.JsonObject(members.Select((member, index) => KeyValuePair.Create(
             // A name can be a secret itself. Names are letters and digits, so a numbered mask can't collide with one.
             AuditRedaction.LooksSecret(member.Key) ? AuditRedaction.Mask + index : member.Key,
@@ -230,10 +243,8 @@ else
         _ => node?.DeepClone(),
     };
 
-    // Names and untrusted text with characters that could disguise them aren't shown (§2.5). Masked whole when only its
-    // percent-decoded form shows the secret.
+    // Masked whole when only its percent-decoded form shows the secret.
     private static string Shown(string value) =>
-        !LogbookText.IsPlain(value) ? LogbookText.Unusual :
         Uri.UnescapeDataString(value) is var decoded && decoded != value && AuditRedaction.LooksSecret(decoded)
             ? AuditRedaction.Mask
             : AuditRedaction.Redact(value);

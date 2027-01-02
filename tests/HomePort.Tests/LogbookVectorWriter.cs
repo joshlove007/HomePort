@@ -215,7 +215,7 @@ public sealed class LogbookVectorWriter
             Invalid(About(subject), "logbook");
         }
 
-        Case("strict-security-weakened-words", "Fixed words: letters joined by single hyphens, 64 at most. A name of 1 to 64 code points.", ["rigging-a"]);
+        Case("strict-security-weakened-words", "Fixed words: strings of letters joined by single hyphens, 64 at most. by is a plain string of 1 to 64 code points, never untrusted text.", ["rigging-a"]);
         foreach (var word in new[] { "", new string('a', 65), "proxy2", "a.b", "a b", "Any", "-any", "any-", "a--b", "any\n" })
         {
             Invalid(Event(Change(after: word)), "logbook");
@@ -223,6 +223,12 @@ public sealed class LogbookVectorWriter
 
         Invalid(Event(Change(setting: "192.0.2.1")), "logbook");
         Invalid(Event(Change(before: "192.0.2.1")), "logbook");
+        foreach (var value in new[] { "1", "true", "{\"untrusted\":\"any\"}" })
+        {
+            Invalid(Event(Change()).Replace("\"after\":\"any\"", "\"after\":" + value, StringComparison.Ordinal), "logbook");
+        }
+
+        Invalid(Event(Change()).Replace("\"by\":\"alex\"", "\"by\":{\"untrusted\":\"alex\"}", StringComparison.Ordinal), "logbook");
         Invalid(Event(Change(by: string.Empty)), "logbook");
         Invalid(Event(Change(by: new string('n', 65))), "logbook");
     }
