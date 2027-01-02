@@ -89,6 +89,9 @@ class FakeSurface extends FakePane {
   // In a window that isn't open.
   shut = false;
 
+  // What HomePort shows in its place until it's drawn.
+  waitsFor = '';
+
   closest(selector) {
     return selector === 'dialog:not([open])' && this.shut ? {} : null;
   }
@@ -96,6 +99,9 @@ class FakeSurface extends FakePane {
   querySelector(selector) {
     if (selector === '[data-dock-said]') {
       return this.said;
+    }
+    if (this.waitsFor && (selector === '.hp-dock-waiting p' || selector === '.hp-dock-meanwhile')) {
+      return { textContent: this.waitsFor };
     }
     return selector === 'iframe.hp-dock-surface-frame' ? this.frame : null;
   }
@@ -142,6 +148,8 @@ const pageWith = ({ accent = '', stored = new Map(), answers = {} }, ...panes) =
     const target = Object.assign(new FakeElement(), { closest: () => pane });
     observers.at(-1)([{ target }, { target }]);
   };
+  // The page draws its tabs and cards.
+  const appear = () => observers.at(-2)([{ type: 'childList', addedNodes: [{}] }]);
   const localStorage = { getItem: key => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value), removeItem: key => stored.delete(key) };
   const context = vm.createContext({
     window, document, localStorage, CustomEvent, Event, EventTarget, TextEncoder, URL, performance, crypto, getComputedStyle, fetch, Element: FakeElement,
@@ -172,7 +180,7 @@ const pageWith = ({ accent = '', stored = new Map(), answers = {} }, ...panes) =
       callback();
     }
   });
-  return { tellSubject, waiting, runAfter, window, document, kept, events, dock, receive, load, runTimers, assigned, posts, of: kind => events.filter(e => e.kind === kind) };
+  return { tellSubject, appear, waiting, runAfter, window, document, kept, events, dock, receive, load, runTimers, assigned, posts, of: kind => events.filter(e => e.kind === kind) };
 };
 
 const hello = (extra = {}) => ({
@@ -1121,7 +1129,96 @@ test('a try that never loads anything counts as failed, and Try again starts ove
   assert.equal(surface.said.textContent, 'Trying again');
   host.load(surface);
   host.runAfter(4000);
-  same(host.waiting(), [10000]);
+  same(host.waiting(), [95000, 10000]);
+});
+
+test('a card whose connection hangs is told as soon as a silent one, and ends as soon, without breaking off what loads', () => {
+  const surface = new FakeSurface('account.security');
+  surface.frame.src = `${APP}/card`;
+  const host = page(surface);
+  const loads = countLoads(surface);
+  host.appear();
+
+  host.runAfter(1000);
+  host.runAfter(8000);
+  assert.equal(surface.said.textContent, 'Trying again');
+  assert.ok(surface.attributes.has('data-dock-trying'));
+  assert.equal(loads(), 0);
+  host.runAfter(60000);
+  host.runAfter(5000);
+  assert.equal(loads(), 1);
+  host.runAfter(8000);
+  host.runAfter(95000);
+  assert.equal(surface.said.textContent, 'No answer');
+  assert.ok(!surface.attributes.has('data-dock-trying'));
+  same(host.waiting(), []);
+  same(surface.said.writes, ['Trying again', 'No answer']);
+
+  // It loads after all.
+  host.receive(surfaceHello(), { source: surface.frame.contentWindow });
+  assert.equal(surface.dataset.state, 'ready');
+});
+
+test('a card that worked and then hangs ends as soon too', t => {
+  const surface = new FakeSurface('account.security');
+  const host = page(surface);
+  countLoads(surface);
+  const now = performance.now();
+  t.mock.method(performance, 'now', () => now);
+  host.receive(surfaceHello(), { source: surface.frame.contentWindow });
+  host.load(surface);
+  host.load(surface);
+  host.runAfter(4000);
+  assert.equal(surface.said.textContent, 'Trying again');
+  host.runAfter(5000);
+  host.runAfter(8000);
+  host.runAfter(95000);
+  assert.equal(surface.said.textContent, 'No answer');
+});
+
+test('a try that has only just begun when the time is up gets its chance', () => {
+  const surface = new FakeSurface('account.security');
+  surface.frame.src = `${APP}/card`;
+  const host = page(surface);
+  countLoads(surface);
+  host.appear();
+  host.load(surface);
+  host.runAfter(4000);
+  host.runAfter(5000);
+  host.runAfter(95000);
+  assert.equal(surface.said.textContent, 'Trying again');
+  host.runAfter(8000);
+  assert.equal(surface.said.textContent, 'No answer');
+});
+
+test('opening somebody while their card still loads starts the time over, not the load', () => {
+  const surface = new FakeSurface('admin.user');
+  surface.frame.src = `${APP}/card`;
+  const host = page(surface);
+  const loads = countLoads(surface);
+  host.appear();
+  host.runAfter(1000);
+  host.runAfter(8000);
+  host.tellSubject(surface, PERSON);
+  assert.equal(loads(), 0);
+  same(host.waiting(), [60000, 95000]);
+});
+
+test('what a card waits for is said once, until the card is there to read', () => {
+  const surface = new FakeSurface('account.security');
+  surface.waitsFor = 'Getting your password';
+  surface.frame.src = `${APP}/card`;
+  const host = page(surface);
+  const from = { source: surface.frame.contentWindow };
+  host.appear();
+  same(surface.said.writes, []);
+  host.runAfter(1000);
+  host.receive(surfaceHello(), from);
+  assert.equal(surface.said.textContent, 'Getting your password');
+  host.receive(resize(300), from);
+  host.runAfter(80);
+  assert.equal(surface.dataset.drawn, '');
+  same(surface.said.writes, ['Getting your password', '']);
 });
 
 test('a try waits while somebody types in HomePort, and an app that takes the focus gives it back', () => {

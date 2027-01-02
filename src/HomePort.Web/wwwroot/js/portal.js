@@ -501,6 +501,10 @@
     watches.set(pane, [setTimeout(() => {
       if (navigations.get(pane) === navigation && pane.dataset.state !== 'failed') {
         pane.dataset.state = 'loaded';
+        // Any other app gets its bar when no hello comes.
+        if (blockedStill(pane)) {
+          offerHint(pane);
+        }
       }
     }, Math.max(0, askGrace - (Date.now() - navigation.coverSince)))]);
   };

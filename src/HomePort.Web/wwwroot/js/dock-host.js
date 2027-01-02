@@ -54,6 +54,12 @@
   // must not be broken off), and the least time between two tries that the window's focus or the network brings on.
   const RETRY_WAITS = [5000, 10000, 20000, 40000];
   const NO_LOAD_MS = 60000;
+  // A card's connection that hangs is told like an app that says nothing: after this long that it isn't answering, and that
+  // it didn't once the tries of a silent one would be over. Only the words: the frame goes on loading, and still counts.
+  const SLOW_MS = 8000;
+  const ROUND_MS = 95000;
+  // When the page says what a card is waiting for (app.css, hp-dock-late).
+  const WAITING_MS = 1000;
   const RETRY_GAP_MS = 5000;
   // Somebody typing in HomePort: no try until they've stopped for this long, and what was typed this recently shows that a
   // frame took the focus and wasn't clicked into.
@@ -180,7 +186,14 @@
         // Try again had the focus: the card gets it once it's there to see.
         focusNext: false,
         noLoad: 0,
-        // Trying again: null, or { tries, timer, due, over, loading, at }.
+        // A card's frame that hasn't loaded anything yet, whether that's for longer than SLOW_MS, and the end of its tries.
+        slow: 0,
+        isSlow: false,
+        round: 0,
+        // Saying what a card is waiting for, once for each start.
+        waiting: 0,
+        saysWaiting: false,
+        // Trying again: null, or { tries, timer, due, over, loading, at, since, late }; late once ROUND_MS are over.
         retry: null,
         // Counts the times somebody gave the frame an address, so an answer about an earlier one is dropped.
         starts: 0,
@@ -317,6 +330,7 @@
     pane.dataset.drawn = '';
     expectRest(pane);
     const s = state(pane);
+    stopWaiting(pane);
     if (s.focusNext && (!document.activeElement || document.activeElement === document.body)) {
       frameOf(pane).focus({ preventScroll: true });
     }
@@ -430,7 +444,7 @@
           // A card that was loaded in advance and got no answer: now somebody wants it. One whose app no longer knows
           // HomePort says so already, and waits for Try again.
           if (pane.dataset.dockSubject && state(pane).retry && !isForgotten(pane)) {
-            askAgain(pane);
+            askAgain(pane, state(pane).noLoad !== 0);
           }
         }
       });
@@ -674,6 +688,7 @@
     pane.toggleAttribute('data-dock-trying', trying);
     if (isSurface(pane)) {
       pane.dataset.state = 'nohello';
+      state(pane).saysWaiting = false;
       const said = pane.querySelector('[data-dock-said]');
       const text = trying ? said?.dataset.trying : isForgotten(pane) ? said?.dataset.forgotten : said?.dataset.gaveUp;
       // Only a change is written, so a screen reader hears it once and not at every try.
@@ -686,7 +701,9 @@
   const forgetTries = pane => {
     const s = state(pane);
     clearTimeout(s.retry?.timer);
-    clearTimeout(s.noLoad);
+    clearTimeout(s.round);
+    s.round = 0;
+    stopLoad(s);
     s.retry = null;
     pane.removeAttribute('data-dock-trying');
   };
@@ -696,7 +713,8 @@
     // The button that had the focus goes, so the card that takes its place gets it.
     const focused = said?.parentElement.contains(document.activeElement);
     pane.dataset.state = 'ready';
-    if (said) {
+    // While HomePort's own words still stand there, they're still true.
+    if (said && !(state(pane).saysWaiting && isCovered(pane))) {
       said.textContent = '';
     }
     if (focused && pane.querySelector('.hp-dock-meanwhile')) {
@@ -711,6 +729,8 @@
   const giveUp = pane => {
     const { retry } = state(pane);
     clearTimeout(retry.timer);
+    clearTimeout(state(pane).round);
+    stopLoad(state(pane));
     Object.assign(retry, { over: true, due: false, loading: false });
     say(pane, false);
   };
@@ -718,8 +738,66 @@
   // Nothing loaded at all: browsers differ in whether their own error page counts as a load.
   const expectLoad = pane => {
     const s = state(pane);
-    clearTimeout(s.noLoad);
+    stopLoad(s);
     s.noLoad = setTimeout(() => noHello(pane), NO_LOAD_MS);
+    if (isSurface(pane)) {
+      s.slow = setTimeout(() => slow(pane), SLOW_MS);
+    }
+  };
+  const stopLoad = s => {
+    clearTimeout(s.noLoad);
+    clearTimeout(s.slow);
+    Object.assign(s, { noLoad: 0, slow: 0, isSlow: false });
+  };
+  const newRetry = loading => ({ tries: 0, timer: 0, due: false, over: false, loading, at: performance.now(), since: performance.now(), late: false });
+  const slow = pane => {
+    const s = state(pane);
+    s.isSlow = true;
+    if (!s.retry) {
+      s.retry = newRetry(true);
+      say(pane, true);
+    } else if (s.retry.late && !s.retry.over) {
+      giveUp(pane);
+    } else if (!s.round && !s.retry.over) {
+      // It worked before, and then stopped.
+      newRound(pane, Math.max(0, ROUND_MS - (performance.now() - s.retry.since)));
+    }
+  };
+  // An app that does load finishes its tries, also when that takes longer.
+  const newRound = (pane, wait = ROUND_MS) => {
+    const s = state(pane);
+    clearTimeout(s.round);
+    s.round = setTimeout(() => {
+      if (s.retry && !s.retry.over) {
+        s.retry.late = true;
+        if (s.isSlow) {
+          giveUp(pane);
+        }
+      }
+    }, wait);
+  };
+
+  // Screen readers hear what's written into the status line, not what the page came with.
+  const expectWaiting = pane => {
+    const s = state(pane);
+    clearTimeout(s.waiting);
+    s.saysWaiting = false;
+    s.waiting = setTimeout(() => {
+      const said = pane.querySelector('[data-dock-said]');
+      const text = pane.querySelector('.hp-dock-waiting p')?.textContent;
+      if (said && text && pane.dataset.state !== 'nohello' && isCovered(pane)) {
+        s.saysWaiting = true;
+        said.textContent = text;
+      }
+    }, WAITING_MS);
+  };
+  const stopWaiting = pane => {
+    const s = state(pane);
+    clearTimeout(s.waiting);
+    if (s.saysWaiting) {
+      s.saysWaiting = false;
+      pane.querySelector('[data-dock-said]').textContent = '';
+    }
   };
 
   // --- Whose keyboard it is: an app that puts the cursor in its own field takes it from whoever is typing in HomePort.
@@ -865,11 +943,11 @@
   const noHello = pane => {
     const s = state(pane);
     clearTimeout(s.noHello);
-    clearTimeout(s.noLoad);
+    stopLoad(s);
     forgetAsking(pane);
     s.welcomed = false;
     s.location = null;
-    s.retry ??= { tries: 0, timer: 0, due: false, over: false, loading: false, at: performance.now() };
+    s.retry ??= newRetry(false);
     const { retry } = s;
     retry.loading = false;
     if (retry.over || retry.tries >= RETRY_WAITS.length || !mayTry(pane)) {
@@ -904,6 +982,10 @@
     const src = frameOf(pane)?.getAttribute('src');
     if (src && src !== 'about:blank') {
       expectLoad(pane);
+      if (isSurface(pane)) {
+        newRound(pane);
+        expectWaiting(pane);
+      }
     }
   };
 
@@ -943,12 +1025,16 @@
     }
   };
 
-  // Somebody asks for it: the tries start over, the first one now.
-  const askAgain = pane => {
+  // Somebody asks for it: the tries start over, the first one now, or with what's still loading.
+  const askAgain = (pane, isLoading = false) => {
     const { retry } = state(pane);
-    Object.assign(retry, { tries: 0, over: false });
+    Object.assign(retry, { tries: 0, over: false, late: false });
+    newRound(pane);
     say(pane, true);
     // A click may have brought the window's focus back too, and that has just started a try.
+    if (isLoading) {
+      return;
+    }
     if (!retry.loading || performance.now() - retry.at > 1000) {
       tryNow(pane);
     }
@@ -974,7 +1060,7 @@
     s.loads += 1;
     s.hellos = 0;
     clearTimeout(s.noHello);
-    clearTimeout(s.noLoad);
+    stopLoad(s);
     const src = frame.getAttribute('src');
     // Every load ends the dimming (§8.2), also one without a hello, such as an error page. A box opened before its own
     // page's load loses it too, until the page's next true.
