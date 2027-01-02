@@ -76,6 +76,7 @@ internal static partial class AuditText
         ["user.create"] = "Added user",
         ["user.update"] = "Changed user",
         ["user.delete"] = "Deleted user",
+        [HomePort.Data.AdminEmailChanges.Action] = "Changed an Admin's or Co-Admin's email address",
         ["user.password-reset"] = "Reset password",
         ["user.2fa.on"] = "Turned on two-factor sign-in",
         ["user.2fa.off"] = "Turned off two-factor sign-in",

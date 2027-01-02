@@ -127,7 +127,7 @@ internal sealed partial class SecurityAlertWatcher(
                     else
                     {
                         // Too old to alert on, but the roles and the gate still follow it.
-                        AuditAlerts.Replay(scan, entry);
+                        await AuditAlerts.ReplayAsync(scan, entry, cancellationToken);
                     }
 
                     cursor = entry.Id;
@@ -138,7 +138,7 @@ internal sealed partial class SecurityAlertWatcher(
                 // While working through a backlog the state follows the entries as they happened: the fallbacks still
                 // alert at once (a flood of entries mustn't hold back a new admin), but only once caught up may the
                 // database as it is now take a role or the gate back, which the next batch may still be judged by.
-                scan.StateChanged |= CheckAdmins(state, admins, entries, now, caughtUp, Raise);
+                scan.StateChanged |= await CheckAdminsAsync(db, state, admins, entries, now, caughtUp, Raise, cancellationToken);
                 scan.StateChanged |= CheckGate(state, gateOn, entries, now, caughtUp, Raise);
                 scan.StateChanged |= CheckTls(state, tls, scan.TlsAlerted, now, Raise);
                 // Only once caught up: failures are counted by their own times, and the wall clock would drop the ones
@@ -155,6 +155,7 @@ internal sealed partial class SecurityAlertWatcher(
                 var clock = caughtUp || lastTime is not { } last || last > now ? now : last;
                 // Whatever this look got to: alerts already through the throttle must go out, or they'd be lost.
                 AuditAlerts.RaiseFailures(scan.FailureAlerts, clock, Raise);
+                AuditAlerts.RaiseEmailChanges(scan.EmailChanges, Raise);
                 // A summary is for an event that's still switched on.
                 raised.AddRange(throttle.Due(clock, now).Where(alert => alert.Always || settings.IsOn(alert.Event)));
                 raised = [.. raised.OrderByDescending(SecurityAlertSender.IsUrgent)];
@@ -341,13 +342,13 @@ internal sealed partial class SecurityAlertWatcher(
     /// before entries named it. Returns whether the set changed. Until <paramref name="caughtUp"/> it only adds (or
     /// raises) roles: one taken away since may still be what a later entry of the backlog is judged by.
     /// </summary>
-    private static bool CheckAdmins(
-        SecurityAlertState state, List<AdminRow> current, List<AuditEntry> entries, DateTime now, bool caughtUp, Action<SecurityAlert> raise)
+    private static async Task<bool> CheckAdminsAsync(
+        HomePortDb db, SecurityAlertState state, List<AdminRow> current, List<AuditEntry> entries, DateTime now, bool caughtUp, Action<SecurityAlert> raise, CancellationToken cancellationToken)
     {
         var added = current.Where(u => !state.Admins.TryGetValue(u.Id, out var before) || before > u.GroupId).ToList();
         foreach (var user in added)
         {
-            raise(AuditAlerts.NewAdmin(user.Id, user.Username, user.GroupId, ChangedBy(entries, user.Id), now));
+            raise(await AuditAlerts.NewAdminAsync(db, user.Id, user.Username, user.GroupId, ChangedBy(entries, user.Id), now, entry: null, cancellationToken));
         }
 
         if (!caughtUp)

@@ -45,18 +45,44 @@ internal sealed partial class MailOutbox(IServiceScopeFactory scopes, ILogger<Ma
         {
             try
             {
-                await using var scope = scopes.CreateAsyncScope();
-                await work(scope.ServiceProvider, stoppingToken);
+                await RunAsync(work, stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
                 return;
             }
-            catch (Exception exception)
-            {
-                // The type only: messages can carry addresses or server replies.
-                LogWorkFailed(logger, exception.GetType().Name);
-            }
+        }
+    }
+
+    private async Task RunAsync(Func<IServiceProvider, CancellationToken, Task> work, CancellationToken stoppingToken)
+    {
+        try
+        {
+            await using var scope = scopes.CreateAsyncScope();
+            await work(scope.ServiceProvider, stoppingToken);
+        }
+        catch (Exception exception) when (!stoppingToken.IsCancellationRequested || exception is not OperationCanceledException)
+        {
+            // The type only: messages can carry addresses or server replies.
+            LogWorkFailed(logger, exception.GetType().Name);
+        }
+    }
+
+    /// <summary>The mail server didn't answer in time: <see cref="SendQueuedAsync"/> doesn't wait for it again.</summary>
+    public bool ServerSilent { get; set; }
+
+    /// <summary>How many wait to be sent.</summary>
+    public int Queued => _queue.Reader.Count + _copies.Reader.Count;
+
+    /// <summary>
+    /// Sends what's queued now, for a command that ends before any background work runs. Stops at the first message that the
+    /// server doesn't answer, and then <see cref="ServerSilent"/> is set.
+    /// </summary>
+    public async Task SendQueuedAsync(CancellationToken cancellationToken)
+    {
+        while (!ServerSilent && (_queue.Reader.TryRead(out var work) || _copies.Reader.TryRead(out work)))
+        {
+            await RunAsync(work, cancellationToken);
         }
     }
 

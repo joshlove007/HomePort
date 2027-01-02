@@ -141,10 +141,12 @@ internal static partial class UserRules
     /// <summary>
     /// Every change of an account's email goes through here. Password reset links already sent went to the old address:
     /// they're deleted for good, so changing the address away and back can't bring one back. (The importer rotates the
-    /// security stamp of every account it rewrites, which ends them as well.)
+    /// security stamp of every account it rewrites, which ends them as well.) <paramref name="caller"/> is who changes it,
+    /// null for a sync: the save writes an entry of its own for an Admin's address (<see cref="AdminEmailChanges"/>).
     /// </summary>
-    public static async Task SetEmailAsync(HomePortDb db, User user, string? email, CancellationToken cancellationToken)
+    public static async Task SetEmailAsync(HomePortDb db, User user, string? email, CurrentUser? caller, CancellationToken cancellationToken)
     {
+        db.AccountsChangedBy = caller is null ? null : new(caller.Id, caller.Username);
         if (!string.Equals(email, user.Email, StringComparison.Ordinal) && user.Id > 0)
         {
             await db.AccountTokens.Where(t => t.UserId == user.Id && t.Purpose == AccountToken.ResetPurpose).ExecuteDeleteAsync(cancellationToken);
