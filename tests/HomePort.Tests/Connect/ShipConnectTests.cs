@@ -433,7 +433,7 @@ public sealed partial class ShipConnectTests : IAsyncDisposable
 
     public static TheoryData<int, string?> Spent => new()
     {
-        { 400, "invalid_grant" }, { 400, "already_used" }, { 409, "changed" }, { 400, "invalid_request" }, { 400, "unsupported_version" },
+        { 400, "invalid_grant" }, { 409, "changed" }, { 400, "invalid_request" }, { 400, "unsupported_version" },
         { 404, null }, { 500, null }, { 502, null }, { 503, null }, { 503, "something_else" }, { 429, null }, { 302, null }, { 204, null },
     };
 
@@ -454,7 +454,58 @@ public sealed partial class ShipConnectTests : IAsyncDisposable
         Assert.Single(_ship.Exchanges);
         Assert.Equal(ConnectState.Done, attempt[ConnectPart.Docking].State);
         await NothingSavedAsync();
-        Assert.Equal(error == "already_used", (await AuditAsync()).Any(a => a.Action == ShipConnect.ReusedAction));
+        Assert.DoesNotContain(await AuditAsync(), a => a.Action == ShipConnect.ReusedAction);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task An_approval_used_before_ends_docking_too(bool people)
+    {
+        var pairing = _app.App.Services.GetRequiredService<HomePort.Web.Dock.DockPairing>();
+        var admin = await SignInAsync();
+        var back = _ship.Allow(await StartAsync(admin, people: people));
+        var begun = new List<bool>();
+        // SHIP allowed docking already, and it waits for the final answer. The first one is no answer yet.
+        _ship.Instead = before =>
+        {
+            begun.Add(pairing.Knows(back["state"]) && !DockedAsync().GetAwaiter().GetResult());
+            return before == 0 ? FakeShip.Error(HttpStatusCode.ServiceUnavailable, "temporarily_unavailable", retryAfter: 1) : FakeShip.Error(HttpStatusCode.BadRequest, "already_used");
+        };
+
+        var attempt = await FinishAsync(admin, back);
+        Connect.Run(attempt);
+        await attempt.Work;
+
+        Assert.Equal([true, true], begun);
+        Assert.Contains("HomePort connected nothing", attempt.Ended, StringComparison.Ordinal);
+        Assert.DoesNotContain("tab you had before", attempt.Ended, StringComparison.Ordinal);
+        Assert.Equal(ConnectState.Problem, attempt[ConnectPart.SignIn].State);
+        Assert.Equal(2, _ship.Exchanges.Count);
+        Assert.Equal((false, false), (await DockedAsync(), pairing.Knows(back["state"])));
+        Assert.Equal(0, await _app.WithDbAsync(db => db.Tabs.CountAsync(t => t.Url!.StartsWith(FakeShip.Origin), Ct)));
+        await NothingSavedAsync();
+        Assert.Equal(admin.User.Id, Assert.Single(await AuditAsync(), a => a.Action == ShipConnect.ReusedAction).UserId);
+    }
+
+    [Fact]
+    public async Task An_approval_used_before_leaves_the_tab_that_was_docked()
+    {
+        var admin = await SignInAsync();
+        var alone = await Connect.StartAsync(admin.User, Current, new(FakeShip.Origin, true, true, CookiesAccepted: true, DockOnly: true), Confirmed.Passed, Ct);
+        await FinishAsync(admin, _ship.Allow(alone.Url!));
+        var tab = await _app.WithDbAsync(db => db.Tabs.AsNoTracking().SingleAsync(t => t.Url!.StartsWith(FakeShip.Origin), Ct));
+        // What it may do in HomePort too.
+        Task<string> DockAsync() => _app.WithDbAsync(async db => System.Text.Json.JsonSerializer.Serialize((await DockApps.LoadAsync(new SettingsStore(db, TimeProvider.System), Ct)).Apps));
+        var dock = await DockAsync();
+        _ship.Instead = _ => FakeShip.Error(HttpStatusCode.BadRequest, "already_used");
+
+        var attempt = await FinishAsync(admin, _ship.Allow(await StartAsync(admin)));
+
+        Assert.Contains("The SHIP tab you had before stays", attempt.Ended, StringComparison.Ordinal);
+        Assert.Equal(dock, await DockAsync());
+        Assert.Equal((tab.Id, tab.Name, tab.Url), await _app.WithDbAsync(db => db.Tabs.AsNoTracking().Where(t => t.Url!.StartsWith(FakeShip.Origin)).Select(t => new ValueTuple<int, string, string?>(t.Id, t.Name, t.Url)).SingleAsync(Ct)));
+        await NothingSavedAsync();
     }
 
     [Fact]
@@ -467,7 +518,49 @@ public sealed partial class ShipConnectTests : IAsyncDisposable
 
         Assert.Equal(ConnectNext.NewAllow, attempt[ConnectPart.SignIn].Next);
         Assert.Single(_ship.Exchanges);
+        // That's final too, so docking goes on.
+        Assert.True(await DockedAsync());
         await NothingSavedAsync();
+    }
+
+    [Fact]
+    public async Task A_restart_while_ship_is_asked_leaves_nothing_half_saved()
+    {
+        var admin = await SignInAsync();
+        var back = _ship.Allow(await StartAsync(admin));
+        var (asked, goOn) = (new TaskCompletionSource(), new TaskCompletionSource());
+        _ship.During = () =>
+        {
+            asked.SetResult();
+            return goOn.Task;
+        };
+        using var response = await ReturnAsync(admin, back);
+        var page = response.Headers.Location!;
+        await asked.Task.WaitAsync(TimeSpan.FromSeconds(60), Ct);
+        try
+        {
+            Assert.False(await DockedAsync());
+            Assert.Equal(0, await _app.WithDbAsync(db => db.Tabs.CountAsync(t => t.Url!.StartsWith(FakeShip.Origin), Ct)));
+            await NothingSavedAsync();
+
+            // The same data, and nothing of what the first one had in memory.
+            await using var restarted = _app.App.WithWebHostBuilder(_ => { });
+            using var browser = restarted.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, BaseAddress = Current });
+            using (await browser.GetAsync(new Uri($"/test/signin?user={admin.User.Id}", UriKind.Relative), Ct))
+            {
+            }
+
+            var html = WebUtility.HtmlDecode(await browser.GetStringAsync(page, Ct));
+            Assert.Contains("If HomePort restarted meanwhile, start again below", html, StringComparison.Ordinal);
+            Assert.Contains("Start again", html, StringComparison.Ordinal);
+            Assert.False(await DockedAsync());
+        }
+        finally
+        {
+            goOn.SetResult();
+        }
+
+        await Find(admin, response)!.Work.WaitAsync(TimeSpan.FromSeconds(60), Ct);
     }
 
     [Theory]
@@ -649,7 +742,7 @@ public sealed partial class ShipConnectTests : IAsyncDisposable
 
         var attempt = await FinishAsync(admin, back);
 
-        Assert.Contains("may have stopped working", attempt[ConnectPart.SignIn].Message, StringComparison.Ordinal);
+        Assert.Contains("may have stopped working", attempt.Ended ?? attempt[ConnectPart.SignIn].Message, StringComparison.Ordinal);
         Assert.Equal(FakeIdp.ClientSecret, await SecretAsync());
     }
 

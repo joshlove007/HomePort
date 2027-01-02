@@ -204,7 +204,8 @@ When HomePort is shown inside another page, **Connect SHIP** goes on in a tab of
 there.
 
 The approval holds for 2 minutes and works once. HomePort's server must be able to open SHIP's address. When SHIP's
-answer names another SHIP, or SHIP says the approval was used before, HomePort saves nothing and raises a security alert.
+answer names another SHIP, or SHIP says the approval was used before, HomePort connects nothing, docking included, and
+raises a security alert. Start again then. A SHIP tab you had before stays.
 If HomePort's public address changes in between, SHIP's admin has to allow it again. When signing in with SHIP works
 already, HomePort keeps it as it is, unless you ask for a new one. A new one means a new secret in SHIP, so the old one stops. If that goes wrong halfway, signing in with SHIP may
 stop until you connect again; the Local account keeps working.

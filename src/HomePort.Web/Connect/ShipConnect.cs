@@ -598,7 +598,8 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
             await SignInAsync(attempt);
         }
 
-        if (attempt.Ended is null && attempt[ConnectPart.Docking].State != ConnectState.Done)
+        // The tab is saved only once the exchange has its final answer, or when there's none to make (C29 §6): the code is gone then.
+        if (attempt.Ended is null && attempt.Code is null && attempt[ConnectPart.Docking].State != ConnectState.Done)
         {
             await DockAsync(attempt);
         }
@@ -785,11 +786,19 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
             return null;
         }
 
+        if (answer.Result == ExchangeResult.AlreadyUsed)
+        {
+            // Somebody else may have had the approval, so nothing of it counts any more, docking included (C29 §7).
+            await AuditAsync(attempt, ReusedAction, $"{attempt.Ship}: {answer.Word}. Nothing was connected");
+            attempt[ConnectPart.SignIn] = new(ConnectState.Problem);
+            await EndAsync(attempt, "SHIP says this approval was used before, so somebody else may have had it. SHIP ended the secret it gave, and HomePort connected nothing. " +
+                (attempt.WasDocked ? "The SHIP tab you had before stays. " : null) + "Check the audit log in both apps, then start again.");
+            return null;
+        }
+
         var (action, step) = answer.Result switch
         {
-            ExchangeResult.AlreadyUsed => (ReusedAction, new ConnectStep(ConnectState.Problem,
-                "SHIP says this approval was used before, so somebody else may have had it. SHIP ended the secret it gave. Connect again, and check the audit log in both apps." + attempt.OldSecret, ConnectNext.NewAllow)),
-            ExchangeResult.Mismatch => (MismatchAction, new(ConnectState.Problem, "SHIP's answer didn't match what HomePort asked for, so nothing was saved." + attempt.OldSecret, ConnectNext.NewAllow)),
+            ExchangeResult.Mismatch => (MismatchAction, new ConnectStep(ConnectState.Problem, "SHIP's answer didn't match what HomePort asked for, so nothing was saved." + attempt.OldSecret, ConnectNext.NewAllow)),
             ExchangeResult.Unfit => (RefusedAction, new(ConnectState.Problem, "The versions of SHIP and HomePort don't fit together. Update both, then connect again." + attempt.OldSecret, ConnectNext.NewAllow)),
             ExchangeResult.Refused => (RefusedAction, new(ConnectState.Problem, "SHIP's approval has expired or something changed there meanwhile. It needs Allow once more." + attempt.OldSecret, ConnectNext.NewAllow)),
             _ => (RefusedAction, new(ConnectState.Problem, "SHIP's answer got lost on the way, so it needs Allow once more." + attempt.OldSecret, ConnectNext.NewAllow)),

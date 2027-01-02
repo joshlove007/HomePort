@@ -25,7 +25,7 @@
     {
         @if (_attempt is not { } attempt)
         {
-            <MudAlert Severity="Severity.Warning">This is over, or was started by someone else or in another session. Start again below.</MudAlert>
+            <MudAlert Severity="Severity.Warning">This is over, or was started by someone else or in another session. If HomePort restarted meanwhile, start again below: it looks at what's there and only asks SHIP for what's missing.</MudAlert>
             <div class="hp-dock-actions mt-3">
                 <MudButton Variant="Variant.Filled" Color="Color.Primary" Href="@ShipConnect.PagePath">Start again</MudButton>
             </div>
@@ -35,7 +35,13 @@
             <p class="hp-dock-origin" data-hp-connect-ship>@attempt.Ship</p>
             @if (attempt.Ended is { } ended)
             {
-                <MudAlert Severity="Severity.Warning" role="status">@ended</MudAlert>
+                <MudAlert Severity="Severity.Warning" role="status">
+                    @if (attempt[ConnectPart.SignIn].State == ConnectState.Problem)
+                    {
+                        <strong class="d-block">Sign in with SHIP: @Word(attempt[ConnectPart.SignIn])</strong>
+                    }
+                    @ended
+                </MudAlert>
                 <div class="hp-dock-actions mt-3">
                     <MudButton Variant="Variant.Filled" Color="Color.Primary" Href="@StartAgainUrl(attempt)">Start again</MudButton>
                 </div>
