@@ -1596,7 +1596,8 @@ trailing slash aside) and query exactly: `SecurityAlertNetwork.SameServer`).
 
 - **Logbook alerts** (`Logbook/LogbookNotifier.cs`) from Rigging and SHIP go through the same delivery, with their own
   limits and switches ([section 9 of the contract](logbook-events.md)). Their state is on the entry, and
-  `/admin/logbook` lists them.
+  `/admin/logbook` lists them. "Rigging disconnected itself" isn't one of them: it comes from the audit entry
+  `logbook.source.disconnect`, written with the revocation, so no limit or switch holds it back.
 - **Watcher** (`SecurityAlertWatcher`, a hosted service): every 5 seconds it reads the audit entries after its cursor
   in order (`AuditAlerts` turns them into alerts, and follows `user.create`/`user.update`/`invite.redeem`/`user.delete`
   group changes, `gate.proxy` switches and `config.tls-weakened`, so a change undone before the next look still

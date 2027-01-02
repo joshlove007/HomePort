@@ -247,7 +247,8 @@ internal static partial class LogbookEndpoints
             return problem;
         }
 
-        return await ApiTokensAdmin.RevokeAsync(call!, call!.Via.TokenId!.Value, null, cancellationToken) is { } error
+        // Under the write lock, where the token is checked again: of two at once, the second is refused and notes nothing.
+        return await AdminWrite.RunAsync(call!.Db, () => ApiTokensAdmin.RevokeAsync(call, call.Via.TokenId!.Value, null, cancellationToken), cancellationToken) is { } error
             ? Problem(error.Status, error.Code ?? AdminProblem.CodeFor(error.Status), error.Message)
             : TypedResults.NoContent();
     }

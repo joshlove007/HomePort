@@ -470,7 +470,9 @@ DELETE /api/admin/v1/logbook/sources/me   (Bearer: the source's token)
 Checks: steps 2 to 4 of [section 3](#3-intake) (`401`, `429`, `403 auth.scope`), as problem+json like every other
 error. Then HomePort revokes the calling token, which ends its registration if it has one, exactly as an Admin
 revoking the token would ([6.3](#63-revocation-and-ending)), audits it, and answers `204`. It's idempotent in effect:
-once the token is revoked, a repeat gets `401` as any revoked token does. Only a `204` confirms the revocation: a
+once the token is revoked, a repeat gets `401` as any revoked token does. When an approved source's token revokes
+itself, HomePort also adds a `warning` of its own to the Logbook and sends its admins a security alert that the app
+disconnected itself, once, whether or not the sender's last event arrived. Only a `204` confirms the revocation: a
 `401` can also mean a refusal that is only for a while (section 1), so after a `401`, or any answer other than `204`,
 the sender tells its admin to check
 the token in HomePort and revoke it there if it's still live.
@@ -892,6 +894,9 @@ each side; that is the accepted cost.
   only produce records and notifications. The limits bound the noise, the silence warning catches the quiet, and
   revoking the source cuts it off at once.
 - **The token alone, or the key alone**, gives no accepted event and no rotation: both are needed.
+- **A stolen token** can revoke itself ([5.8](#58-revoking-its-own-token)), which disconnects the source. HomePort's
+  admins hear of it: that alert ignores the kind's alerts switch, the deduplication and the hourly limits, so it can't be
+  hidden behind other alerts. It can't be repeated to flood them either, since each one takes a source an Admin approved.
 - **`delivered`** lets a source stop HomePort's notifications for its own events. A compromised sender gains nothing
   by it that it couldn't get by not sending them at all, and the events still show in HomePort.
 - **`critical`** can't be buried: a sender's admin can't raise ordinary alerts until the limit or the deduplication

@@ -273,6 +273,76 @@ public sealed class LogbookIntakeTests : IClassFixture<HalfwayFixture>
         await db.ApiTokens.Where(t => t.Id == tokenId).ExecuteUpdateAsync(t => t.SetProperty(x => x.Revoked, DateTime.UtcNow), Cancel);
     });
 
+    [Fact]
+    public async Task A_source_that_revokes_its_own_token_is_noted_once()
+    {
+        using var sender = await PairAsync();
+
+        Assert.Equal(HttpStatusCode.NoContent, await sender.DisconnectAsync());
+        Assert.Equal(HttpStatusCode.Unauthorized, await sender.DisconnectAsync());
+
+        var note = await _factory.QueryAsync(db => db.LogbookEntries.SingleAsync(e => e.Source == sender.Source, Cancel));
+        Assert.Equal((LogbookSources.DisconnectedType, "warning", string.Empty, LogbookNotify.None), (note.Type, note.Severity, note.KeyId, note.Notify));
+        Assert.Contains("Rigging disconnected itself", Encoding.UTF8.GetString(note.Body), StringComparison.Ordinal);
+        Assert.Single(await DisconnectsAsync(sender));
+    }
+
+    [Fact]
+    public async Task Of_two_disconnects_at_once_only_one_is_noted()
+    {
+        using var sender = await PairAsync();
+        // The other one commits after this one's token was accepted and before it takes the write lock.
+        var other = HttpStatusCode.Unused;
+        _fixture.BeforeLock = async () =>
+        {
+            Task<HttpStatusCode> running;
+            // Not on this request's flow, so the other one is a request of its own.
+            using (ExecutionContext.SuppressFlow())
+            {
+                running = Task.Run(sender.DisconnectAsync, Cancel);
+            }
+
+            other = await running;
+        };
+
+        Assert.Equal(HttpStatusCode.Unauthorized, await sender.DisconnectAsync());
+
+        Assert.Equal(HttpStatusCode.NoContent, other);
+        Assert.Single(await DisconnectsAsync(sender));
+        Assert.Equal(1, await _factory.QueryAsync(db => db.LogbookEntries.CountAsync(e => e.Source == sender.Source, Cancel)));
+    }
+
+    [Theory]
+    [InlineData(LogbookSourceState.Pending)]
+    [InlineData(LogbookSourceState.Revoked)]
+    public async Task A_source_that_wasnt_connected_isnt_noted_when_its_token_goes(LogbookSourceState state)
+    {
+        using var sender = await PairAsync();
+        await _factory.UpdateAsync(db => db.LogbookSources.Where(s => s.Source == sender.Source).ExecuteUpdateAsync(s => s.SetProperty(x => x.State, state), Cancel));
+
+        Assert.Equal(HttpStatusCode.NoContent, await sender.DisconnectAsync());
+
+        Assert.Empty(await DisconnectsAsync(sender));
+        Assert.Equal(0, await _factory.QueryAsync(db => db.LogbookEntries.CountAsync(e => e.Source == sender.Source, Cancel)));
+    }
+
+    [Fact]
+    public async Task An_Admin_revoking_the_token_isnt_noted_as_the_source_disconnecting()
+    {
+        using var sender = await PairAsync();
+        var admin = await _factory.AddUserAsync("sam-" + Guid.NewGuid().ToString("N")[..8], GroupLevels.Admin);
+        var token = await _factory.QueryAsync(db => db.LogbookSources.Where(s => s.Source == sender.Source).Select(s => s.TokenId).SingleAsync(Cancel));
+        await using var scope = _factory.Services.CreateAsyncScope();
+
+        Assert.Null(await ApiTokensAdmin.RevokeAsync(Confirmed.Page(scope.ServiceProvider, admin), token!.Value, null, Cancel));
+
+        Assert.Equal(HttpStatusCode.Unauthorized, await sender.DisconnectAsync());
+        Assert.Empty(await DisconnectsAsync(sender));
+    }
+
+    private async Task<List<AuditEntry>> DisconnectsAsync(Sender sender) =>
+        [.. (await _factory.AuditAsync(LogbookSources.DisconnectedAction)).Where(a => a.Detail!.EndsWith($" '{sender.Source}'", StringComparison.Ordinal))];
+
     private async Task<Sender> PairAsync(bool approve = true, bool revokedMeanwhile = false)
     {
         var owner = await _factory.AddUserAsync("alex-" + Guid.NewGuid().ToString("N")[..8], GroupLevels.Admin);
@@ -313,6 +383,12 @@ public sealed class LogbookIntakeTests : IClassFixture<HalfwayFixture>
         public string KeyId => keyId;
 
         public ECDsa Key => key;
+
+        public async Task<HttpStatusCode> DisconnectAsync()
+        {
+            using var response = await client.DeleteAsync(new Uri("/api/admin/v1/logbook/sources/me", UriKind.Relative), Cancel);
+            return response.StatusCode;
+        }
 
         public void Use(ECDsa next) => (key, keyId) = (next, LogbookKeys.KeyId(next.ExportSubjectPublicKeyInfo()));
 
