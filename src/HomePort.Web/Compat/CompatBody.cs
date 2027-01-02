@@ -18,7 +18,6 @@ internal sealed class CompatBody
 
     private readonly bool _notFields;
 
-    // Fields that were there more than once; only the last one counts.
     private HashSet<string> _repeated = [];
 
     private bool _hasFiles;
@@ -96,9 +95,8 @@ internal sealed class CompatBody
     }
 
     /// <summary>
-    /// The same, and a body in the wrong form is refused (a 400): one that isn't fields (a list, say), has none of the route's own
-    /// <paramref name="fields"/>, has one of them in other capitals or more than once, or has files. An empty one is fine, and so are
-    /// other fields next to the route's own.
+    /// The same, and a body in the wrong form is refused (a 400): one that isn't plainly the route's own <paramref name="fields"/>. An
+    /// empty one is fine, and so are other fields next to the route's own.
     /// </summary>
     public static async Task<CompatBody> ReadFieldsAsync(HttpRequest request, params IReadOnlyCollection<string> fields)
     {
