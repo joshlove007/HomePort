@@ -178,7 +178,9 @@ public sealed class EverySettingsSectionTests : IDisposable
         // Whoever adds a setting about groups says here how it's looked at.
         var groups = Repairable().DistinctBy(s => s.Type).SelectMany(s => s.Type.GetProperties().Where(p => p.SetMethod?.IsPublic == true && p.Name.Contains("Group", StringComparison.Ordinal)).Select(p => $"{s.Type.Name}.{p.Name}"));
         Assert.Equal(
-            ["LdapSettings.Groups", "OidcProviderSettings.GroupClaim", "OidcProviderSettings.GroupMappings", "OidcProviderSettings.UpdateGroupsOnLogin",
+            ["LdapSettings.Groups", "OidcProviderSettings.GroupClaim", "OidcProviderSettings.GroupMappings",
+                // Lost, the provider is off, and turning it on asks (ShipConnectTests.Damaged).
+                "OidcProviderSettings.HeldGroups", "OidcProviderSettings.UpdateGroupsOnLogin",
                 "OidcSettings.DefaultGroupId", "OidcSettings.GroupClaim", "OidcSettings.GroupMappingMode", "OidcSettings.GroupMappings", "OidcSettings.UpdateGroupsOnLogin",
                 "SelfServiceSettings.RegistrationGroupId", "StepUpSettings.Groups"],
             groups.Order(StringComparer.Ordinal));

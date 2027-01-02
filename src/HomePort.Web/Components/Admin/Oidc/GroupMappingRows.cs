@@ -28,6 +28,9 @@ public sealed class GroupMappingRow
     internal string Key => IsUntouched ? LoadedSource! : Source.Trim();
 }
 
+/// <summary>A provider that uses the shared mappings, and those of them that wait for an Admin there.</summary>
+public sealed record HeldAtProvider(string Name, IReadOnlyCollection<string> Groups);
+
 /// <summary>
 /// The table editor's rows and the stored mappings (<see cref="OidcSettings.GroupMappings"/>, the JSON object Organizr and
 /// the config API use) turned into each other. Order is kept both ways, which matters for "use the first match". Only

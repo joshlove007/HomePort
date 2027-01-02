@@ -545,7 +545,8 @@ internal static partial class ShipSwitch
 
     /// <summary>Stops following SHIP. <paramref name="seen"/>: the accounts "Put back as before" listed, or null to keep everyone as they are.</summary>
     public static async Task<AdminError?> TurnOffAsync(
-        IServiceProvider services, CurrentUser caller, TimeProvider time, IReadOnlyList<ShipUndoRow>? seen, IReadOnlySet<int> ticks, string? code, CancellationToken cancellationToken)
+        IServiceProvider services, CurrentUser caller, TimeProvider time, IReadOnlyList<ShipUndoRow>? seen, IReadOnlySet<int> ticks, string? code, CancellationToken cancellationToken,
+        RightsQuestion? agreed = null)
     {
         if (caller.GroupId != GroupLevels.Admin || caller.IsScopedToken)
         {
@@ -565,6 +566,11 @@ internal static partial class ShipSwitch
         if (seen is not null && !(await UndoAsync(db, groups, ticks, now, by: null, cancellationToken)).SequenceEqual(seen))
         {
             return new(StatusCodes.Status409Conflict, LooksDifferent);
+        }
+
+        if (await OidcAdminRights.AfterFollowingAsync(db, store, cancellationToken) is { } rights && rights.Effect != agreed?.Effect)
+        {
+            return new(StatusCodes.Status409Conflict, OidcAdminActions.HeldChanged);
         }
 
         if (await new Confirmation(code).RequireAsync(AdminCall.ForPage(services, caller), ConfirmGroup.SignIn, "ship-off-code", cancellationToken) is { } refused)

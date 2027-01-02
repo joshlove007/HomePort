@@ -1,6 +1,7 @@
 using System.Globalization;
 using HomePort.Data;
 using HomePort.Web.Admin;
+using HomePort.Web.AdminApi;
 using HomePort.Web.Auth;
 using HomePort.Web.Components.Admin;
 using HomePort.Web.Gate.Proxy;
@@ -86,8 +87,9 @@ internal static class DockConnect
     /// Starts pairing (protocol §10.2): checks the tab as it would be saved, stores the pairing with a fresh
     /// <c>state</c>, and returns the app's approval page to open at the top level.
     /// </summary>
+    /// <param name="extra">Gets the <c>state</c> and says what else to ask for in the same start (<see cref="Connect.ShipConnect"/>).</param>
     public static async Task<(string? Url, string? Error)> StartAsync(IServiceProvider services, CurrentUser caller, Uri host, DockManifest manifest, DockRequest request,
-        Tab draft, Confirmation confirmation, CancellationToken cancellationToken)
+        Tab draft, Confirmation confirmation, CancellationToken cancellationToken, Func<string, IReadOnlyList<(string Name, string Value)>>? extra = null)
     {
         if (await AdminAsync(services, caller, cancellationToken) is not { } admin)
         {
@@ -150,10 +152,10 @@ internal static class DockConnect
 
         // Kept as the editor had it, for going back there (its address isn't always the page the app is shown at).
         copy.Url = draft.Url;
-        var state = services.GetRequiredService<DockPairing>().Start(admin, host, manifest, request, copy);
+        var state = services.GetRequiredService<DockPairing>().Start(admin, host, manifest, request, copy, connect: extra is not null);
         Audit(services, admin, "tab.dock.start", $"Started pairing tab {copy.Name} with {manifest.Origin}: {DockRules.Join(request.Capabilities)}");
         await db.SaveChangesAsync(cancellationToken);
-        return (DockPairing.PairingUrl(host, manifest, request, state), null);
+        return (DockPairing.PairingUrl(host, manifest, request, state, extra?.Invoke(state)), null);
     }
 
     /// <summary>
@@ -164,7 +166,7 @@ internal static class DockConnect
     /// (<see cref="DockOutcome.CanRetry"/>). One try at a time, which is limit enough: these don't count as address checks.
     /// </summary>
     public static async Task<DockOutcome> FinishAsync(IServiceProvider services, CurrentUser caller, string? state, string? result, string? returned,
-        string? returnedSurfaces, CancellationToken cancellationToken, string? gated = null)
+        string? returnedSurfaces, CancellationToken cancellationToken, string? gated = null, bool connect = false)
     {
         if (await AdminAsync(services, caller, cancellationToken) is not { } admin)
         {
@@ -172,6 +174,11 @@ internal static class DockConnect
         }
 
         var pairing = services.GetRequiredService<DockPairing>();
+        if (pairing.Look(state, admin).Pending is { } asked && asked.Connect != connect)
+        {
+            return DockOutcome.Failed(ConnectsElsewhere);
+        }
+
         var (turn, pending) = pairing.Begin(state, admin);
         if (turn != DockTurn.Open || pending is null)
         {
@@ -197,6 +204,8 @@ internal static class DockConnect
             pairing.End(pending, end);
         }
     }
+
+    public const string ConnectsElsewhere = "This belongs to connecting the app, which saves the tab itself once everything is checked. Go on there.";
 
     private static async Task<DockOutcome> FinishAsync(IServiceProvider services, CurrentUser admin, PendingDock pending, string? result, string? returned,
         string? returnedSurfaces, string? gated, CancellationToken cancellationToken)
@@ -599,6 +608,8 @@ internal static class DockConnect
             : [];
         var now = services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
         var tabId = 0;
+        var isNew = draft.Id == 0;
+        string? added = null;
         var gateChanged = false;
         var heldLinks = string.Empty;
         var error = await AdminWrite.RunAsync(db, async () =>
@@ -709,6 +720,7 @@ internal static class DockConnect
             await db.SaveChangesAsync(cancellationToken);
             await TabFrameHints.RecordAsync(db, settings, tab.Id, tab.Url, host, FrameVerdict.Allowed, cancellationToken);
             tabId = tab.Id;
+            added = isNew ? await VersionAsync(db, settings, tabId, cancellationToken) : null;
             return null;
         }, cancellationToken);
 
@@ -720,8 +732,35 @@ internal static class DockConnect
         return error is null
             ? DockOutcome.Done(tabId, Allowed(manifest.Name, framing) + (refusedSurfaces.Count > 0
                 ? $" It doesn't allow HomePort to show these cards yet, so they're left out: {SurfaceLabels(refusedSurfaces)}.{DockHeldLinks.WaitingToo(heldLinks, refusedSurfaces)}"
-                : null))
+                : null)) with { Added = added }
             : DockOutcome.Failed(error.Message);
+    }
+
+    /// <summary>
+    /// What an Admin can set on a docked tab, as one value to compare: the tab without its place in the menu, its app address and
+    /// what the app may do. Null when there's no such tab or it isn't docked any more.
+    /// </summary>
+    internal static async Task<string?> VersionAsync(HomePortDb db, SettingsStore settings, int tabId, CancellationToken cancellationToken)
+    {
+        if (await db.Tabs.AsNoTracking().FirstOrDefaultAsync(t => t.Id == tabId, cancellationToken) is not { } tab ||
+            (await DockApps.LoadAsync(settings, cancellationToken)).Apps.GetValueOrDefault(tabId) is not { } dock || !DockApps.Applies(tab, dock))
+        {
+            return null;
+        }
+
+        var address = await db.GatedApps.AsNoTracking().Where(a => a.TabId == tabId).MinAsync(a => (int?)a.Id, cancellationToken);
+        return ETags.For(new
+        {
+            Tab = TabView.From(tab, address, docked: true).ETag,
+            dock.Origin,
+            Paired = dock.Paired.Ticks,
+            dock.Grants,
+            dock.Surfaces,
+            dock.Permissions,
+            dock.Sandbox,
+            dock.Gated,
+            dock.WeakerIsolationAccepted,
+        });
     }
 
     private static async Task<string?> ProofAsync(IServiceProvider services, Uri app, CancellationToken cancellationToken) =>
@@ -789,6 +828,9 @@ internal sealed record DockOutcome(int? TabId, string Message)
 
     /// <summary>What was paired isn't what's there now: trying the same again can't work.</summary>
     public bool StartAgain { get; init; }
+
+    /// <summary>The <see cref="DockConnect.VersionAsync"/> of a tab this added, as it was saved; null when the tab was there before.</summary>
+    public string? Added { get; init; }
 
     /// <summary>Finishing a pairing failed, and the same pairing can be tried again.</summary>
     public bool CanRetry { get; init; }

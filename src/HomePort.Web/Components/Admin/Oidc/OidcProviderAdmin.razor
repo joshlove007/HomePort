@@ -62,6 +62,10 @@ else if (_provider is not null)
     }
 
     <BrowserZone><ShipActivityNote ProviderId="@_preset.Id" /></BrowserZone>
+    @if (_isAdmin && _provider.HeldGroups is { Count: > 0 })
+    {
+        <HeldMappingsPanel ProviderId="@_preset.Id" />
+    }
     @if (_preset.Id == OidcPresets.Ship && _isAdmin)
     {
         <MudText Class="mb-4"><MudLink Href="/admin/oidc/ship/setup">Set up from SHIP's address</MudLink>, with the steps to register HomePort in SHIP.</MudText>
@@ -138,7 +142,7 @@ else if (_provider is not null)
                 Only for people signing in with @_preset.NameFor(_provider). Leave this empty to use the <MudLink Href="/admin/oidc">global mappings</MudLink>.
             </MudText>
             <GroupMappingEditor Rows="_mappingRows" RowsChanged="StateHasChanged" Groups="_groups" Mode="@_mappingMode" ReadOnly="@(!_isAdmin)" Inherited="_globalMappings"
-                                DefaultGroupId="_global.DefaultGroupId" UpdateGroups="_provider.ShouldUpdateGroups(_global)"
+                                DefaultGroupId="_global.DefaultGroupId" UpdateGroups="_provider.ShouldUpdateGroups(_global)" Held="_provider.HeldGroups"
                                 EmptyText="None of its own: the global mappings apply." />
             <MudSelect Variant="Variant.Outlined" Margin="Margin.Dense" T="string" @bind-Value="_provider.UpdateGroupsOnLogin" Label="Update the group on every sign-in" Class="mt-4">
                 <MudSelectItem Value="@OidcProviderSettings.UpdateGlobal">As the global setting says</MudSelectItem>
@@ -421,13 +425,13 @@ else if (_provider is not null)
             _provider.TenantId = _provider.TenantId.Trim();
             _provider.DiscoveryUrl = _provider.DiscoveryUrl.Trim();
 
-            if (_isAdmin && await OidcAdminRights.QuestionAsync(Scopes, now => now.With(_preset!.Id, OidcAdminRights.AsSaved(_preset, _provider.Damaged ? _loaded! : now.GetProvider(_preset.Id), _provider)), CancellationToken.None) is { } question &&
-                !await UserConfirmDialog.AskAsync(Dialogs, new("Give admin rights?", question, "Confirm")))
+            var question = _isAdmin ? await OidcAdminRights.QuestionAsync(Scopes, now => now.With(_preset!.Id, OidcAdminRights.AsSaved(_preset, _provider.Damaged ? _loaded! : now.GetProvider(_preset.Id), _provider, now.Global, _loaded)), CancellationToken.None) : null;
+            if (question is not null && !await UserConfirmDialog.AskAsync(Dialogs, new("Give admin rights?", question.Text, "Confirm")))
             {
                 return;
             }
 
-            if (await ConfirmBox.RunAsync(Dialogs, confirmation => OidcAdminActions.SaveProviderAsync(Scopes, _caller, _preset!.Id, _provider, _secret, confirmation, CancellationToken.None, off => _forgotten = off, _loaded)) is { } refused)
+            if (await ConfirmBox.RunAsync(Dialogs, confirmation => OidcAdminActions.SaveProviderAsync(Scopes, _caller, _preset!.Id, _provider, _secret, confirmation, CancellationToken.None, off => _forgotten = off, _loaded, question)) is { } refused)
             {
                 Snackbar.Add(refused, Severity.Error);
                 if (refused != OidcAdminActions.AdminOnly)

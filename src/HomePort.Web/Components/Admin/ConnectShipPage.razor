@@ -1,0 +1,544 @@
+@page "/admin/connect/ship"
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.Admin)]
+@implements IDisposable
+@using HomePort.Web.Auth.Oidc
+@using HomePort.Web.Connect
+@using HomePort.Web.Dock
+@using HomePort.Web.Hosting
+@using HomePort.Web.Components.Admin.Oidc
+@using HomePort.Web.Tabs
+@inject IDialogService Dialogs
+@inject IServiceScopeFactory Scopes
+@inject NavigationManager Navigation
+@inject ShipConnect Connect
+@inject ShipConnectAttempts Attempts
+@inject TimeProvider Time
+@inject IJSRuntime JS
+@inject AdminChanges Changes
+
+<PageTitle>Connect SHIP · Admin · HomePort</PageTitle>
+
+@* Connect SHIP (C29): docking, sign-in and people with one approval here and one in SHIP. Opening it, with an address from
+   a link or not, contacts nobody and changes nothing. What comes back from SHIP is taken before this page
+   (ShipConnectSetup), so its address only ever names the attempt. *@
+<AdminPageShell Title="Connect SHIP" Parent="/admin/oidc" Description="One approval here and one in SHIP. There's nothing to copy between them.">
+    @if (Attempt is not null)
+    {
+        @if (_attempt is not { } attempt)
+        {
+            <MudAlert Severity="Severity.Warning">This is over, or was started by someone else or in another session. If HomePort restarted meanwhile, start again below: it looks at what's there and only asks SHIP for what's missing.</MudAlert>
+            <div class="hp-dock-actions mt-3">
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" Href="@ShipConnect.PagePath">Start again</MudButton>
+            </div>
+        }
+        else
+        {
+            <p class="hp-dock-origin" data-hp-connect-ship>@attempt.Ship</p>
+            @if (attempt.Ended is { } ended)
+            {
+                <MudAlert Severity="Severity.Warning" role="status">
+                    @if (attempt[ConnectPart.SignIn].State == ConnectState.Problem)
+                    {
+                        <strong class="d-block">Sign in with SHIP: @Word(attempt[ConnectPart.SignIn])</strong>
+                    }
+                    @ended
+                </MudAlert>
+                @if (attempt.TabRemoved)
+                {
+                    <MudAlert Severity="Severity.Success" Dense="true" Class="mt-2" role="status" data-hp-connect-tab-removed="">The tab “@attempt.TabName” is removed.</MudAlert>
+                }
+                @if (_message is { } notRemoved)
+                {
+                    <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2" role="status">@notRemoved</MudAlert>
+                }
+                <div class="hp-dock-actions mt-3">
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" Href="@StartAgainUrl(attempt)">Start again</MudButton>
+                    @if (_canRemove)
+                    {
+                        <MudButton Variant="Variant.Outlined" Color="Color.Error" OnClick="() => RemoveTabAsync(attempt)" Disabled="_busy" data-hp-connect-remove-tab="">Remove this tab</MudButton>
+                    }
+                </div>
+            }
+            else if (attempt.Return is null)
+            {
+                <MudAlert Severity="Severity.Info" role="status">SHIP's page is waiting for an answer. This page goes on once its admin chose Allow.</MudAlert>
+            }
+            else
+            {
+                <div role="status" aria-live="polite">
+                    @foreach (var (part, name) in Parts.Where(p => attempt[p.Part].State != ConnectState.NotAsked))
+                    {
+                        var step = attempt[part];
+                        <MudAlert Severity="@SeverityOf(step)" Dense="true" Class="mb-2" data-hp-connect-part="@part" data-hp-connect-state="@step.State">
+                            <strong>@name: @Word(step)</strong>
+                            @if (step.Message is { } message)
+                            {
+                                <div>@message</div>
+                            }
+                            @if (part == ConnectPart.Docking && step.State == ConnectState.Done && attempt.AsksFullApp && attempt.FullApp is { } fullApp)
+                            {
+                                <div>@(fullApp ? "Everything works inside HomePort." : "SHIP didn't say that everything may work inside HomePort, so passwords may open SHIP itself. Its admin turns that on in SHIP.")</div>
+                            }
+                        </MudAlert>
+                    }
+                </div>
+                @if (!attempt.Running)
+                {
+                    @if (attempt[ConnectPart.SignIn].State == ConnectState.Done)
+                    {
+                        <HeldMappingsPanel ProviderId="@attempt.ProviderId" />
+                        @if (attempt.CountAgain is { Count: > 0 } again)
+                        {
+                            <MudAlert Severity="Severity.Info" Dense="true" Class="mb-2" role="status" data-hp-connect-counts-again="">
+                                <strong>These group mappings count again</strong>
+                                <div>They were set up for this SHIP before. Signing in with it works again, so they do too.</div>
+                                @foreach (var mapping in again)
+                                {
+                                    <div class="mt-2"><strong>@(DockRules.Text(mapping.Group, 300) ?? "(a name that can't be shown)") → @mapping.Role.</strong> @WhoCounts(mapping)</div>
+                                }
+                                <div class="mt-2"><a href="@($"/admin/oidc/{attempt.ProviderId}")">Change the mappings</a></div>
+                            </MudAlert>
+                        }
+                    }
+                    <div class="hp-dock-actions mt-3">
+                        @if (Any(attempt, ConnectNext.TryAgain))
+                        {
+                            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="() => Connect.Run(attempt)">Try again</MudButton>
+                        }
+                        @if (Any(attempt, ConnectNext.Confirm))
+                        {
+                            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="() => ConfirmAgainAsync(attempt)" Disabled="_busy">Confirm it's you and finish</MudButton>
+                        }
+                        @if (Any(attempt, ConnectNext.NewAllow))
+                        {
+                            <MudButton Variant="Variant.Outlined" Color="Color.Primary" Href="@StartAgainUrl(attempt)">Ask SHIP again</MudButton>
+                        }
+                        @if (attempt[ConnectPart.People].State == ConnectState.Done)
+                        {
+                            <MudButton Variant="Variant.Filled" Color="Color.Primary" Href="@ShipDirectoryPage.Path">See who changes</MudButton>
+                        }
+                        @if (attempt[ConnectPart.SignIn].State == ConnectState.Done && !_linked)
+                        {
+                            <MudButton Variant="Variant.Outlined" Color="Color.Primary"
+                                       OnClick="() => AccountLinkEndpoints.Open(Navigation, AccountLinkEndpoints.AskLink, attempt.ProviderId)">Link my account to SHIP</MudButton>
+                        }
+                        @if (attempt[ConnectPart.Docking].State == ConnectState.Done)
+                        {
+                            <MudButton Variant="Variant.Text" Href="@Portal.TabLink.Href(attempt.TabName)">Open @attempt.TabName</MudButton>
+                        }
+                    </div>
+                    @if (_message is { } refused)
+                    {
+                        <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2" role="status">@refused</MudAlert>
+                    }
+                }
+            }
+            @if (_undo is { Any: true } undo && !attempt.Running && (attempt.Return is not null || attempt.Ended is not null))
+            {
+                <details class="hp-ship-rest mt-3" data-hp-connect-undo>
+                    <summary>How to undo this</summary>
+                    @if (undo.Provider is not null || undo.People)
+                    {
+                        <p class="mt-2 mb-1">First make sure an Admin can sign in without SHIP, for example with the <a href="/admin/oidc/ship/local-account">Local account</a>. Otherwise HomePort refuses to turn SHIP's sign-in off.</p>
+                    }
+                    <ol class="hp-ship-changes">
+                        @if (undo.People)
+                        {
+                            <li>Stop following SHIP: under <a href="@ShipDirectoryPage.Path">Users and groups from SHIP</a>, choose <strong>Turn off</strong>. “Put back as before” also undoes what it changed about people.</li>
+                        }
+                        @if (undo.Provider is { } provider)
+                        {
+                            <li>Turn SHIP's sign-in off: under <a href="@($"/admin/oidc/{attempt.ProviderId}")">Single sign-on, @provider</a>, switch off <strong>Show this provider on the sign-in page</strong> and save. Whoever only has SHIP to sign in with can't get in any more.</li>
+                        }
+                        @if (undo.Tab is { } tab)
+                        {
+                            <li>Remove SHIP's tab: under <a href="/admin/tabs">Tabs</a>, choose <strong>Delete…</strong> in the menu of “@tab”.</li>
+                        }
+                    </ol>
+                    <p class="mb-0">SHIP keeps its side until an admin removes HomePort there.</p>
+                </details>
+            }
+        }
+    }
+    else
+    {
+        <MudTextField T="string" Immediate="true" Variant="Variant.Outlined" Margin="Margin.Dense" Value="_address" ValueChanged="AddressChangedAsync" Label="SHIP's address"
+                      Placeholder="https://ship.example.com" MaxLength="300" HelperText="The address people use in their browser. HomePort asks SHIP nothing until you continue." />
+        @if (_look?.Ship is { } ship)
+        {
+            <p class="hp-connect-address mt-3" data-hp-connect-ship>@ship</p>
+        }
+        @if (_address.Trim().Length > 0 && _look?.Problem is { } problem)
+        {
+            <MudAlert Severity="Severity.Warning" Class="mt-2" role="status">@problem</MudAlert>
+        }
+        <fieldset class="hp-frame-choices mt-3">
+            <legend>What to connect</legend>
+            <p class="mb-1">SHIP gets a tab in HomePort, and people can sign in to HomePort with it. Signing in the way you do now keeps working.</p>
+            <MudCheckBox T="bool" @bind-Value="_fullApp" Dense="true" Color="Color.Primary" Disabled="_busy || _look is { Docked: true }">
+                <strong class="d-block">Everything in HomePort</strong>
+                <span class="hp-choice-hint">@(_look is { Docked: true } ? "SHIP is docked already. Its admin changes this in SHIP." : "Passwords and account pages work inside the tab too. SHIP's admin decides on SHIP's page.")</span>
+            </MudCheckBox>
+            <MudCheckBox T="bool" Value="_people || _look is { Follows: true }" ValueChanged="PeopleChanged" Dense="true" Color="Color.Primary" Disabled="_busy || _look is { Follows: true }">
+                <strong class="d-block">People and groups</strong>
+                <span class="hp-choice-hint">@(_look is { Follows: true } ? "HomePort takes its people from this SHIP already." : "HomePort may read who's in SHIP. It shows you who would change, and nothing changes before you say so.")</span>
+            </MudCheckBox>
+        </fieldset>
+        <p class="hp-choice-hint mt-2">Nobody becomes an Admin by this.</p>
+        @if (_look is { Problem: null } look)
+        {
+            @if (look.HasSignIn && !_replaces)
+            {
+                <MudAlert Severity="Severity.Info" Dense="true" Class="mt-2">People sign in with this SHIP already. HomePort only asks for what's missing, and tells you first if sign-in would change.</MudAlert>
+            }
+            @if (_replaces)
+            {
+                <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2" role="status">
+                    Signing in with this SHIP works now, but SHIP doesn't share its people. To change that, SHIP makes a new secret for HomePort and the old one stops at once.
+                    If it goes wrong halfway, nobody can sign in with SHIP until you connect again. @KeepsSignIn(look.Follows)
+                </MudAlert>
+                <MudCheckBox T="bool" @bind-Value="_replaceAccepted" Dense="true" Color="Color.Warning" Label="Replace HomePort's sign-in with SHIP" />
+            }
+            @if (look.OtherTab is { } other)
+            {
+                <MudAlert Severity="Severity.Info" Dense="true" Class="mt-2">The tab “@other” opens this SHIP in a window of its own. It stays as it is, and a docked tab is added next to it. Delete the old one under Tabs if you don't need both.</MudAlert>
+            }
+            @if (look.Resumes.Count > 0)
+            {
+                <MudAlert Severity="Severity.Info" Dense="true" Class="mt-2">Single sign-on is off now. Connecting SHIP also turns @string.Join(", ", look.Resumes) back on.</MudAlert>
+            }
+            @if (look.Cookies.Count > 0)
+            {
+                <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2">
+                    Because of the cookie domain, browsers also send SHIP: @string.Join("; ", look.Cookies.Select(c => $"{c.What} ({c.Name})")).
+                    A compromised SHIP could then act as anyone signed in to HomePort. Narrow the cookie domain to keep them apart, or accept the risk.
+                </MudAlert>
+                <MudCheckBox T="bool" @bind-Value="_cookiesAccepted" Dense="true" Color="Color.Error" Label="I accept that SHIP receives HomePort sign-ins (weaker isolation)" />
+            }
+        }
+        @if (DockSites.ListWarning(PublicSuffixList.Date, DateOnly.FromDateTime(Time.GetUtcNow().UtcDateTime)) is { } oldList)
+        {
+            <p class="hp-choice-hint mb-0">@oldList</p>
+        }
+        <div role="status">
+            @if (_message is { } text)
+            {
+                <MudAlert Severity="@(_nothing ? Severity.Success : Severity.Warning)" Class="mt-2">
+                    <div>@text</div>
+                    @if (_canDock)
+                    {
+                        <MudButton Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small" Class="mt-2" OnClick="() => StartAsync(dockOnly: true)" Disabled="_busy">Dock SHIP only</MudButton>
+                    }
+                    else if (_failed)
+                    {
+                        <MudButton Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small" Class="mt-2" OnClick="ContinueAsync" Disabled="_busy">Try again</MudButton>
+                    }
+                </MudAlert>
+            }
+        </div>
+        @if (_framed)
+        {
+            <MudAlert Severity="Severity.Info" Class="mt-3" role="status">HomePort is shown inside another page here, and SHIP only lets its admin approve in a tab of its own. Nothing was started. Continue there.</MudAlert>
+            <div class="hp-dock-actions mt-3">
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" Href="@OwnTabUrl" Target="_blank" rel="noopener">Continue in a new tab</MudButton>
+            </div>
+        }
+        else
+        {
+            <div class="hp-dock-actions mt-3">
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="ContinueAsync"
+                           Disabled="@(_busy || _look is not { Problem: null } || (_look.Cookies.Count > 0 && !_cookiesAccepted) || (_replaces && !_replaceAccepted))">@(_busy ? "Asking SHIP…" : "Continue to SHIP")</MudButton>
+                <MudButton Variant="Variant.Text" Href="/admin/oidc/ship/setup">Set up sign-in by hand</MudButton>
+            </div>
+            <p class="hp-choice-hint mt-2">SHIP's own page opens, where a SHIP admin approves. You come back here after.</p>
+        }
+    }
+</AdminPageShell>
+
+@code {
+    private static readonly (ConnectPart Part, string Name)[] Parts =
+        [(ConnectPart.Docking, "SHIP in HomePort"), (ConnectPart.SignIn, "Sign in with SHIP"), (ConnectPart.People, "People and groups")];
+
+    [CascadingParameter]
+    private HttpContext? HttpContext { get; set; }
+
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
+
+    [SupplyParameterFromQuery(Name = "address")]
+    public string? Address { get; set; }
+
+    [SupplyParameterFromQuery(Name = "attempt")]
+    public string? Attempt { get; set; }
+
+    private ShipConnectAttempt? _attempt;
+    private ConnectLook? _look;
+    private string _address = string.Empty;
+    private string? _given;
+    private bool _people = true;
+    private bool _fullApp = true;
+    private bool _cookiesAccepted;
+    private bool _replaces;
+    private bool _replaceAccepted;
+    private bool _busy;
+    private bool _nothing;
+    private bool _canDock;
+    private bool _failed;
+    private bool _linked = true;
+    private bool _framed;
+    private bool _canRemove;
+    private ConnectUndo? _undo;
+    private string? _message;
+
+    private Uri Current => new(Navigation.BaseUri);
+
+    private string OwnTabUrl => _look?.Ship is { } ship ? $"{ShipConnect.PagePath}?address={Uri.EscapeDataString(ship)}" : ShipConnect.PagePath;
+
+    protected override void OnInitialized()
+    {
+        if (HttpContext is { Response.HasStarted: false } http)
+        {
+            http.Response.Headers["Referrer-Policy"] = "no-referrer";
+            http.Response.Headers.CacheControl = "no-store";
+        }
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var caller = await CallerAsync();
+        var found = Attempts.Find(Attempt, caller);
+        if (found != _attempt)
+        {
+            Leave();
+            _attempt = found;
+            if (_attempt is not null)
+            {
+                _attempt.Changed += OnChanged;
+            }
+        }
+
+        if (_attempt is not null)
+        {
+            await LoadLinkAsync(caller);
+        }
+
+        await LoadRemovableAsync();
+
+        if (Attempt is null && _given != (Address ?? string.Empty))
+        {
+            _given = Address ?? string.Empty;
+            await AddressChangedAsync(ShipConnect.AddressOf(Address, typed: false) ?? string.Empty);
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            await LookAtWindowAsync();
+            StateHasChanged();
+        }
+    }
+
+    // SHIP's page must be at the top level (C29), and from inside a frame it would open in that frame.
+    private async Task LookAtWindowAsync()
+    {
+        try
+        {
+            await using var module = await JS.InvokeAsync<IJSObjectReference>("import", $"./{Assets["js/admin-plans.js"]}");
+            SetFramed(!await module.InvokeAsync<bool>("isTopLevel"));
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException)
+        {
+            SetFramed(true);
+        }
+    }
+
+    internal void SetFramed(bool framed) => _framed = framed;
+
+    // The box can't be unticked when HomePort follows this SHIP.
+    internal static string KeepsSignIn(bool follows) => follows
+        ? "To leave sign-in as it is, don't tick the box below. In SHIP, open Settings, Apps (sign in with SHIP) and turn on “Directory feed (read-only)” for the HomePort app instead."
+        : "To leave sign-in as it is, untick People and groups.";
+
+    private async Task<CurrentUser> CallerAsync() => CurrentUser.From((await AuthenticationState).User);
+
+    private async Task LoadLinkAsync(CurrentUser caller)
+    {
+        await using var scope = Scopes.CreateAsyncScope();
+        var provider = _attempt!.ProviderId;
+        _linked = await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.AnyAsync(
+            scope.ServiceProvider.GetRequiredService<HomePortDb>().ExternalLogins, l => l.UserId == caller.Id && l.Provider == provider);
+    }
+
+    private async Task AddressChangedAsync(string? address)
+    {
+        _address = address ?? string.Empty;
+        // Accepted for the address it was about.
+        (_cookiesAccepted, _replaces, _replaceAccepted) = (false, false, false);
+        (_message, _canDock, _failed) = (null, false, false);
+        var look = _address.Trim().Length == 0 ? null : await Connect.LookAsync(_address, Current, CancellationToken.None);
+        if (_address == (address ?? string.Empty))
+        {
+            _look = look;
+        }
+    }
+
+    private void PeopleChanged(bool on) => (_people, _replaces, _replaceAccepted) = (on, false, false);
+
+    private async Task ConfirmAgainAsync(ShipConnectAttempt attempt)
+    {
+        if (_busy)
+        {
+            return;
+        }
+
+        (_busy, _message) = (true, null);
+        try
+        {
+            var caller = await CallerAsync();
+            _message = (await ConfirmBox.RunAsync(Dialogs, () => Connect.ConfirmAgainAsync(caller, attempt.Id, new Confirmation(null), CancellationToken.None),
+                "SHIP becomes part of HomePort's pages, and whoever runs it can say who somebody is."))?.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private Task ContinueAsync() => StartAsync(dockOnly: false);
+
+    private async Task StartAsync(bool dockOnly)
+    {
+        // A click can come before the first look at the window is done.
+        if (_busy || _framed)
+        {
+            return;
+        }
+
+        _busy = true;
+        await LookAtWindowAsync();
+        if (_framed)
+        {
+            _busy = false;
+            return;
+        }
+
+        (_message, _nothing, _canDock, _failed) = (null, false, false, false);
+        try
+        {
+            var caller = await CallerAsync();
+            var request = new ConnectRequest(_address, _people, _fullApp, _cookiesAccepted, _replaces && _replaceAccepted, dockOnly);
+            ConnectStart? start = null;
+            var error = await ConfirmBox.RunAsync(Dialogs, async () =>
+            {
+                start = await Connect.StartAsync(caller, Current, request, new Confirmation(null), CancellationToken.None);
+                return start.Error;
+            }, "SHIP becomes part of HomePort's pages, and whoever runs it can say who somebody is.");
+            if (error is not null)
+            {
+                (_message, _canDock, _failed) = (error.Message, start is { CanDock: true }, true);
+            }
+            else if (start is { Replaces: true })
+            {
+                _replaces = true;
+            }
+            else if (start is { Nothing: { } nothing })
+            {
+                _nothing = true;
+                _message = nothing;
+            }
+            else if (start?.Url is { } url)
+            {
+                // At the top level, never in a frame or a popup: SHIP's admin approves on SHIP's own page.
+                Navigation.NavigateTo(url, forceLoad: true);
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private static bool Any(ShipConnectAttempt attempt, ConnectNext next) => Parts.Any(p => attempt[p.Part].Next == next);
+
+    private static string StartAgainUrl(ShipConnectAttempt attempt) => $"{ShipConnect.PagePath}?address={Uri.EscapeDataString(attempt.Ship)}";
+
+    private static Severity SeverityOf(ConnectStep step) => step.State switch
+    {
+        ConnectState.Done => Severity.Success,
+        ConnectState.Problem => Severity.Error,
+        ConnectState.LeftOut => Severity.Warning,
+        _ => Severity.Info,
+    };
+
+    private static string WhoCounts(HeldMapping mapping)
+    {
+        var who = mapping.People is not { } people ? "HomePort doesn't know who is in this group."
+            : people.Count == 0 ? "Nobody is in this group now."
+            : string.Join(", ", people.Values.Order(StringComparer.CurrentCultureIgnoreCase)) + ".";
+        return who + (mapping.Updates ? $" Whoever is in it becomes {mapping.Role} at their next sign-in with SHIP." : $" Only a new account starts as {mapping.Role}. Accounts that exist keep their level.");
+    }
+
+    private static string Word(ConnectStep step) => step.State switch
+    {
+        ConnectState.Done => "done",
+        ConnectState.Problem => "not done",
+        ConnectState.LeftOut => "left out",
+        ConnectState.Working => "working on it…",
+        _ => "waiting",
+    };
+
+    private void OnChanged() => _ = InvokeAsync(async () =>
+    {
+        await LoadRemovableAsync();
+        StateHasChanged();
+    });
+
+    private async Task LoadRemovableAsync()
+    {
+        _canRemove = _attempt is { Ended: not null } attempt && await Connect.CanRemoveTabAsync(attempt);
+        _undo = _attempt is { Running: false } done ? await Connect.UndoAsync(done) : null;
+    }
+
+    internal async Task RemoveTabAsync(ShipConnectAttempt attempt)
+    {
+        if (_busy)
+        {
+            return;
+        }
+
+        (_busy, _message) = (true, null);
+        try
+        {
+            if (!await UserConfirmDialog.AskAsync(Dialogs, TabsAdmin.DeleteQuestion(attempt.TabName)))
+            {
+                return;
+            }
+
+            var caller = await CallerAsync();
+            _message = (await ConfirmBox.RunAsync(Dialogs, () => Connect.RemoveTabAsync(caller, attempt.Id)))?.Message;
+            if (_message is null)
+            {
+                Changes.Raise(this);
+            }
+
+            await LoadRemovableAsync();
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void Leave()
+    {
+        if (_attempt is not null)
+        {
+            _attempt.Changed -= OnChanged;
+        }
+    }
+
+    public void Dispose() => Leave();
+}

@@ -30,6 +30,14 @@ public sealed class ShipSignInTests : IDisposable
         Assert.Equal(ship, ShipSignIn.PointsAtShip(name, discovery, ["https://ship.example.com/"]));
 
     [Theory]
+    [InlineData("https://ship.example.com/.well-known/openid-configuration", true)]
+    [InlineData("https://ship.example.com/realms/other/.well-known/openid-configuration", false)]
+    [InlineData("https://ship.example.com:5001/.well-known/openid-configuration", false)]
+    [InlineData("https://idp.example.com/.well-known/openid-configuration", false)]
+    public void A_provider_connect_ship_set_up_counts_while_it_points_at_that_ship(string discovery, bool ship) =>
+        Assert.Equal(ship, ShipSignIn.PointsAtShip(new OidcProviderSettings { ConnectedShip = "https://ship.example.com" }, discovery, []));
+
+    [Theory]
     [InlineData("ship.example.com", "https://ship.example.com")]
     [InlineData(" https://SHIP.example.com:443/.well-known/openid-configuration ", "https://ship.example.com")]
     [InlineData("https://user@ship.example.com", null)]

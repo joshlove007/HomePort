@@ -539,7 +539,7 @@ internal static partial class OidcFlow
     }
 
     /// <summary>What the callback learned from the provider: tokens, claims, who it is and the group mapping says.</summary>
-    internal sealed record Redeemed(OidcDiscovery Discovery, OidcTokens Tokens, JsonElement IdClaims, JsonElement Claims, OidcIdentity Identity, int? MappedGroup)
+    internal sealed record Redeemed(OidcDiscovery Discovery, OidcTokens Tokens, JsonElement IdClaims, JsonElement Claims, OidcIdentity Identity, MappedLevel MappedGroup)
     {
         // The generated ToString would print the tokens' claims.
         public override string ToString() => "Redeemed { *** }";
@@ -641,7 +641,7 @@ internal static partial class OidcFlow
         }
 
         var settings = config.Global;
-        var mapped = GroupMapper.Map(groups, provider.GroupMappings is { Count: > 0 } own ? own : settings.GroupMappings ?? [], settings.GroupMappingMode);
+        var mapped = MappedLevel.Of(groups, provider.MappingTable(settings), provider.Holds, settings.GroupMappingMode);
         return new Redeemed(discovery, tokens, idClaims, claims, identity, mapped);
     }
 

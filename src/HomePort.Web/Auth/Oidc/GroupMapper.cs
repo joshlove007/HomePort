@@ -37,18 +37,13 @@ internal static class GroupMapper
     }
 
     /// <summary>The mapping that counts for one group value, or null.</summary>
-    internal static (string Key, int Id)? Find(Dictionary<string, int> table, string group)
-    {
-        foreach (var variant in Variants(group))
-        {
-            if (table.TryGetValue(variant, out var id))
-            {
-                return (variant, id);
-            }
-        }
+    internal static (string Key, int Id)? Find(Dictionary<string, int> table, string group) => Keys(table, group) is [var key, ..] ? (key, table[key]) : null;
 
-        return null;
-    }
+    /// <summary>
+    /// Every mapping that finds this group value, the one that counts first. "Crew@example.test/Owners" is found by "Owners" and by
+    /// "Crew": when one of them waits for an Admin, sign-in lets the value wait, whichever is first (<see cref="MappedMatch"/>).
+    /// </summary>
+    internal static List<string> Keys(Dictionary<string, int> table, string group) => [.. Variants(group).Where(table.ContainsKey)];
 
     /// <summary>Which of somebody's mapped groups counts, in the order the provider lists them; null is one no mapping matches.</summary>
     internal static int? Pick(IEnumerable<int?> mapped, string mode)
@@ -73,6 +68,20 @@ internal static class GroupMapper
         var afterDomain = bases.Select(b => b[(b.LastIndexOf('\\') + 1)..]);
         var beforeAt = bases.Concat(afterDomain).Select(b => b.Contains('@', StringComparison.Ordinal) ? b[..b.IndexOf('@', StringComparison.Ordinal)] : b);
         return bases.Concat(afterDomain).Concat(beforeAt).Select(v => v.Trim()).Where(v => v.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Whether both can be ways to write the same group: one is a form of the other, or of the other with a path, a <c>DOMAIN\</c> or
+    /// an <c>@</c> and what follows. It doesn't say that no value is found by both when it's false: any two names have one that is
+    /// ("Crew@example.test/Owners"). "Owners" is another name than "Crew" all the same, and the question before its save names it.
+    /// </summary>
+    internal static bool CanMatchTheSame(string a, string b)
+    {
+        // Either name itself, or one that both are a shorter form of: a DOMAIN\ or path before the one, an @ and more after the other.
+        return new[] { a, b, b + After(a), a + After(b) }.Select(Variants).Any(forms => Has(forms, a) && Has(forms, b));
+
+        static string After(string name) => name.IndexOf('@', StringComparison.Ordinal) is >= 0 and var at ? name[at..] : string.Empty;
+        static bool Has(IEnumerable<string> forms, string name) => forms.Contains(name.Trim(), StringComparer.OrdinalIgnoreCase);
     }
 
     private static readonly JsonSerializerOptions MappingJson = new() { NumberHandling = JsonNumberHandling.AllowReadingFromString, WriteIndented = true };

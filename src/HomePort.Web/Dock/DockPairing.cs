@@ -18,7 +18,11 @@ public sealed record DockRequest(IReadOnlyList<string> Capabilities, IReadOnlyLi
 }
 
 /// <summary>A pairing on its way through the app's approval page (protocol §10.2), bound to the admin and their session.</summary>
-public sealed record PendingDock(byte[] StateHash, int UserId, string SessionId, Uri Host, DockManifest Manifest, DockRequest Request, Tab Draft, DateTime Created);
+public sealed record PendingDock(byte[] StateHash, int UserId, string SessionId, Uri Host, DockManifest Manifest, DockRequest Request, Tab Draft, DateTime Created)
+{
+    /// <summary>It belongs to connecting an app with everything (Connect), which decides when it may be finished: the docking page can't.</summary>
+    public bool Connect { get; init; }
+}
 
 /// <summary>Where a pairing stands for the admin and session that started it.</summary>
 internal enum DockTurn
@@ -67,15 +71,18 @@ internal sealed class DockPairing(TimeProvider time)
         public PendingDock Pending => pending;
 
         public DockTurn Turn { get; set; } = DockTurn.Open;
+
+        /// <summary>The app's answer came in time (<see cref="Answered"/>).</summary>
+        public bool Answered { get; set; }
     }
 
     /// <summary>Stores a pairing for <paramref name="admin"/> and returns its <c>state</c>.</summary>
-    public string Start(CurrentUser admin, Uri host, DockManifest manifest, DockRequest request, Tab draft)
+    public string Start(CurrentUser admin, Uri host, DockManifest manifest, DockRequest request, Tab draft, bool connect = false)
     {
         Sweep();
         var state = Base64Url(RandomNumberGenerator.GetBytes(32));
         var hash = SHA256.HashData(Encoding.ASCII.GetBytes(state));
-        _pending[Convert.ToHexString(hash)] = new Entry(new PendingDock(hash, admin.Id!.Value, admin.SessionId!, host, manifest, request, draft, Now));
+        _pending[Convert.ToHexString(hash)] = new Entry(new PendingDock(hash, admin.Id!.Value, admin.SessionId!, host, manifest, request, draft, Now) { Connect = connect });
         return state;
     }
 
@@ -113,6 +120,32 @@ internal sealed class DockPairing(TimeProvider time)
             }
 
             return (turn, entry.Pending);
+        }
+    }
+
+    /// <summary>Whether there is such a pairing at all, whoever's it is: after a restart there's none.</summary>
+    public bool Knows(string? state) => state is { Length: > 0 and <= 100 } && _pending.ContainsKey(Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(state))));
+
+    /// <summary>
+    /// The app's answer is here, and what has to come before docking may take a while: from now on only <see cref="KeptFor"/>
+    /// counts. False when it came too late.
+    /// </summary>
+    public bool Answered(string? state, CurrentUser caller)
+    {
+        if (Find(state, caller) is not { } entry)
+        {
+            return true;
+        }
+
+        lock (entry)
+        {
+            if (TurnOf(entry) == DockTurn.Over)
+            {
+                return false;
+            }
+
+            entry.Answered = true;
+            return true;
         }
     }
 
@@ -166,7 +199,8 @@ internal sealed class DockPairing(TimeProvider time)
     /// The app's approval page with the parameters of protocol §10.2. <c>host_origin</c> is HomePort's origin and
     /// <c>return_uri</c> the fixed path on it; the capabilities and browser features are those ticked.
     /// </summary>
-    public static string PairingUrl(Uri host, DockManifest manifest, DockRequest request, string state)
+    /// <param name="extra">More to ask for in the same start (§10.2): another contract's parameters, or the app's own options.</param>
+    public static string PairingUrl(Uri host, DockManifest manifest, DockRequest request, string state, IReadOnlyList<(string Name, string Value)>? extra = null)
     {
         var origin = DockRules.Origin(host);
         var url = manifest.Origin + manifest.PairingPath;
@@ -196,6 +230,8 @@ internal sealed class DockPairing(TimeProvider time)
         {
             parameters = [.. parameters, ("gated", "1")];
         }
+
+        parameters = [.. parameters, .. extra ?? []];
 
         var query = string.Join('&', parameters.Select(p => $"{p.Name}={Uri.EscapeDataString(p.Value)}"));
         return url + (url.Contains('?', StringComparison.Ordinal) ? "&" : "?") + query;
@@ -246,7 +282,7 @@ internal sealed class DockPairing(TimeProvider time)
         }
     }
 
-    private DockTurn TurnOf(Entry entry) => entry.Turn == DockTurn.Open && Now - entry.Pending.Created > Lifetime ? DockTurn.Over : entry.Turn;
+    private DockTurn TurnOf(Entry entry) => entry.Turn == DockTurn.Open && !entry.Answered && Now - entry.Pending.Created > Lifetime ? DockTurn.Over : entry.Turn;
 
     private DateTime Now => time.GetUtcNow().UtcDateTime;
 

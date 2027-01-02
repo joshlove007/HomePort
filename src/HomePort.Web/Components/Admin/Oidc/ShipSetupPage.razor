@@ -12,6 +12,7 @@
 
 <BrowserZone>
 <AdminPageShell Parent="/admin/oidc" Title="Sign in with SHIP" Description="People sign in to HomePort with their SHIP account. Password sign-in keeps working.">
+<HeldMappingsPanel />
 @if (!_loaded)
 {
     <MudSkeleton SkeletonType="SkeletonType.Rectangle" Height="112px" />
@@ -56,6 +57,13 @@ else
             @if (_check is { } check)
             {
                 <MudAlert Severity="@(check.Ok ? Severity.Success : Severity.Warning)" Class="mt-4">@check.Message</MudAlert>
+            }
+            @if (_connect is { } ship && ship == ShipSignIn.Origin(_address))
+            {
+                <MudAlert Severity="Severity.Info" Class="mt-4" data-hp-connect-offer="">
+                    <div>This SHIP can set itself up with HomePort: one approval here and one in SHIP, with nothing to copy.</div>
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small" Class="mt-2" Href="@($"{HomePort.Web.Connect.ShipConnect.PagePath}?address={Uri.EscapeDataString(ship)}")">Connect SHIP</MudButton>
+                </MudAlert>
             }
         </MudCardContent>
         <MudCardActions>
@@ -149,6 +157,9 @@ else
     private List<string> _resumes = [];
     private (bool Ok, string Message)? _check;
 
+    // The SHIP that said it can be connected in one go (C29); nobody is offered that before.
+    private string? _connect;
+
     private string BaseUrl => string.IsNullOrWhiteSpace(Options.PublicUrl) ? Navigation.BaseUri : Options.PublicUrl;
 
     private string RedirectUri => OidcFlow.RedirectUri(BaseUrl, OidcPresets.Ship);
@@ -230,6 +241,9 @@ else
             }
 
             _address = origin;
+            _connect = null;
+            // By itself: a SHIP that answers one of the two slowly doesn't hold up the other.
+            _ = OfferConnectAsync(origin);
             _check = await ShipSignIn.CheckAsync(Oidc, origin, CancellationToken.None) is { } problem
                 ? (false, problem)
                 : (true, "SHIP's sign-in provider answers. Register HomePort in it below.");
@@ -240,6 +254,18 @@ else
         }
     }
 
+    private async Task OfferConnectAsync(string origin)
+    {
+        await using var scope = Scopes.CreateAsyncScope();
+        var host = HomePort.Web.Dock.DockConnect.HostFor(Options, new Uri(Navigation.BaseUri));
+        var found = await HomePort.Web.Dock.DockConnect.FindAsync(scope.ServiceProvider, _caller, origin, host, CancellationToken.None);
+        if (_address == origin && found.Value is { Connects: true, PairingPath: not null, Id: HomePort.Web.Connect.ShipConnect.ShipAppId } manifest && manifest.Origin == origin)
+        {
+            _connect = origin;
+            await InvokeAsync(StateHasChanged);
+        }
+    }
+
     private async Task SaveAsync()
     {
         _busy = true;
@@ -247,13 +273,13 @@ else
         try
         {
             var request = Request;
-            if (_isAdmin && await OidcAdminRights.QuestionAsync(Scopes, now => ShipSignIn.After(now, request), CancellationToken.None) is { } question &&
-                !await UserConfirmDialog.AskAsync(Dialogs, new("Give admin rights?", question, "Confirm")))
+            var question = _isAdmin ? await OidcAdminRights.QuestionAsync(Scopes, now => ShipSignIn.After(now, request, _stored), CancellationToken.None) : null;
+            if (question is not null && !await UserConfirmDialog.AskAsync(Dialogs, new("Give admin rights?", question.Text, "Confirm")))
             {
                 return;
             }
 
-            if (await ConfirmBox.RunAsync(Dialogs, confirmation => ShipSignIn.SaveAsync(Scopes, _caller, request, CancellationToken.None, confirmation, off => _forgotten = off, _stored)) is { } refused)
+            if (await ConfirmBox.RunAsync(Dialogs, confirmation => ShipSignIn.SaveAsync(Scopes, _caller, request, CancellationToken.None, confirmation, off => _forgotten = off, _stored, question)) is { } refused)
             {
                 Snackbar.Add(refused, Severity.Error);
                 return;

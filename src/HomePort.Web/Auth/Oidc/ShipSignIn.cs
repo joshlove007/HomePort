@@ -81,7 +81,7 @@ internal static class ShipSignIn
             .Select(preset => (Preset: preset, Settings: config.GetProvider(preset.Id)))
             .Where(p => !string.IsNullOrWhiteSpace(p.Settings.ClientId) && p.Preset.DiscoveryUrlFor(p.Settings) is not null)
             .Where(p => p.Preset.Id == OidcPresets.Ship ||
-                        (!p.Preset.IsEntra && p.Preset.Id != "google" && PointsAtShip(p.Settings.Name, p.Preset.DiscoveryUrlFor(p.Settings), addresses)))
+                        (!p.Preset.IsEntra && p.Preset.Id != "google" && PointsAtShip(p.Settings, p.Preset.DiscoveryUrlFor(p.Settings), addresses)))
             .OrderByDescending(p => p.Settings.Enabled)
             .Select(p => p.Preset)
             .FirstOrDefault();
@@ -109,6 +109,10 @@ internal static class ShipSignIn
             : null;
     }
 
+    /// <summary>As below, or one that Connect SHIP set up for the SHIP it still points at.</summary>
+    internal static bool PointsAtShip(OidcProviderSettings provider, string? discoveryUrl, IEnumerable<string> addresses) =>
+        (provider.ConnectedShip is { } ship && PointsAtShip(string.Empty, discoveryUrl, [ship])) || PointsAtShip(provider.Name, discoveryUrl, addresses);
+
     /// <summary>
     /// A provider that's called SHIP, or whose discovery document is where SHIP serves it on one of SHIP's addresses (the
     /// host and port must match, so another app on the same host isn't taken for SHIP).
@@ -125,7 +129,8 @@ internal static class ShipSignIn
                                         trimmed.StartsWith("SHIP ", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>Why SHIP at <paramref name="origin"/> can't be used for sign-in yet, or null when it can.</summary>
-    public static async Task<string?> CheckAsync(OidcHttp oidc, string origin, CancellationToken cancellationToken)
+    public static async Task<string?> CheckAsync(
+        OidcHttp oidc, string origin, CancellationToken cancellationToken, Func<string, CancellationToken, Task<OidcDiscovery?>>? read = null)
     {
         if (!OidcHttp.IsSecureUrl(origin))
         {
@@ -135,7 +140,7 @@ internal static class ShipSignIn
         OidcDiscovery discovery;
         try
         {
-            discovery = await oidc.GetDiscoveryAsync(DiscoveryUrl(origin), fresh: true, cancellationToken);
+            discovery = await oidc.GetDiscoveryAsync(DiscoveryUrl(origin), fresh: true, cancellationToken, read: read);
         }
         catch (HttpRequestException exception) when (exception.StatusCode == HttpStatusCode.NotFound)
         {
@@ -162,11 +167,11 @@ internal static class ShipSignIn
     }
 
     /// <summary>The settings as <see cref="SaveAsync"/> leaves them, as far as they decide who gets which group (<see cref="OidcAdminRights"/>).</summary>
-    public static OidcConfig After(OidcConfig config, ShipSetupRequest request)
+    public static OidcConfig After(OidcConfig config, ShipSetupRequest request, OidcProviderSettings? loaded = null)
     {
         var (global, stored) = (FormSnapshot.Copy(config.Global), config.GetProvider(OidcPresets.Ship));
         global.Enabled = true;
-        return (config with { Global = global }).With(OidcPresets.Ship, OidcAdminRights.AsSaved(Ship, stored, Submitted(stored, request)));
+        return (config with { Global = global }).With(OidcPresets.Ship, OidcAdminRights.AsSaved(Ship, stored, Submitted(stored, request), config.Global, loaded));
     }
 
     private static OidcPreset Ship => OidcPresets.Find(OidcPresets.Ship)!;
@@ -213,7 +218,7 @@ internal static class ShipSignIn
     /// must answer first. Settings this page doesn't ask about are kept.
     /// </summary>
     public static async Task<string?> SaveAsync(IServiceScopeFactory scopes, CurrentUser caller, ShipSetupRequest request, CancellationToken cancellationToken, Confirmation? confirmation = null,
-        Action<IReadOnlyList<string>>? forgotten = null, OidcProviderSettings? loaded = null)
+        Action<IReadOnlyList<string>>? forgotten = null, OidcProviderSettings? loaded = null, RightsQuestion? agreed = null)
     {
         if (!await OidcAdminActions.IsAdminAsync(scopes, caller, cancellationToken))
         {
@@ -246,6 +251,12 @@ internal static class ShipSignIn
         }
 
         var provider = config.GetProvider(OidcPresets.Ship);
+        if (provider.Damaged)
+        {
+            // This page doesn't show everything a repair decides, such as the pinned keys.
+            return "The stored SHIP sign-in settings can't be read. Check and save them on SHIP's page under Admin > Single sign-on first.";
+        }
+
         var secrets = services.GetRequiredService<SecretStore>();
         var typed = Typed(request);
         if (typed.Length == 0 && provider.ClientSecretFile.Trim().Length == 0 &&
@@ -261,18 +272,12 @@ internal static class ShipSignIn
 
         confirmation ??= new Confirmation(request.Code);
         if (await OidcAdminActions.SaveProviderAsync(
-                scopes, caller, OidcPresets.Ship, Submitted(provider, request), typed.Length > 0 ? typed : SecretStore.Masked, confirmation, cancellationToken, forgotten, loaded) is { } refused)
+                scopes, caller, OidcPresets.Ship, Submitted(provider, request), typed.Length > 0 ? typed : SecretStore.Masked, confirmation, cancellationToken, forgotten, loaded, agreed, turnOn: true) is { } refused)
         {
             // There's no file field here to clear.
             return refused == CredentialBindings.ReenterFile("client secret") ? SecretFileMoved : refused;
         }
 
-        if (config.Global.Enabled)
-        {
-            return null;
-        }
-
-        config.Global.Enabled = true;
-        return await OidcAdminActions.SaveGlobalAsync(scopes, caller, config.Global, confirmation, cancellationToken);
+        return null;
     }
 }

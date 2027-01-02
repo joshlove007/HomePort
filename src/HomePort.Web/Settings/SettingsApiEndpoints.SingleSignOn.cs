@@ -264,16 +264,19 @@ internal static partial class SettingsApiEndpoints
             }
         }
 
-        return await SaveSsoAsync(call, now => untrusted.Aggregate(now with { Global = saved }, (config, p) => config.With(p.Key.Id, p.Value)), body, files,
-            async () =>
+        return await SaveSsoAsync(call, now => OidcAdminRights.WithShared(untrusted.Aggregate(now, (config, p) => config.With(p.Key.Id, p.Value)), saved), body, files,
+            async asked =>
             {
-                if (await OidcAdminActions.SaveGlobalAsync(call, stored, saved, null, cancellationToken) is { } refused)
+                if (await OidcAdminActions.SaveGlobalAsync(call, stored, saved, null, cancellationToken, asked) is { } refused)
                 {
                     return refused;
                 }
 
-                foreach (var (preset, provider) in untrusted)
+                foreach (var preset in untrusted.Keys)
                 {
+                    // As the save above left it: it may hold mappings back.
+                    var provider = await store.GetCheckedAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(preset.Id), cancellationToken);
+                    provider.TrustProviderTwoFactor = false;
                     await store.SaveAsync(OidcProviderSettings.SectionFor(preset.Id), provider, cancellationToken);
                     AdminAudit.Add(call.Db, call.Caller, call.Time, OidcAdminActions.ProviderAction,
                         $"{preset.Id}: its second step doesn't count until a person says so, because an API token turned single sign-on on");
@@ -414,14 +417,13 @@ internal static partial class SettingsApiEndpoints
         }
 
         // The save itself switches off what was trusted at another address, and records it.
-        var kept = OidcAdminRights.AsSaved(preset, stored, saved);
-        return await SaveSsoAsync(call, now => now.With(preset.Id, kept), body, files,
-            () => OidcAdminActions.SaveProviderAsync(call, preset.Id, saved, body.ClientSecret ?? SecretStore.Masked, null, cancellationToken), cancellationToken);
+        return await SaveSsoAsync(call, now => now.With(preset.Id, OidcAdminRights.AsSaved(preset, stored, saved, now.Global)), body, files,
+            asked => OidcAdminActions.SaveProviderAsync(call, preset.Id, saved, body.ClientSecret ?? SecretStore.Masked, null, cancellationToken, agreed: asked), cancellationToken);
     }
 
     /// <summary>What both single sign-on areas check around their save: what it does to who gets in, and what else needs it.</summary>
     private static async Task<AdminError?> SaveSsoAsync<TBody>(
-        AdminCall call, Func<OidcConfig, OidcConfig> change, TBody body, SecretFiles files, Func<Task<AdminError?>> save, CancellationToken cancellationToken)
+        AdminCall call, Func<OidcConfig, OidcConfig> change, TBody body, SecretFiles files, Func<RightsQuestion?, Task<AdminError?>> save, CancellationToken cancellationToken)
         where TBody : IGivesAdminRights, IChangesWhoSignsIn
     {
         var before = await OidcConfig.LoadAsync(Store(call), cancellationToken);
@@ -431,12 +433,13 @@ internal static partial class SettingsApiEndpoints
             return unasked;
         }
 
-        if (AdminRights(call, await OidcAdminRights.QuestionAsync(call.Db, Store(call), change, cancellationToken, whileFollowing: call.IsToken), body) is { } rights)
+        var question = await OidcAdminRights.QuestionAsync(call.Db, Store(call), change, cancellationToken, whileFollowing: call.IsToken);
+        if (AdminRights(call, question?.Text, body) is { } rights)
         {
             return rights;
         }
 
-        return await SignInMethods.KeepAnAdminWayInAsync(call.Services, files, save, cancellationToken, named: call.Allows(AgentScopes.Read));
+        return await SignInMethods.KeepAnAdminWayInAsync(call.Services, files, () => save(question), cancellationToken, named: call.Allows(AgentScopes.Read));
     }
 
     /// <summary>The mappings to store, checked as the page checks them: only what's new or different.</summary>

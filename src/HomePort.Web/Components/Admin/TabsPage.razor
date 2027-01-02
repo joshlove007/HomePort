@@ -667,33 +667,13 @@ else
 
     private async Task DeleteAsync(Tab tab)
     {
-        if (!await ConfirmAsync("Delete tab", $"Delete {tab.Name}? It disappears from everyone's menu. This can't be undone."))
+        var question = TabsAdmin.DeleteQuestion(tab.Name);
+        if (!await ConfirmAsync(question.Title, question.Message, question.Yes))
         {
             return;
         }
 
-        if (await ChangeInScopeAsync(async (services, caller) =>
-        {
-            var db = services.GetRequiredService<HomePortDb>();
-            var existing = await db.Tabs.FindAsync(tab.Id);
-            if (existing is not null)
-            {
-                // Its app address on the gate goes with it; that's a gate change, so it takes an Admin.
-                if ((await AppAddresses.RemoveForDeletedTabAsync(db, caller, Time, existing)).Error is { } refused)
-                {
-                    return refused;
-                }
-
-                var tabId = existing.Id;
-                await TabsAdmin.DeleteTabAsync(db, existing, CancellationToken.None);
-                AdminAudit.Add(db, caller, Time, "tab.delete", AdminAudit.Describe("Tab", tabId, existing.Name));
-                await db.SaveChangesAsync();
-                await TabFrameHints.ForgetAsync(db, services.GetRequiredService<SettingsStore>(), tabId, CancellationToken.None);
-                await HomePort.Web.Dock.DockApps.ForgetAsync(db, services.GetRequiredService<SettingsStore>(), tabId, CancellationToken.None);
-            }
-
-            return null;
-        }, $"Deleted {tab.Name}") is null)
+        if (await ChangeInScopeAsync((services, caller) => TabsAdmin.DeleteForPageAsync(services, caller, Time, tab.Id), $"Deleted {tab.Name}") is null)
         {
             await Gate.ReloadAsync();
         }

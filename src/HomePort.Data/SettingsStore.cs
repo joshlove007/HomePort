@@ -98,7 +98,7 @@ public sealed partial class SettingsStore(HomePortDb db, TimeProvider time, ILog
 
         var strict = (settings as ReadableWhenDamaged)!;
         strict.StandIn();
-        strict.NameLost(PutTogether(json, strict));
+        strict.KeepFrom(PutTogether(json, strict));
         return settings;
     }
 

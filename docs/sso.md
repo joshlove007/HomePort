@@ -168,6 +168,88 @@ admin.
 
 ## Sign in with SHIP
 
+### Connect SHIP: one approval in each app
+
+A SHIP that can connect in one go sets up its tab, signing in and its people together, with nothing to copy. SHIP
+says in its Dock manifest whether it can, and only then HomePort shows **Connect SHIP**: in the tab editor once you entered
+SHIP's address and chose **Docked**, and on **Set up SHIP sign-in** after **Check SHIP**. With any other SHIP, use the steps further down.
+
+1. Check SHIP's address, leave **Everything in HomePort** and **People and groups** ticked or not, and press
+   **Continue to SHIP**. HomePort asks you to confirm it's you.
+2. SHIP's own page opens. A SHIP admin chooses **Allow** there.
+3. You come back to HomePort, which finishes by itself and shows three results: SHIP in HomePort, sign in with SHIP, and
+   people and groups. Each stands alone: what works stays when another one doesn't. **Try again** repeats only what
+   HomePort can do by itself; **Ask SHIP again** needs a new Allow.
+4. **Link my account to SHIP** links your own account, and **See who changes** shows what following SHIP's people would do.
+   Nothing about people changes before you turn that on there.
+
+It needs https on both sides, two names under one domain of your own (`home.example.com` and `ship.example.com`), and
+HomePort open at its public address. HomePort connects to one SHIP at a time. Nobody becomes an Admin or Co-Admin by
+connecting: group mappings that would do that are held back. HomePort shows each one with the people in the group, on the
+result page, under Groups and on the SHIP and single sign-on pages, and it counts only once you tick it and choose **Allow**.
+Changing the mapping or saving the provider doesn't let it go, and a new mapping for the same group written another way
+(`/Crew` next to `Crew`) is held back too, also when an import from Organizr brings it: its report names it. Someone whose group both the held-back mapping and another one find gets nothing
+through the other one either until you allow it. Until then it gives nobody its level, and whoever is an
+Admin or Co-Admin already stays what they are. HomePort needs SHIP's people for that list, so connect with **People and
+groups**. Your other ways to sign in stay as they are.
+
+For now every such mapping stays held back, and the page says why: SHIP's list has each group's name, but not the text it
+sends for the group at sign-in, which can also be the group's path in the directory. HomePort doesn't guess who is meant. A
+later SHIP will say it. Until then, give people their level under Users, or take people from SHIP and choose the group
+there. It also stays held back when HomePort reads groups from another claim than `groups`.
+
+A held-back mapping belongs to the SHIP you connected. It stays with a new client at the same SHIP. When you
+point the provider at another address, HomePort names the groups and the level each gives, and asks whether they may count
+there. Only what it named counts after your yes. A held-back name that no mapping uses any more is forgotten then. If the address was changed another way, the button next to the mapping asks.
+If someone changes the settings behind that question before your yes, such as whether people's groups are updated at
+sign-in, nothing is saved and HomePort asks again.
+
+When HomePort is shown inside another page, **Connect SHIP** goes on in a tab of its own, because SHIP's approval has to be
+there.
+
+The approval holds for 2 minutes and works once. HomePort's server must be able to open SHIP's address, on your
+home network or outside, and not through a redirect to another address. When another
+SHIP answers, when SHIP's answer doesn't match what HomePort asked for, or when SHIP says the approval was used before,
+HomePort connects nothing, docking included. Start again then. A SHIP tab you had before stays. The first and the last
+also raise a security alert. An answer HomePort can't read in full counts as one that doesn't match. After another refusal,
+or an answer that got lost, docking goes on. If HomePort itself fails while it saves sign-in, **Try again** repeats only
+that, and nobody has to allow anything again. If it lost SHIP's answer, that counts as an answer that got lost. When SHIP's
+sign-in details aren't complete, the page says what's missing, docking goes on, and **Try again** reads only them again.
+If they name another address by then, or none, HomePort throws the secret away, doesn't set up sign-in, and raises a
+security alert. The SHIP tab stays as an ordinary docked app. When this attempt added it, and nobody changed it since,
+**Remove this tab** on the page deletes it, as **Delete** under Tabs does.
+
+Only SHIP can be connected here. For another app's address the page says that it isn't a SHIP, and asks it for nothing more.
+
+While HomePort can't read settings that connecting goes by, such as single sign-on, what's saved about following SHIP, which
+apps are docked, the gate, or recovery and sign-up, **Connect SHIP** changes nothing and says which of them it is. When that
+happens halfway, **Try again** goes on once they're repaired. If HomePort noticed before it asked SHIP for the sign-in
+details, **Try again** only docks SHIP, and sign-in needs a new **Allow** (**Ask SHIP again**).
+
+Connecting again repairs a SHIP sign-in whose secret is missing or refused. For the same SHIP and the same client, the group
+mappings you had count again as they did before, and the page names each one that gives Admin or Co-Admin, with the people in
+it when HomePort can tell. A mapping that was held back stays held back.
+
+If HomePort's public address changes in between, SHIP's admin has to allow it again. When signing in with SHIP works
+already, HomePort keeps it as it is, unless you ask for a new one. A new one means a new secret in SHIP, so the old one stops. If that goes wrong halfway, signing in with SHIP may
+stop until you connect again; the Local account keeps working.
+
+**To undo it,** there's no single button yet. The result page lists these steps too, under **How to undo this**, and only the ones
+there's something to undo for:
+
+1. Make sure an Admin can sign in without SHIP, for example with the
+   Local account (**Admin → Sign-in → Single sign-on → Local account**). HomePort refuses to turn SHIP's sign-in off when no Admin
+   could sign in any more.
+2. If HomePort follows SHIP's people, choose **Turn off** under **Users and groups from SHIP**. **Put back as before** also
+   undoes what following changed about people.
+3. On SHIP's page under **Single sign-on**, switch off **Show this provider on the sign-in page** and save. Whoever only has SHIP
+   to sign in with can't get in any more.
+4. Under **Tabs**, choose **Delete…** in the menu of SHIP's tab.
+
+SHIP keeps its side until an admin removes HomePort there.
+
+### Set it up by hand
+
 SHIP 1.4 and later is an OpenID Connect provider ([SHIP's guide](https://github.com/joshlove007/SHIP/blob/main/docs/oidc-provider.md);
 it needs the SHIP broker). **Admin → Sign-in → Single sign-on → SHIP → Set up SHIP sign-in** sets HomePort up from
 SHIP's address:
@@ -368,6 +450,8 @@ HomePort manages its own people again, and HomePort passwords work again. Choose
 - **Keep everyone as they are now.** Accounts that came from SHIP have no password, so they keep signing in with SHIP.
 - **Put back as before.** Levels, names and accounts go back to what they were, and accounts that came from SHIP are
   disabled. The page lists all of it first. People SHIP disabled stay disabled unless you tick them.
+
+Single sign-on's own group mappings count again from then on. When they give people admin rights, HomePort says who and asks first.
 
 If you turn it on again, whoever was blocked only by "Put back as before" is listed separately, with one button that ticks
 them all.
@@ -730,6 +814,7 @@ The page lists what's in each group. In more detail:
   last and which hosts people may return to. Where the sign-in page's links lead (**Forgot password**, **Forgot username**,
   **Create account**) asks too, and only an Admin may change it; what the page says doesn't ask. `PUT /api/v2/config`
   with a session asks for the same as `current_password` or `code`, and for every key but the portal's and the homepage's.
+  When a single sign-on key gives people admin rights, it says who and wants `giveAdminRights: true` with it.
 - **Admin › App sign-on** for Jellyfin and Seerr, which get people's passwords when they sign in.
 - **Where things go that people type or send**: a new gate app, another host or address for one (also through its tab's app
   address, an import of gate rules and an agent's plan), passing the Organizr-compatible cookie or more cookies to it, sending

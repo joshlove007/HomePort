@@ -200,6 +200,11 @@ stay as set up in HomePort, and the report says so:
 
 To use Organizr's instead, turn it off in HomePort and import again.
 
+Group mappings from Organizr are held back like those from any other save: one that finds the same people as a mapping that
+already waits for an Admin waits too ([sso.md](sso.md#connect-ship-one-approval-in-each-app)), whether single sign-on is on or off
+during the import. The report names it and says where to allow it. When HomePort can't read the provider it would wait for, the
+import stops and nothing is written.
+
 An import is refused, before anything is written, when no Admin could sign in afterwards or when the Admin running it
 couldn't, and the dry run says so. Only ways in that surely still work count. A single sign-on link counts when HomePort
 could already use its provider (it's on, with a client id and a secret unless it needs none) and the import leaves it

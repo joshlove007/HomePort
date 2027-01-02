@@ -1,4 +1,5 @@
 @using HomePort.Web.Admin
+@using HomePort.Web.Connect
 @using HomePort.Web.Dock
 @using HomePort.Web.Hosting
 @using HomePort.Web.Tabs
@@ -142,6 +143,13 @@
                     <div class="mud-text-secondary">For automation: @string.Join(", ", new[] { agent.Mcp is { } mcp ? $"MCP at {mcp}" : null, agent.OpenApi is { } api ? $"OpenAPI at {api}" : null }.OfType<string>())</div>
                 }
             </div>
+            @if (Connects(manifest) && !_reapproving && _dock is null)
+            {
+                <MudAlert Severity="Severity.Info" Dense="true" Class="mt-2" data-hp-connect-offer="">
+                    <div>This SHIP can set up its tab, signing in and people together: one approval here and one in SHIP, with nothing to copy.</div>
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small" Class="mt-2" Href="@($"{ShipConnect.PagePath}?address={Uri.EscapeDataString(manifest.Origin)}")">Connect SHIP</MudButton>
+                </MudAlert>
+            }
             @if (_reapproving)
             {
                 <p class="mt-2 mb-0">Tick what @manifest.Name may do from now on. Pairing again opens its own page for its admin, and the tab keeps what it has now until that's done.</p>
@@ -754,6 +762,10 @@
     }
 
     private async Task<CurrentUser> CallerAsync() => CurrentUser.From((await AuthenticationState).User);
+
+    // A SHIP that says it can be connected in one go (C29): then that's offered first.
+    private bool Connects(DockManifest manifest) =>
+        manifest is { Connects: true, Id: ShipConnect.ShipAppId, PairingPath: not null } && _site == DockSite.Same && _gate is not { Gated: true } && _hostProblem is null;
 
     private async Task FindAsync(bool quiet = false, CancellationToken superseded = default)
     {

@@ -1,4 +1,9 @@
 using HomePort.Data;
+using HomePort.Web.Admin;
+using HomePort.Web.Auth;
+using HomePort.Web.Components.Admin;
+using HomePort.Web.Dock;
+using HomePort.Web.Gate.Proxy;
 using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Tabs;
@@ -29,6 +34,35 @@ internal static class TabsAdmin
     {
         db.Tabs.Remove(tab);
         return db.SaveChangesAsync(cancellationToken);
+    }
+
+    public static UserConfirmation DeleteQuestion(string name) => new("Delete tab", $"Delete {name}? It disappears from everyone's menu. This can't be undone.", "Delete");
+
+    /// <summary>
+    /// A page's <b>Delete</b>, inside its transaction: the tab with its app address, frame hint and docking, audited. The page
+    /// reloads the gate afterwards. A tab that's gone already is fine.
+    /// </summary>
+    public static async Task<AdminError?> DeleteForPageAsync(IServiceProvider services, CurrentUser caller, TimeProvider time, int id)
+    {
+        var db = services.GetRequiredService<HomePortDb>();
+        if (await db.Tabs.FindAsync(id) is not { } tab)
+        {
+            return null;
+        }
+
+        // Its app address on the gate goes with it; that's a gate change, so it takes an Admin.
+        if ((await AppAddresses.RemoveForDeletedTabAsync(db, caller, time, tab)).Error is { } refused)
+        {
+            return refused;
+        }
+
+        await DeleteTabAsync(db, tab, CancellationToken.None);
+        AdminAudit.Add(db, caller, time, "tab.delete", AdminAudit.Describe("Tab", id, tab.Name));
+        await db.SaveChangesAsync();
+        var settings = services.GetRequiredService<SettingsStore>();
+        await TabFrameHints.ForgetAsync(db, settings, id, CancellationToken.None);
+        await DockApps.ForgetAsync(db, settings, id, CancellationToken.None);
+        return null;
     }
 
     public static Task ReorderTabAsync(HomePortDb db, IReadOnlyList<int> ids, CancellationToken cancellationToken) =>

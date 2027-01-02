@@ -122,6 +122,26 @@ internal sealed class OidcProviderSettings : ReadableWhenDamaged
     /// <summary>When empty, the global mappings apply.</summary>
     public Dictionary<string, int>? GroupMappings { get; set; } = [];
 
+    /// <summary>
+    /// HomePort's own: mapped groups (the provider's or the shared mappings') that count for nothing here until an Admin
+    /// allows each after seeing who it makes an Admin or Co-Admin (<see cref="HeldMappings"/>). Connecting SHIP fills it.
+    /// Somebody in one of them keeps the level they have, and a new account gets what their other groups give. A stored
+    /// <c>null</c> can't be read: nobody could tell what waited.
+    /// </summary>
+    public List<string> HeldGroups { get; set => field = value ?? []; } = [];
+
+    /// <summary>
+    /// HomePort's own: the address <see cref="HeldGroups"/> were held for (<see cref="OidcAdminRights.AddressText"/>). At any
+    /// other, the ordinary question about Admin rights decides, and its yes lets go of those it names (<see cref="OidcAdminRights.LetGo"/>).
+    /// </summary>
+    public string? HeldFor { get; set; }
+
+    /// <summary>
+    /// HomePort's own: the SHIP that Connect SHIP set this provider up for, so it's known as SHIP without a docked tab or a name that
+    /// says so (<see cref="ShipSignIn.Find"/>). It says nothing once <see cref="DiscoveryUrl"/> is somewhere else.
+    /// </summary>
+    public string? ConnectedShip { get; set; }
+
     /// <summary><see cref="UpdateGlobal"/>, <see cref="UpdateOn"/> or <see cref="UpdateOff"/>.</summary>
     [Decides]
     public string UpdateGroupsOnLogin { get; set; } = UpdateGlobal;
@@ -231,6 +251,15 @@ internal sealed class OidcProviderSettings : ReadableWhenDamaged
 
     private bool KnowsTwoFactor => TwoFactor is TwoFactorNone or TwoFactorAdmins or TwoFactorEveryone;
 
+    // So the question before a repair names what would stop waiting, as the save itself does.
+    protected override void KeepHeld(ReadableWhenDamaged left)
+    {
+        if (left is OidcProviderSettings settings)
+        {
+            (HeldGroups, HeldFor) = (settings.HeldGroups, settings.HeldFor);
+        }
+    }
+
     // 0 hours never checks again.
     protected override void BeStrict() => (TwoFactor, TrustProviderTwoFactor, RecheckHours) = (TwoFactorEveryone, false, 24);
 
@@ -287,6 +316,12 @@ internal sealed class OidcProviderSettings : ReadableWhenDamaged
     public static string SectionFor(string providerId) => $"{OidcSettings.Section}.{providerId}";
 
     public static string SecretName(string providerId) => IdentityProtectionNames.HomePort.ClientSecret(SectionFor(providerId));
+
+    /// <summary>The mappings that are set up for this provider, as they're looked up: its own, else the shared ones. Held ones too (<see cref="Holds"/>).</summary>
+    public Dictionary<string, int> MappingTable(OidcSettings global) => GroupMapper.Table(GroupMappings is { Count: > 0 } own ? own : global.GroupMappings ?? []);
+
+    /// <summary>Whether the mapping for <paramref name="key"/> waits for an Admin (<see cref="HeldGroups"/>).</summary>
+    public bool Holds(string key) => HeldGroups.Contains(key, StringComparer.OrdinalIgnoreCase);
 
     public bool ShouldUpdateGroups(OidcSettings global) => UpdateGroupsOnLogin switch
     {

@@ -32,6 +32,10 @@
         </MudButton>
     </Actions>
     <ChildContent>
+        @if (!_unreadable)
+        {
+            <HeldMappingsPanel />
+        }
         @if (_unreadable)
         {
             <MudAlert Severity="Severity.Warning" id="hp-ship-unreadable">
@@ -554,8 +558,15 @@
         _busy = true;
         try
         {
+            var question = await ReadAsync(db => OidcAdminRights.AfterFollowingAsync(db, new SettingsStore(db, Time), CancellationToken.None));
+            if (question is not null && !await UserConfirmDialog.AskAsync(Dialogs, new("Give admin rights?",
+                    "Once HomePort no longer follows SHIP, its own single sign-on settings count again. " + question.Text, "Confirm")))
+            {
+                return;
+            }
+
             var error = await ChangeInScopeAsync(
-                (services, caller) => ShipSwitch.TurnOffAsync(services, caller, Time, _undo, new HashSet<int>(_undoTicks), null, CancellationToken.None), "HomePort no longer follows SHIP");
+                (services, caller) => ShipSwitch.TurnOffAsync(services, caller, Time, _undo, new HashSet<int>(_undoTicks), null, CancellationToken.None, question), "HomePort no longer follows SHIP");
             if (error is null)
             {
                 _turningOff = false;
