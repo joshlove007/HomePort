@@ -8,17 +8,25 @@ namespace HomePort.Web.Compat;
 
 /// <summary>
 /// A compat request body as Organizr reads it (docs/spec/api/index.md, "Request bodies"): POST takes JSON when the
-/// content type says so and a form otherwise; PUT and DELETE only read JSON. Values are kept as text so the same
+/// content type says so and a form otherwise; PUT and DELETE only read JSON. JSON sent as anything else is read too, where
+/// Organizr sees nothing: it's what a script sends that forgot the content type. Values are kept as text so the same
 /// helpers parse <c>1</c>, <c>"1"</c> and <c>true</c>.
 /// </summary>
 internal sealed class CompatBody
 {
     private readonly Dictionary<string, string?> _values;
 
-    private CompatBody(Dictionary<string, string?> values, JsonElement? json)
+    private readonly bool _notFields;
+
+    private HashSet<string> _repeated = [];
+
+    private bool _hasFiles;
+
+    private CompatBody(Dictionary<string, string?> values, JsonElement? json, bool notFields = false)
     {
         _values = values;
         Json = json;
+        _notFields = notFields;
     }
 
     /// <summary>The parsed JSON body, when there was one (reorder requests send an array).</summary>
@@ -28,45 +36,136 @@ internal sealed class CompatBody
 
     public const string UnreadableMessage = "The request body can't be read as JSON, so nothing was done.";
 
+    private static AdminError UnreadableForm { get; } = new(StatusCodes.Status400BadRequest, UnreadableFormMessage);
+
+    private static AdminError NotFields { get; } = new(StatusCodes.Status400BadRequest, NotFieldsMessage);
+
+    public const string NotFieldsMessage = "The request body has to be a JSON object or a form with this route's own fields, so nothing was done.";
+
+    public const string UnreadableFormMessage = "The form can't be read, so nothing was done.";
+
     public bool IsEmpty => _values.Count == 0;
 
     /// <summary>Reads it. JSON that can't be read is refused (<see cref="ReadJsonAsync"/>).</summary>
     public static async Task<CompatBody> ReadAsync(HttpRequest request)
     {
         var values = new Dictionary<string, string?>(StringComparer.Ordinal);
-        if (IsJson(request))
+        var (isJson, isEmpty) = await LookAsync(request);
+        if (isJson)
         {
             if (await ReadJsonAsync(request) is not { } root)
             {
                 return new CompatBody(values, null);
             }
 
+            HashSet<string> repeated = new(StringComparer.Ordinal);
             if (root.ValueKind == JsonValueKind.Object)
             {
                 foreach (var property in root.EnumerateObject())
                 {
-                    values[property.Name] = AsText(property.Value);
+                    if (!values.TryAdd(property.Name, AsText(property.Value)))
+                    {
+                        values[property.Name] = AsText(property.Value);
+                        repeated.Add(property.Name);
+                    }
                 }
             }
 
-            return new CompatBody(values, root);
+            // An empty list or text is how some clients send no fields.
+            var nothing = root.ValueKind is JsonValueKind.Object or JsonValueKind.Null || (root.ValueKind == JsonValueKind.Array && root.GetArrayLength() == 0) ||
+                (root.ValueKind == JsonValueKind.String && root.GetString() is "");
+            return new CompatBody(values, root, notFields: !nothing) { _repeated = repeated };
         }
 
         if (HttpMethods.IsPost(request.Method) && request.HasFormContentType)
         {
-            var form = await request.ReadFormAsync(request.HttpContext.RequestAborted);
+            var form = await ReadFormAsync(request);
             foreach (var (key, value) in form)
             {
                 values[key] = value.ToString();
             }
+
+            return new CompatBody(values, null, notFields: values.Keys.Any(LooksLikeJson))
+            {
+                _repeated = [.. form.Where(field => field.Value.Count > 1).Select(field => field.Key)], _hasFiles = form.Files.Count > 0,
+            };
         }
 
-        return new CompatBody(values, null);
+        return new CompatBody(values, null, notFields: !isEmpty);
     }
+
+    /// <summary>
+    /// The same, and a body in the wrong form is refused (a 400): one that isn't plainly the route's own <paramref name="fields"/>. An
+    /// empty one is fine, and so are other fields next to the route's own.
+    /// </summary>
+    public static async Task<CompatBody> ReadFieldsAsync(HttpRequest request, params IReadOnlyCollection<string> fields)
+    {
+        var body = await ReadAsync(request);
+        // Organizr's own pages send it with everything.
+        var sent = body._values.Keys.Where(key => !key.Equals("formKey", StringComparison.OrdinalIgnoreCase)).ToList();
+        var none = sent.Count > 0 && !sent.Exists(fields.Contains);
+        var otherCapitals = sent.Exists(key => !fields.Contains(key) && fields.Contains(key, StringComparer.OrdinalIgnoreCase));
+        return body._notFields || body._hasFiles || none || otherCapitals || body._repeated.Overlaps(fields) ? throw RequestBody.Refuse(request, NotFields) : body;
+    }
+
+    /// <summary>The form sent; one that can't be read (cut off, or a name that's too long) is a 400.</summary>
+    public static async Task<IFormCollection> ReadFormAsync(HttpRequest request)
+    {
+        try
+        {
+            return await request.ReadFormAsync(request.HttpContext.RequestAborted);
+        }
+        catch (Exception exception) when (exception is InvalidDataException or IOException and not BadHttpRequestException && !request.HttpContext.RequestAborted.IsCancellationRequested)
+        {
+            throw RequestBody.Refuse(request, UnreadableForm);
+        }
+    }
+
+    /// <summary>
+    /// Whether the body is JSON, by its content type or else by how it starts, and whether there's nothing in it. Leaves it to be read
+    /// from its start.
+    /// </summary>
+    public static async Task<(bool IsJson, bool IsEmpty)> LookAsync(HttpRequest request)
+    {
+        if (IsJson(request))
+        {
+            return (true, false);
+        }
+
+        // Every request to /api/v2 that isn't a GET has one.
+        if (request.Body is not RequestBody body)
+        {
+            return (false, request.ContentLength is null or 0);
+        }
+
+        var first = First((await body.PeekAsync(Skipped, request.HttpContext.RequestAborted)).Span);
+        return (first is (byte)'{' or (byte)'[', first is null);
+    }
+
+    /// <summary>The same for a body already read into <paramref name="sent"/>.</summary>
+    public static bool IsJsonBody(HttpRequest request, MemoryStream sent) =>
+        IsJson(request) || First(sent.GetBuffer().AsSpan(0, (int)sent.Length)) is (byte)'{' or (byte)'[';
+
+    private static readonly byte[] Blanks = [0x20, 0x09, 0x0D, 0x0A];
+
+    // Those and a byte order mark.
+    private static readonly byte[] Skipped = [.. Blanks, 0xEF, 0xBB, 0xBF];
+
+    private static byte? First(ReadOnlySpan<byte> sent) =>
+        sent.IndexOfAnyExcept(Skipped) is var at and >= 0 ? sent[at] : null;
+
+    // JSON that was encoded as a form's name.
+    private static bool LooksLikeJson(string key) => key.AsSpan().TrimStart() is ['{' or '[', ..];
 
     /// <summary>The JSON sent, or null when nothing was, which has no fields, as Organizr reads it. JSON that can't be read is a 400.</summary>
     public static async Task<JsonElement?> ReadJsonAsync(HttpRequest request)
     {
+        if (request.Body is RequestBody body)
+        {
+            // Drops the blanks in front rather than collecting them.
+            await body.PeekAsync(Blanks, request.HttpContext.RequestAborted);
+        }
+
         using var sent = new MemoryStream();
         await request.Body.CopyToAsync(sent, request.HttpContext.RequestAborted);
         return await ParseJsonAsync(request, sent);
@@ -75,7 +174,7 @@ internal sealed class CompatBody
     /// <summary>The same for a body already read into <paramref name="sent"/>.</summary>
     public static async Task<JsonElement?> ParseJsonAsync(HttpRequest request, MemoryStream sent)
     {
-        if (!sent.GetBuffer().AsSpan(0, (int)sent.Length).ContainsAnyExcept(" \t\r\n"u8))
+        if (!sent.GetBuffer().AsSpan(0, (int)sent.Length).ContainsAnyExcept(Blanks))
         {
             return null;
         }

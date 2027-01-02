@@ -50,6 +50,9 @@ Almost every route answers `Content-Type: application/json;charset=UTF-8` (a few
   JSON. Otherwise the form body (`application/x-www-form-urlencoded` or multipart) is used.
 * `PUT`, `DELETE`, `PATCH`: only a JSON body (`Content-Type: application/json`) is read; any other
   content type means "no data".
+* HomePort also reads JSON sent without that content type, on all of them: when the body starts with `{` or `[`. JSON that can't
+  be read is refused (`400`), and so is a form that can't be read. Making an invite also refuses a body in the wrong form.
+  Everywhere else unknown fields are ignored, as [below](#common-error-payloads-used-by-many-write-routes). An empty body, `{}` and `[]` mean "no data".
 * `GET`: query string only.
 * The Organizr web UI sends POST as form-encoded and PUT as JSON, always adding a `formKey`
   field/header (see below).
