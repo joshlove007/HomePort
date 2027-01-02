@@ -1995,6 +1995,8 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
     [InlineData("user.update", "User {0} 'x': username, password", null, false, "by the Admin alerts-resetter")]
     [InlineData("user.update", "User {0} 'x': password", "Organizr API", null, "by a script (HomePort's API key)")]
     [InlineData("user.update", "User {0} 'x': email, password, from Organizr", null, false, "by an import from Organizr")]
+    [InlineData("user.update", "User {0} 'x': password, from Organizr", null, true, "by an import from Organizr")]
+    [InlineData("user.update", "User {0} 'x': password, from Organizr", "command line", null, "by an import from Organizr")]
     [InlineData("user.update", "User {0} 'x': password", null, true, null)]
     [InlineData("user.update", "User {0} 'x': group 0 to 1, local password copy removed, from directory group mapping", null, null, null)]
     [InlineData("user.update", "User {0} 'x': password; was 'y'", null, false, null)]
@@ -2024,13 +2026,14 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         var raised = await ScanAsync();
         if (how is null)
         {
-            Assert.DoesNotContain(raised, a => a.Title.StartsWith("Password reset", StringComparison.Ordinal));
+            Assert.DoesNotContain(raised, a => a.Title.StartsWith("Password ", StringComparison.Ordinal));
             return;
         }
 
         var alert = Assert.Single(raised);
-        Assert.Equal(($"Password reset for admin {admin.Username}", SecurityEvent.ProtectionOff, false), (alert.Title, alert.Event, alert.Always));
-        Assert.StartsWith($"The password of {admin.Username} was reset {how.Replace("alerts-resetter", resetter.Username, StringComparison.Ordinal)}", alert.Text, StringComparison.Ordinal);
+        var set = detail.EndsWith("from Organizr", StringComparison.Ordinal) ? "set again" : "reset";
+        Assert.Equal(($"Password {set} for admin {admin.Username}", SecurityEvent.ProtectionOff, false), (alert.Title, alert.Event, alert.Always));
+        Assert.StartsWith($"The password of {admin.Username} was {set} {how.Replace("alerts-resetter", resetter.Username, StringComparison.Ordinal)}", alert.Text, StringComparison.Ordinal);
         Assert.Contains($" on {Now.ToString("d MMMM yyyy", System.Globalization.CultureInfo.InvariantCulture)}, {Now.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture)} (UTC).", alert.Text, StringComparison.Ordinal);
         Assert.DoesNotContain("192.0.2.1", alert.Text, StringComparison.Ordinal);
         Assert.Null(alert.Address);
@@ -2052,6 +2055,42 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         Assert.DoesNotContain(await ScanAsync(), a => a.Title == "Password reset for admin alerts-reset-switch");
 
         Task ResetAsync() => AuditAsync("user.password-reset", $"User {admin.Id} 'alerts-reset-switch'", null);
+    }
+
+    [Fact]
+    public async Task Another_way_or_person_to_reset_an_admin_s_password_is_told_at_once()
+    {
+        await UseSettingsAsync();
+        var admin = await Factory.AddUserAsync("alerts-reset-ways", GroupLevels.Admin);
+        var one = await Factory.AddUserAsync("alerts-ways-one", GroupLevels.Admin);
+        var two = await Factory.AddUserAsync("alerts-ways-two", GroupLevels.Admin);
+        await ScanAsync();
+
+        (string Action, string After, User? By, string? Via)[] ways =
+        [
+            ("user.password_reset", ": password; reset with an emailed link", admin, null),
+            ("user.password-reset", "", one, null), ("user.password-reset", "", two, null),
+            ("user.password-reset", "", one, "api:12"), ("user.password-reset", "", one, "api:13"), ("user.password-reset", "", two, "mcp:12"),
+            ("user.password-reset", "", null, "command line"), ("user.update", ": password", null, "Organizr API"),
+            ("user.update", ": password, from Organizr", one, null),
+        ];
+        foreach (var way in ways)
+        {
+            await ResetAsync(way);
+            Assert.Single(await ScanAsync(), a => a.Account == admin.Username);
+            await ResetAsync(way);
+            Assert.DoesNotContain(await ScanAsync(), a => a.Account == admin.Username);
+        }
+
+        Task ResetAsync((string Action, string After, User? By, string? Via) way) => Factory.UpdateAsync(async db =>
+        {
+            db.AuditLog.Add(new AuditEntry
+            {
+                Time = Now, UserId = way.By?.Id, Username = way.By?.Username ?? way.Via, Via = way.By is null ? null : way.Via, Action = way.Action,
+                Detail = $"User {admin.Id} 'alerts-reset-ways'{way.After}",
+            });
+            await db.SaveChangesAsync(Ct);
+        });
     }
 
     [Fact]
@@ -2081,7 +2120,8 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         Assert.DoesNotContain(PasswordReset, Assert.Single(raised, a => a.Title == "alerts-told-a is now an Admin").Text, StringComparison.Ordinal);
         foreach (var name in new[] { "alerts-told-b", "alerts-told-c", "alerts-told-d" })
         {
-            Assert.Contains(PasswordReset, Assert.Single(raised, a => a.Account == name).Text, StringComparison.Ordinal);
+            Assert.Contains(name == "alerts-told-d" ? "Its password was set again by an import" : PasswordReset,
+                Assert.Single(raised, a => a.Account == name).Text, StringComparison.Ordinal);
         }
     }
 

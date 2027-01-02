@@ -72,7 +72,7 @@ internal static partial class AdminHistory
         return new(
             (email is null ? string.Empty : $" Its email address was changed on {Day(email.Time)}{(hasEmail ? ": check that the one it has now is theirs" : ", and it has none now")}.") +
             (link is null ? string.Empty : $" A sign-in was linked to it on {Day(link.Time)}: check that it's theirs too.") +
-            (password is null ? string.Empty : $" Its password was reset on {Day(password.Time)}: check that they know about it.") +
+            (password is null ? string.Empty : $" Its password was {(IsImport(password.Action, password.Detail) ? "set again by an import" : "reset")} on {Day(password.Time)}: check that they know about it.") +
             (secondStep is null ? string.Empty : $" Its two-factor sign-in was reset on {Day(secondStep.Time)}{(offLast ? string.Empty : onAgain)}: check that they know about it.") +
             (secondStepOff is null ? string.Empty : $" They turned off their two-factor sign-in themselves on {Day(secondStepOff.Time)}{(offLast ? onAgain : string.Empty)}: check that it was really them.") +
             (deleted is { } before ? $" Another account with this user name was deleted on {Day(before.Time)}, so this may not be the person you know." : string.Empty),
@@ -81,10 +81,17 @@ internal static partial class AdminHistory
 
     /// <summary>
     /// Whether an entry about account <paramref name="id"/> says its password was set by somebody else, by a script or through
-    /// an emailed link. An account's own <c>user.update</c> (<c>PUT /api/v2/users/{id}</c>) took its current password.
+    /// an emailed link. An account's own <c>user.update</c> (<c>PUT /api/v2/users/{id}</c>) took its current password; an import
+    /// never does, whoever runs it.
     /// </summary>
     public static bool IsPasswordReset(string action, int? by, string detail, int id) =>
-        action is "user.password-reset" or PasswordRecovery.ResetAction || (action == "user.update" && by != id && Lists(PasswordSet(), detail));
+        action is "user.password-reset" or PasswordRecovery.ResetAction || (action == "user.update" && (by != id || IsImport(action, detail)) && Lists(PasswordSet(), detail));
+
+    /// <summary>
+    /// Whether an import changed the account (<c>OrganizrImport</c>). It can't tell whether the password is another one, only
+    /// that what's stored for it is different.
+    /// </summary>
+    public static bool IsImport(string action, string detail) => action == "user.update" && detail.EndsWith(", from Organizr", StringComparison.Ordinal);
 
     // The ids of the accounts the log knows by this name, for one that was renamed before it was deleted.
     private static async Task<HashSet<string>> HadNameAsync(IQueryable<AuditEntry> log, string username, CancellationToken cancellationToken)

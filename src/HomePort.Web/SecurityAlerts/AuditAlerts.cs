@@ -737,16 +737,20 @@ internal static partial class AuditAlerts
             return;
         }
 
+        var import = AdminHistory.IsImport(entry.Action, entry.Detail!);
         var how = entry.Action == SelfService.PasswordRecovery.ResetAction ? "through an emailed link"
-            : account.After.EndsWith(", from Organizr", StringComparison.Ordinal) ? "by an import from Organizr"
+            : import ? "by an import from Organizr"
             : entry.Via?.Split(':') is ["api" or "mcp", var token] ? $"by a script (API token {token} of {Name(entry.Username)})"
             : entry.UserId is not { } by ? entry.Username == Admin.AdminCommands.Caller.Username ? "on the server's command line"
                 : entry.Username == Compat.CompatCaller.ApiKeyUsername ? "by a script (HomePort's API key)" : "by someone"
             : $"by {(scan.State.Admins.TryGetValue(by, out var level) ? level == GroupLevels.Admin ? "the Admin " : "the Co-Admin " : string.Empty)}{Name(entry.Username)}";
-        scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, $"Password reset for admin {Name(account.Name)}",
-            $"The password of {Name(account.Name)} was reset {how} on {entry.Time.ToString("d MMMM yyyy, HH:mm", CultureInfo.InvariantCulture)} (UTC). " +
+        var set = import ? "set again" : "reset";
+        // Another way, or somebody else, is news. The same again waits for the summary.
+        var way = entry.Action == SelfService.PasswordRecovery.ResetAction ? "link" : import ? "import" : "set";
+        scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, $"Password {set} for admin {Name(account.Name)}",
+            $"The password of {Name(account.Name)} was {set} {how} on {entry.Time.ToString("d MMMM yyyy, HH:mm", CultureInfo.InvariantCulture)} (UTC). " +
             "If nobody expected that, give the account a new password and end its sessions on Admin > Users.",
-            entry.Time, $"protection-off:password:{account.Id.ToString(CultureInfo.InvariantCulture)}", account.Name));
+            entry.Time, string.Create(CultureInfo.InvariantCulture, $"protection-off:password:{account.Id}:{way}:{entry.UserId}:{(entry.UserId is null ? entry.Username : null)}:{entry.Via}"), account.Name));
     }
 
     /// <summary>The built-in gate switched by an admin, in order: off after on alerts, even when it's back on by the next look.</summary>
