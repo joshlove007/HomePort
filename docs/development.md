@@ -232,7 +232,8 @@ nothing else. Existing examples: `Hosting/HostingSetup.cs`, `Auth/AuthSetup.cs`,
   are told to change it in the directory; accounts without a HomePort password (single sign-on) are told how they sign
   in. Both see the sign-in page's "forgot password" link when one is set. A wrong current password counts towards the
   sign-in lockout (`SignInThrottle`, same account and address keys). A change ends every other session and keeps the
-  current one, and is audited as `user.password_change` (`user.password_change.failed` for a wrong current password).
+  current one, and is audited as `user.password_change`, or `user.local-account-password` for the Local account, which
+  also sends a security alert (`user.password_change.failed` for a wrong current password).
 
 ### Group labels
 
