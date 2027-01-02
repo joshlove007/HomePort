@@ -767,7 +767,8 @@ const ASKING_MS = 5 * 60 * 1000;
 
 // A card in a window with HomePort's own buttons beside it, and a clock the test moves. `say` leaves room for the rate.
 const asking = (t, setUp = [new FakeSurface('admin.user', 'theme surfaces', GUID)]) => {
-  let now = performance.now();
+  // Whole milliseconds: with a fraction, adding 500 can come out a hair under 500 later, which the limit rightly refuses.
+  let now = Math.ceil(performance.now());
   t.mock.method(performance, 'now', () => now);
   const surface = setUp.at(-1);
   surface.parentElement = {};

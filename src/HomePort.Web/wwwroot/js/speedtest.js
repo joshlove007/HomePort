@@ -120,10 +120,12 @@
 
     const format = value => (Number.isFinite(value) ? value.toFixed(1) : '-');
 
+    // As the account pages write a time (js/account.js).
+    const short = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
     // .NET writes up to seven fractional digits; not every browser parses more than three.
     const localTime = text => {
       const date = new Date(String(text).replace(/(\.\d{3})\d+/, '$1'));
-      return Number.isNaN(date.getTime()) ? text : date.toLocaleString();
+      return Number.isNaN(date.getTime()) ? text : short.format(date);
     };
 
     function show(name, value) {

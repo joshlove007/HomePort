@@ -568,6 +568,8 @@ refused; old tickets are never renewed as they are and expire within the 7-day i
   moment, so the admin stylesheets and scripts are in `App.razor`'s static head. So is a stylesheet that several pages
   share (`css/admin-access.css`, `css/ship-lists.css`): linked in a page's body it arrives after the first paint, and the
   page jumps. Only a page with a stylesheet all its own links it in its body (as Gate does with `css/gate-admin.css`).
+- A date in text is `d MMM yyyy` ("5 Jan 2027"), with the day of the week where there is room (`<LocalDate>`). The pages people
+  see outside Admin write times in the browser's own short style (`js/account.js`, `js/speedtest.js`).
 - Times on admin pages: wrap the page in `<BrowserZone>` and show each time with `<LocalTime Value="..." />` ("3 hours
   ago", the full date and time in the viewer's own time zone on hover and focus; UTC until the browser has answered).
   "Yesterday" and "3 days ago" count calendar days in that zone, and the words move on once a minute while the page is

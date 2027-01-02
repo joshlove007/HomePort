@@ -226,10 +226,6 @@
 }
 
 @media (max-width: 600px) {
-  .hp-logbook-address {
-    overflow-wrap: anywhere;
-  }
-
   .hp-plan-facts {
     grid-template-columns: 1fr;
   }
