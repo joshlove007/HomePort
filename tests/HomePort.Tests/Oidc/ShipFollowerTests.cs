@@ -1637,6 +1637,19 @@ public sealed class ShipFollowerTests : IDisposable
     }
 
     [Fact]
+    public async Task The_entry_about_a_new_name_keeps_the_old_one_apart()
+    {
+        var (_, users) = await FamilyOfAsync(1);
+        Item(users[0].Id)["username"] = "o'brien";
+        await ReadAsync();
+        Item(users[0].Id)["username"] = "someone.new";
+        await ReadAsync();
+
+        // The security alerts read what comes before the last "; was '", so the old name can't hold a quote.
+        Assert.Contains(await AuditAsync("user.attributes"), a => a.Detail == $"User {users[0].User.Id} 'someone.new': username from SHIP; was 'o\u2019brien'");
+    }
+
+    [Fact]
     public async Task The_local_account_is_never_touched()
     {
         var (_, _) = await FamilyOfAsync(1);

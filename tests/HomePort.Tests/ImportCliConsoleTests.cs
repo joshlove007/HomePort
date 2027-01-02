@@ -154,6 +154,8 @@ public sealed class ImportCliConsoleTests
                 // The import makes this one an ordinary account again.
                 var other = await db.Users.SingleAsync(u => u.Username == "alice");
                 (alice, other.GroupId, other.Email) = (other.Id, GroupLevels.CoAdmin, "alice-before@example.test");
+                // Another password than Organizr's, in the same form, so the import puts Organizr's back.
+                other.PasswordHash = "$2y$10$" + new string('a', 53);
                 await new SettingsStore(db, TimeProvider.System).SaveAsync(MailSettings.Section, new MailSettings
                 {
                     Host = "127.0.0.1", Port = smtp.Port, FromAddress = "homeport@example.test", Security = MailSettings.SecurityNone,
@@ -174,7 +176,7 @@ public sealed class ImportCliConsoleTests
         {
             Assert.Equal(2, await db.AuditLog.CountAsync(a => a.Action == AdminEmailChanges.Action && a.Username == "command line"));
             // What later looks at the log go by.
-            Assert.Equal($"User {alice} 'alice': email, group 1 to 4, from Organizr", (await db.AuditLog.SingleAsync(a => a.Action == "user.update" && a.Detail!.Contains("'alice'"))).Detail);
+            Assert.Equal($"User {alice} 'alice': email, password, group 1 to 4, from Organizr", (await db.AuditLog.SingleAsync(a => a.Action == "user.update" && a.Detail!.Contains("'alice'"))).Detail);
         });
     }
 

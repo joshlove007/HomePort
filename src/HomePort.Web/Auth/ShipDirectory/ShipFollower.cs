@@ -423,7 +423,8 @@ internal static class ShipFollower
             {
                 Time = now,
                 Action = "user.attributes",
-                Detail = $"{AdminAudit.Describe("User", user.Id, user.Username, changed)} from {Source}{(before == user.Username ? null : $"; was '{before}'")}",
+                // No quote in the old name: the security alerts find where the new one ends by it (AdminHistory).
+                Detail = $"{AdminAudit.Describe("User", user.Id, user.Username, changed)} from {Source}{(before == user.Username ? null : $"; was '{before.Replace('\'', '\u2019')}'")}",
             });
         }
     }
