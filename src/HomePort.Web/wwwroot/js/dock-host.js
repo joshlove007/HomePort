@@ -345,8 +345,8 @@
       remember(pane);
     }, AT_REST_MS);
   };
-  // Ready, but HomePort's own words still stand in its place.
-  const isCovered = pane => pane.dataset.drawn === undefined && pane.querySelector('.hp-dock-meanwhile') !== null;
+  // HomePort's own words stand in its place: it's ready but hasn't drawn anything, or a new page is on its way.
+  const isCovered = pane => (pane.dataset.drawn === undefined || pane.dataset.state !== 'ready') && pane.querySelector('.hp-dock-meanwhile') !== null;
   // How tall the cards on the account pages were in this browser: next time the page keeps that much room from the start,
   // so what's below doesn't move. (dock-host.js runs before the page is drawn.) Only the height, for these two names.
   const REMEMBERED = ['account.profile', 'account.security'];
@@ -394,6 +394,14 @@
     s.drawnBy = performance.now() + wait;
     s.settling = false;
     s.drawing = setTimeout(() => drawn(pane), wait);
+    waitAgain(pane);
+  };
+  // HomePort's words are back, after a card that was drawn or that gave no answer: they're said again, unless they are
+  // already or that second is still running.
+  const waitAgain = pane => {
+    if (isCovered(pane) && !state(pane).saysWaiting && !state(pane).waiting) {
+      expectWaiting(pane);
+    }
   };
 
   // The kinds only one surface takes (§8.3).
@@ -691,7 +699,7 @@
     pane.toggleAttribute('data-dock-trying', trying);
     if (isSurface(pane)) {
       pane.dataset.state = 'nohello';
-      state(pane).saysWaiting = false;
+      setSays(pane, false);
       const said = pane.querySelector('[data-dock-said]');
       const text = trying ? said?.dataset.trying : isForgotten(pane) ? said?.dataset.forgotten : said?.dataset.gaveUp;
       // Only a change is written, so a screen reader hears it once and not at every try.
@@ -717,7 +725,7 @@
     const focused = said?.parentElement.contains(document.activeElement);
     pane.dataset.state = 'ready';
     // While HomePort's own words still stand there, they're still true.
-    if (said && !(state(pane).saysWaiting && isCovered(pane))) {
+    if (said && !state(pane).saysWaiting) {
       said.textContent = '';
     }
     if (focused && pane.querySelector('.hp-dock-meanwhile')) {
@@ -790,11 +798,22 @@
     const said = pane.querySelector('[data-dock-said]');
     const text = pane.querySelector(pane.dataset.small === undefined ? '.hp-dock-waiting p' : '.hp-dock-waiting .hp-dock-again')?.textContent;
     if (said && text && pane.dataset.state !== 'nohello' && isCovered(pane)) {
-      state(pane).saysWaiting = true;
+      setSays(pane, true);
       if (said.textContent !== text) {
         said.textContent = text;
       }
     }
+  };
+  // Only while the status line has the words are they left out where they show, so they're never read twice, nor not at all.
+  const setSays = (pane, says) => {
+    state(pane).saysWaiting = says;
+    pane.querySelectorAll('.hp-dock-waiting p').forEach(line => {
+      if (says) {
+        line.setAttribute('aria-hidden', 'true');
+      } else {
+        line.removeAttribute('aria-hidden');
+      }
+    });
   };
   const setSmall = (pane, small) => {
     if (small) {
@@ -809,8 +828,9 @@
   const expectWaiting = pane => {
     const s = state(pane);
     clearTimeout(s.waiting);
-    s.saysWaiting = false;
+    setSays(pane, false);
     s.waiting = setTimeout(() => {
+      s.waiting = 0;
       if (!isShut(pane)) {
         sayWaiting(pane);
       } else if (pane.dataset.dockSubject) {
@@ -822,8 +842,9 @@
   const stopWaiting = pane => {
     const s = state(pane);
     clearTimeout(s.waiting);
+    s.waiting = 0;
     if (s.saysWaiting) {
-      s.saysWaiting = false;
+      setSays(pane, false);
       pane.querySelector('[data-dock-said]').textContent = '';
     }
   };
@@ -1108,6 +1129,7 @@
     // While trying again the card keeps saying so.
     if (isSurface(pane) && !s.retry) {
       pane.dataset.state = 'pending';
+      waitAgain(pane);
     }
     // No hello within 4 s: no handshake for this document, so nothing more is sent to it or taken from it, and the
     // tab offers "Open in a new window" (§7.6).

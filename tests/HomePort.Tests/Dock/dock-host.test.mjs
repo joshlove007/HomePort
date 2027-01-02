@@ -92,6 +92,21 @@ class FakeSurface extends FakePane {
   // What HomePort shows in its place until it's drawn.
   waitsFor = '';
 
+  // The two lines in its place, of which one shows.
+  lines = [0, 1].map(() => ({
+    hidden: null,
+    setAttribute(name, value) { this.hidden = name === 'aria-hidden' ? value : this.hidden; },
+    removeAttribute(name) { this.hidden = name === 'aria-hidden' ? null : this.hidden; },
+  }));
+
+  get hidesLines() {
+    return this.lines.every(line => line.hidden === 'true');
+  }
+
+  querySelectorAll(selector) {
+    return selector === '.hp-dock-waiting p' ? this.lines : [];
+  }
+
   closest(selector) {
     return selector === 'dialog:not([open])' && this.shut ? {} : null;
   }
@@ -1281,6 +1296,67 @@ test('the status line says what the page says while the app signs in again', () 
   host.runAfter(80);
   same(surface.said.writes.filter(Boolean), ['Signing you in again', 'Getting your password', 'Signing you in again']);
   assert.equal(surface.said.textContent, '');
+});
+
+test('the words are said again when they come back after no answer, and read on the page until then', () => {
+  const surface = new FakeSurface('account.security');
+  surface.waitsFor = 'Getting your password';
+  surface.frame.src = `${APP}/card`;
+  const host = page(surface);
+  countLoads(surface);
+  const from = { source: surface.frame.contentWindow };
+  host.appear();
+  host.runAfter(1000);
+  assert.ok(surface.hidesLines);
+  host.load(surface);
+  host.runAfter(4000);
+  host.runAfter(5000);
+  assert.equal(surface.said.textContent, 'Trying again');
+
+  host.receive(surfaceHello(), from);
+  host.receive(resize(25), from);
+  assert.equal(surface.said.textContent, '');
+  assert.ok(!surface.hidesLines);
+  host.runAfter(1000);
+  assert.equal(surface.said.textContent, 'Signing you in again');
+  assert.ok(surface.hidesLines);
+  host.receive(resize(300), from);
+  host.runAfter(80);
+  assert.equal(surface.said.textContent, '');
+});
+
+test('a drawn card that loads again says what it waits for, unless it is there within a second', () => {
+  const surface = new FakeSurface('account.security');
+  surface.waitsFor = 'Getting your password';
+  surface.frame.src = `${APP}/card`;
+  const host = page(surface);
+  const from = { source: surface.frame.contentWindow };
+  const draw = () => {
+    host.receive(resize(300), from);
+    host.runAfter(80);
+    assert.equal(surface.dataset.drawn, '');
+  };
+  host.appear();
+  host.receive(surfaceHello(), from);
+  draw();
+  host.load(surface);
+  host.receive(surfaceHello(), from);
+  draw();
+  host.runAfter(1000);
+  same(surface.said.writes.filter(Boolean), []);
+
+  // The first load counts the hello before it.
+  host.load(surface);
+  host.load(surface);
+  assert.equal(surface.dataset.state, 'pending');
+  host.runAfter(1000);
+  same(surface.said.writes.filter(Boolean), ['Getting your password']);
+  host.receive(surfaceHello(), from);
+  host.receive(resize(25), from);
+  assert.equal(surface.said.textContent, 'Signing you in again');
+  draw();
+  assert.equal(surface.said.textContent, '');
+  assert.ok(!surface.hidesLines);
 });
 
 test('a card loaded in advance says what it waits for once its window is open', () => {

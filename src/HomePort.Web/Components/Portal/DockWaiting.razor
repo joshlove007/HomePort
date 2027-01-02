@@ -1,11 +1,11 @@
 @* What a card's place shows while the app is on its way there (DockSurfaceFrame's Meanwhile): grey bars, and after a second
    also what they're waiting for. js/dock-host.js writes that into the card's status line too, which is what screen readers
-   read, so here it's only for the eye. The status line always has the one of the two that shows. *@
+   read: always the one of the two that shows, and that one is only for the eye here as long as the status line has it. *@
 <div class="hp-dock-waiting">
     <span></span><span></span>
-    <p aria-hidden="true">@Text</p>
+    <p>@Text</p>
     @* Instead of it while the app only shows its page for signing in, which mostly goes by itself (js/dock-host.js, data-small). *@
-    <p class="hp-dock-again" aria-hidden="true">Signing you in again…</p>
+    <p class="hp-dock-again">Signing you in again…</p>
 </div>
 
 @code {
