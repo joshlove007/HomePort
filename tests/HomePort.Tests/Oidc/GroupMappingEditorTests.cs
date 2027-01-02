@@ -194,17 +194,47 @@ public sealed class GroupMappingEditorTests
             Sample = "Crew, Family",
         };
         Assert.Equal("\"Crew\" waits for an Admin and gives nothing yet. A new account would join Power User. An account they already have loses nothing.", editor.SampleResult);
-        editor.HeldAt = "SHIP";
+        editor.HeldBy = [new("SHIP", ["crew"])];
         Assert.EndsWith("Anywhere else: They'd join Admin, also if they already have an account.", editor.SampleResult, StringComparison.Ordinal);
-        editor.HeldAt = null;
+        editor.HeldBy = null;
         editor.Rows.Add(new() { Source = "Owners", GroupId = GroupLevels.User });
         editor.Sample = "Crew@example.test/Owners";
         Assert.StartsWith("\"Crew\" waits for an Admin and gives nothing yet.", editor.SampleResult, StringComparison.Ordinal);
         editor.Rows.RemoveAt(2);
-        editor.HeldAt = "SHIP";
+        editor.HeldBy = [new("SHIP", ["crew"])];
 #pragma warning restore BL0005
         editor.Sample = "Family";
         Assert.Equal("They'd join Power User, also if they already have an account.", editor.SampleResult);
+    }
+
+    [Fact]
+    public void Each_provider_goes_by_what_waits_there()
+    {
+#pragma warning disable BL0005 // Not rendered: only what it says is looked at.
+        var editor = new GroupMappingEditor
+        {
+            Rows = [new() { Source = "Crew", GroupId = GroupLevels.Admin }, new() { Source = "Owners", GroupId = GroupLevels.Admin }],
+            Groups = [new() { Id = GroupLevels.Admin, Name = "Admin" }, new() { Id = GroupLevels.User, Name = "User", IsDefault = true }],
+            HeldBy = [new("SHIP", ["Crew"]), new("Microsoft", ["Owners"])],
+            UpdateGroups = true,
+            Sample = "Crew, Owners",
+        };
+        // The other one of the two counts at each, so either way in gives Admin.
+        Assert.Equal("With SHIP: \"Crew\" waits for an Admin and gives nothing yet. A new account would join Admin. An account they already have loses nothing. " +
+            "With Microsoft: \"Owners\" waits for an Admin and gives nothing yet. A new account would join Admin. An account they already have loses nothing. " +
+            "Anywhere else: They'd join Admin, also if they already have an account.", editor.SampleResult);
+
+        editor.Sample = "Crew";
+        Assert.StartsWith("With SHIP: \"Crew\" waits for an Admin and gives nothing yet. For a new account no other mapping matches:", editor.SampleResult, StringComparison.Ordinal);
+        Assert.DoesNotContain("Microsoft", editor.SampleResult, StringComparison.Ordinal);
+        Assert.EndsWith("Anywhere else: They'd join Admin, also if they already have an account.", editor.SampleResult, StringComparison.Ordinal);
+
+        editor.HeldBy = [new("SHIP", ["Crew"]), new("Microsoft", ["crew"])];
+        Assert.StartsWith("With SHIP or Microsoft: \"Crew\" waits", editor.SampleResult, StringComparison.Ordinal);
+
+        editor.HeldBy = [];
+#pragma warning restore BL0005
+        Assert.Equal("They'd join Admin, also if they already have an account.", editor.SampleResult);
     }
 
     [Fact]

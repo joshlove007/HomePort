@@ -57,7 +57,7 @@
             @{ var (destinations, ignored) = Preview; }
             @foreach (var (groupId, all) in destinations)
             {
-                var sources = HeldAt is null ? [.. all.Where(source => !IsHeld(source))] : all;
+                var sources = HeldBy is null ? [.. all.Where(source => !IsHeld(Held, source))] : all;
                 if (sources.Count == 0)
                 {
                     continue;
@@ -78,9 +78,9 @@
             {
                 <li>"@source" is ignored: already mapped above (names are compared without case or surrounding spaces)</li>
             }
-            @foreach (var source in Effective.Keys.Where(IsHeld))
+            @foreach (var (source, with, at) in Waiting())
             {
-                <li>"@source" waits for an Admin@(WaitsWith(source))@(AtHeld): it gives nobody its level yet</li>
+                <li>"@source" waits for an Admin@(with)@(at): it gives nobody its level yet</li>
             }
             <li>Everyone else: @Fallback</li>
         </ul>
@@ -163,9 +163,9 @@
     [Parameter]
     public IReadOnlyCollection<string>? Held { get; set; }
 
-    /// <summary>The provider they wait at, where these mappings are for others too; null on that provider's own page.</summary>
+    /// <summary>Instead of <see cref="Held"/> where these mappings are shared: what waits at each provider, since a sign-in only goes by its own.</summary>
     [Parameter]
-    public string? HeldAt { get; set; }
+    public IReadOnlyList<HeldAtProvider>? HeldBy { get; set; }
 
     [Parameter]
     public string InheritedText { get; set; } = "No mappings of its own, so the global ones apply:";
@@ -173,14 +173,18 @@
     // The preview and the try-it box use exactly what sign-in would: stored keys as they are, the first match winning.
     private IReadOnlyDictionary<string, int> Effective => GroupMappingRows.Effective(Rows, Inherited);
 
-    private bool IsHeld(string key) => Held?.Contains(key.Trim(), StringComparer.OrdinalIgnoreCase) == true;
+    private static bool IsHeld(IReadOnlyCollection<string>? held, string key) => held?.Contains(key.Trim(), StringComparer.OrdinalIgnoreCase) == true;
+
+    // What waits, and the providers it waits at: those where it waits for the same reason in one line.
+    private IEnumerable<(string Source, string? With, string? At)> Waiting() => HeldBy is null
+        ? Effective.Keys.Where(key => IsHeld(Held, key)).Select(key => (key, WaitsWith(Held!, key), (string?)null))
+        : Effective.Keys.SelectMany(key => HeldBy.Where(p => IsHeld(p.Groups, key)).GroupBy(p => WaitsWith(p.Groups, key), p => p.Name)
+            .Select(same => (key, same.Key, (string?)$" for people signing in with {string.Join(" or ", same)}")));
 
     // A new mapping for an ordinary group asks nothing when it's saved, so this says why it gives nobody that group.
-    private string? WaitsWith(string source) =>
-        Held?.FirstOrDefault(name => !name.Equals(source.Trim(), StringComparison.OrdinalIgnoreCase) && HomePort.Web.Auth.Oidc.GroupMapper.CanMatchTheSame(name, source)) is { } other
+    private static string? WaitsWith(IReadOnlyCollection<string> held, string source) =>
+        held.FirstOrDefault(name => !name.Equals(source.Trim(), StringComparison.OrdinalIgnoreCase) && HomePort.Web.Auth.Oidc.GroupMapper.CanMatchTheSame(name, source)) is { } other
             ? $" together with \"{other}\", the same name written another way" : null;
-
-    private string? AtHeld => HeldAt is null ? null : $" for people signing in with {HeldAt}";
 
     private bool UsesInherited => Inherited is { Count: > 0 } inherited && ReferenceEquals(Effective, inherited);
 
@@ -191,21 +195,31 @@
         get
         {
             var groups = (Sample ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            var table = HomePort.Web.Auth.Oidc.GroupMapper.Table(Effective);
-            var matches = groups.Select(group => HomePort.Web.Auth.Oidc.GroupMapper.Keys(table, group)).Where(keys => keys.Count > 0).ToList();
-            if (matches.SelectMany(keys => keys.Where(IsHeld)).Select(key => $"\"{key}\"").Distinct().ToList() is { Count: > 0 } held)
+            if (HeldBy is null)
             {
-                // As at sign-in: MappedLevel leaves them out, and nobody who has an account loses anything by it.
-                var now = HomePort.Web.Auth.Oidc.MappedLevel.Of(matches.Select(keys => (table[keys[0]], keys.Exists(IsHeld))), Mode).Group;
-                var waits = $"{string.Join(", ", held)} {(held.Count == 1 ? "waits" : "wait")} for an Admin and {(held.Count == 1 ? "gives" : "give")} nothing yet";
-                var account = now is { } other ? $"A new account would join {GroupName(GroupMappingRows.GroupSignInGives(other, DefaultGroupId, Groups))}" : $"For a new account no other mapping matches: {Fallback}";
-                return HeldAt is null
-                    ? $"{waits}. {account}. An account they already have loses nothing."
-                    : $"With {HeldAt}: {waits}. {account}. An account they already have loses nothing. Anywhere else: {Ordinary(groups)}";
+                return WithHeld(groups, Held ?? []) ?? Ordinary(groups);
             }
 
-            return Ordinary(groups);
+            // Somebody signs in with one provider, and only what waits there waits for them.
+            var at = HeldBy.Select(p => (p.Name, Result: WithHeld(groups, p.Groups))).Where(p => p.Result is not null).GroupBy(p => p.Result, p => p.Name).ToList();
+            return at.Count == 0 ? Ordinary(groups)
+                : string.Join(" ", at.Select(same => $"With {string.Join(" or ", same)}: {same.Key}")) + $" Anywhere else: {Ordinary(groups)}";
         }
+    }
+
+    // What they'd get where held waits, by sign-in's own lookup; null when none of their groups waits there.
+    private string? WithHeld(string[] groups, IReadOnlyCollection<string> held)
+    {
+        var level = HomePort.Web.Auth.Oidc.MappedLevel.Of(groups, HomePort.Web.Auth.Oidc.GroupMapper.Table(Effective), key => IsHeld(held, key), Mode);
+        var waiting = level.Matches!.SelectMany(m => m.Keys.Where(key => IsHeld(held, key))).Select(key => $"\"{key}\"").Distinct().ToList();
+        if (waiting.Count == 0)
+        {
+            return null;
+        }
+
+        // Nobody who has an account loses anything by it (MappedLevel.For).
+        var account = level.Group is { } other ? $"A new account would join {GroupName(GroupMappingRows.GroupSignInGives(other, DefaultGroupId, Groups))}" : $"For a new account no other mapping matches: {Fallback}";
+        return $"{string.Join(", ", waiting)} {(waiting.Count == 1 ? "waits" : "wait")} for an Admin and {(waiting.Count == 1 ? "gives" : "give")} nothing yet. {account}. An account they already have loses nothing.";
     }
 
     private string Ordinary(string[] groups)

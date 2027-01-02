@@ -4,6 +4,7 @@ using HomePort.Integrations.Ship;
 using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Auth.ShipDirectory;
+using HomePort.Web.Components.Admin;
 using HomePort.Web.Connect;
 using HomePort.Web.Dock;
 using HomePort.Web.Hosting;
@@ -174,6 +175,39 @@ public sealed partial class ShipConnectTests
         var error = await HeldMappings.AllowAsync(_app.Scopes, admin.User, seen, Confirmed.Passed, Ct);
 
         Assert.Equal(error is not null, (await ProviderAsync()).Holds("Crew"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Taking_away_what_waits_asks_on_the_shared_page_and_the_providers(bool own)
+    {
+        var admin = await ConnectedWithLeftoversAsync();
+        Dictionary<string, int> both = new() { ["Crew"] = GroupLevels.Admin, ["Owners"] = GroupLevels.Admin }, one = new() { ["Owners"] = GroupLevels.Admin };
+        var shared = FormSnapshot.Copy((await ConfigAsync()).Global);
+        shared.GroupMappings = both;
+        await StoreAsync(OidcSettings.Section, System.Text.Json.JsonSerializer.Serialize(shared, System.Text.Json.JsonSerializerOptions.Web));
+        await ChangeAsync(p => p.GroupMappings = own ? both : null);
+
+        string? error;
+        if (own)
+        {
+            var form = FormSnapshot.Copy(await ProviderAsync());
+            form.GroupMappings = one;
+            Assert.NotNull(await AskAsync(form));
+            error = await SaveFormAsync(admin, form, null);
+        }
+        else
+        {
+            shared.GroupMappings = one;
+            Assert.NotNull(await OidcAdminRights.QuestionAsync(_app.Scopes, now => OidcAdminRights.WithShared(now, shared), Ct));
+            error = await OidcAdminActions.SaveGlobalAsync(_app.Scopes, admin.User, shared, null, Confirmed.Passed, Ct);
+        }
+
+        Assert.Equal(OidcAdminActions.HeldChanged, error);
+        var config = await ConfigAsync();
+        Assert.True(config.GetProvider(OidcPresets.Ship).MappingTable(config.Global).ContainsKey("Crew"));
+        Assert.True(config.GetProvider(OidcPresets.Ship).Holds("Crew"));
     }
 
     [Fact]
