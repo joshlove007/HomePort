@@ -669,6 +669,11 @@ public sealed class ConfigCompatTests : IClassFixture<HomePortFactory>
 
         (await PutAsync(client, "/api/v2/config", new { oidcGroupMappings = mappings, giveAdminRights = true })).AssertSuccess("Config items updated");
         Assert.Contains("Bosses", (await GetAsync(client, "/api/v2/config/oidcGroupMappings")).Data.GetString()!, StringComparison.Ordinal);
+
+        // Without the one that waits, a group both find counts by the other one.
+        refused = await PutAsync(client, "/api/v2/config", new { oidcGroupMappings = """{"family":3,"Bosses":0}""" });
+        Assert.Equal(HttpStatusCode.Conflict, refused.Status);
+        Assert.Contains("/Crew", (await GetAsync(client, "/api/v2/config/oidcGroupMappings")).Data.GetString()!, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -32,6 +32,16 @@ internal readonly record struct MappedLevel(int? Group, int? WithHeld = null)
         Of(matches.Where(m => m.Group is not null).Select(m => (m.Group!.Value, m.Held)), mode) with { Matches = matches, Mode = mode };
 
     /// <summary>
+    /// Somebody's groups, each with the mappings in <paramref name="table"/> that find it. A group is looked up among all mappings first: a
+    /// held one never falls through to a shorter form of its name, and one that a held mapping finds too waits with it, whichever counts
+    /// first. Those that no mapping finds are kept too, for as long as the sign-in waits: one may be held back by the time it's saved.
+    /// The preview on the admin pages asks here as well.
+    /// </summary>
+    public static MappedLevel Of(IEnumerable<string> groups, Dictionary<string, int> table, Func<string, bool> holds, string mode) =>
+        Of([.. groups.Select(group => (Sent: group, Keys: GroupMapper.Keys(table, group)))
+            .Select(g => new MappedMatch(g.Sent, g.Keys, g.Keys.Count > 0 ? table[g.Keys[0]] : null, g.Keys.Exists(holds.Invoke)))], mode);
+
+    /// <summary>
     /// The same with the mappings that wait now: a sign-in can take minutes (the two-factor code), and one held meanwhile doesn't
     /// count for it. One that waited when it began goes on waiting for it.
     /// </summary>

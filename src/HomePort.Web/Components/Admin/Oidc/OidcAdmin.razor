@@ -114,7 +114,7 @@ else
                 Give people a HomePort group from the groups their identity provider says they're in. A provider can have mappings of its own instead.
             </MudText>
             <GroupMappingEditor Rows="_mappingRows" RowsChanged="StateHasChanged" Groups="_groups" Mode="@_settings.GroupMappingMode" ReadOnly="@(!_isAdmin)"
-                                DefaultGroupId="_settings.DefaultGroupId" UpdateGroups="_settings.UpdateGroupsOnLogin" Held="_held" HeldAt="@_heldAt"
+                                DefaultGroupId="_settings.DefaultGroupId" UpdateGroups="_settings.UpdateGroupsOnLogin" HeldBy="_heldBy"
                                 EmptyText="No mappings yet: everyone gets the group above." />
             <MudSelect T="string" @bind-Value="_settings.GroupMappingMode" Label="When several groups match" Class="mt-4" Disabled="@(!_isAdmin)" Variant="Variant.Outlined" Margin="Margin.Dense">
                 <MudSelectItem Value="@OidcSettings.ModeFirst">Use the first match</MudSelectItem>
@@ -181,8 +181,7 @@ else
     private OidcPreset? _ship;
     private string _layout = SigninSettings.LayoutSsoFirst;
     private bool _busy;
-    private IReadOnlyCollection<string> _held = [];
-    private string? _heldAt;
+    private IReadOnlyList<HeldAtProvider> _heldBy = [];
     private readonly FormSnapshot _saved = new();
 
     // What the unsaved-changes bar compares; Discard reads the saved settings again.
@@ -281,9 +280,9 @@ else
         _loadedOff = !_settings.Enabled;
         _stored = await ReadStoredAsync();
         // Providers with mappings of their own don't use these.
-        var holding = OidcPresets.All.Select(p => (Preset: p, Provider: _config.GetProvider(p.Id))).Where(p => p.Provider is { HeldGroups.Count: > 0, GroupMappings: not { Count: > 0 } }).ToList();
-        _held = [.. holding.SelectMany(p => p.Provider.HeldGroups)];
-        _heldAt = string.Join(" or ", holding.Select(p => p.Preset.NameFor(p.Provider)));
+        _heldBy = [.. OidcPresets.All.Select(p => (Preset: p, Provider: _config.GetProvider(p.Id)))
+            .Where(p => p.Provider is { HeldGroups.Count: > 0, GroupMappings: not { Count: > 0 } })
+            .Select(p => new HeldAtProvider(p.Preset.NameFor(p.Provider), p.Provider.HeldGroups))];
         _mappingRows = GroupMappingRows.From(_settings.GroupMappings);
         _expiry = OidcExpiry.All(_config, Certificates.Current, Time.GetUtcNow().UtcDateTime);
         _tried = await OidcTried.ReadAsync(db, CancellationToken.None);
