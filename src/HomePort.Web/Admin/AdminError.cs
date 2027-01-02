@@ -19,6 +19,9 @@ internal sealed record AdminError(int Status, string Message, object? Data = nul
     /// <summary>More members its contract promises, such as <c>name</c>. Never a secret.</summary>
     public IDictionary<string, object?>? Extra { get; init; }
 
+    /// <summary>How long to wait before trying again: the answer's <c>Retry-After</c>.</summary>
+    public TimeSpan? RetryAfter { get; init; }
+
     /// <summary>
     /// This refusal as RFC 9457 problem details for <c>/api/admin/v1</c>. <see cref="Data"/> (the compat payload) is never
     /// included, and neither is anything the caller sent.
@@ -26,6 +29,12 @@ internal sealed record AdminError(int Status, string Message, object? Data = nul
     public IResult ToProblem()
     {
         var code = Code ?? AdminApi.AdminProblem.CodeFor(Status);
+        if (RetryAfter is { } wait)
+        {
+            return AdminApi.ETags.WithHeader((this with { RetryAfter = null }).ToProblem(), "Retry-After",
+                ((int)Math.Ceiling(wait.TotalSeconds)).ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+
         return Data is AdminApi.ETags.CurrentETag current
             ? AdminApi.ETags.With(AdminApi.AdminProblem.Result(Status, code, Message, extra: new Dictionary<string, object?> { ["etag"] = current.Value }), current.Value)
             : AdminApi.AdminProblem.Result(Status, code, Message,

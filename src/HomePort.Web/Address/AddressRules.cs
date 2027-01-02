@@ -150,12 +150,14 @@ internal static class AddressRules
     /// </summary>
     /// <param name="requestHost">The host the Admin is on now; null for the API.</param>
     /// <param name="clientAddress">The Admin's own address, when it's known.</param>
+    /// <param name="inUse">What to compare with, when that isn't what HomePort runs on now: a token's change that gives way.</param>
     public static async Task<AddressCheck> CheckAsync(
-        IServiceProvider services, HomePortOptions options, AddressValues next, string? requestHost, string? clientAddress, CancellationToken cancellationToken)
+        IServiceProvider services, HomePortOptions options, AddressValues next, string? requestHost, string? clientAddress, CancellationToken cancellationToken,
+        AddressSnapshot? inUse = null)
     {
         var db = services.GetRequiredService<HomePortDb>();
         var store = services.GetRequiredService<SettingsStore>();
-        var now = options.Address;
+        var now = inUse ?? options.Address;
         var errors = new Dictionary<string, string>(StringComparer.Ordinal);
         List<string> warnings = [], notes = [];
 
@@ -180,8 +182,7 @@ internal static class AddressRules
 
         if (next.CookieDomain is { } typedDomain)
         {
-            var inUse = AddressSnapshot.SameDomain(typedDomain, now.CookieDomain);
-            (next.CookieDomain, var error) = CookieDomain(typedDomain, inUse);
+            (next.CookieDomain, var error) = CookieDomain(typedDomain, inUse: AddressSnapshot.SameDomain(typedDomain, now.CookieDomain));
             Note(errors, CookieDomainField, error);
         }
         else if (options.Compose.CookieDomain is { } composeDomain && !AddressSnapshot.SameDomain(composeDomain, now.CookieDomain))

@@ -1,4 +1,5 @@
 using HomePort.Data;
+using HomePort.Web.Address;
 using HomePort.Web.Admin;
 using HomePort.Web.AdminApi;
 using HomePort.Web.Gate;
@@ -25,6 +26,9 @@ internal sealed record StepResult(
 
     /// <summary>What it makes less strict about an app, as it is saved now: the approval's question says so.</summary>
     public IReadOnlyList<GateLoosened> Loosens { get; init; } = [];
+
+    /// <summary>For <c>address.update</c>: what HomePort warns about now, and what else depends on the new values.</summary>
+    public AddressCheck? Address { get; init; }
 }
 
 /// <summary>
@@ -74,8 +78,9 @@ internal static class PlanRunner
 
             var asks = new List<Auth.ConfirmGroup>();
             var loosens = new List<GateLoosened>();
+            AddressCheck? address = null;
             var (error, createdId, reloadsGate) = await ExecuteAsync(
-                call with { HighRiskNotes = notes, LoosenedNotes = loosens, Confirmation = Auth.Confirmation.Noting(asks.Add) }, step, cancellationToken);
+                call with { HighRiskNotes = notes, LoosenedNotes = loosens, Confirmation = Auth.Confirmation.Noting(asks.Add) }, step, check => address = check, cancellationToken);
             if (error is null && step.Op == PlanOps.CategoryCreate && createdId is { } category)
             {
                 createdCategories.Add(category);
@@ -87,12 +92,14 @@ internal static class PlanRunner
                 : before;
             var outcome = PlanSnapshots.Outcome(before, after);
             changed |= error is null && mode != Mode.Make && step.Outcome != outcome;
+            // Worked out for the Admin who looks or approves, so also whether their own device is in a trusted network.
+            changed |= error is null && mode != Mode.Make && !(address?.Warnings ?? []).SequenceEqual(step.Warnings ?? []);
             if (changed && mode == Mode.Apply)
             {
                 error = ChangedSince;
             }
 
-            results.Add(new(i + 1, step, now, changed, error, [.. notes.Distinct()], PlanSnapshots.Diff(before, after), reloadsGate) { Outcome = outcome, Asks = asks, Loosens = loosens });
+            results.Add(new(i + 1, step, now, changed, error, [.. notes.Distinct()], PlanSnapshots.Diff(before, after), reloadsGate) { Outcome = outcome, Asks = asks, Loosens = loosens, Address = address });
             if (error is not null)
             {
                 break;
@@ -146,6 +153,8 @@ internal static class PlanRunner
             case PlanOps.GateAppUpdate or PlanOps.GateAppDelete:
                 var app = await db.GatedApps.AsNoTracking().FirstOrDefaultAsync(a => a.Id == id, cancellationToken);
                 return (app is null ? Missing : GateApiEndpoints.View(app, await GateApiEndpoints.ContextAsync(call, cancellationToken)).ETag, await IdentityAsync(ItemRef.App));
+            case PlanOps.AddressUpdate:
+                return (ETags.For(await AddressEndpoints.ViewAsync(call, cancellationToken)), await PlanSnapshots.AddressIdentityAsync(call, settled: true, cancellationToken));
             default:
                 // An import: each app it names as it is now (or that it isn't there), and the gate's LAN networks if it sets them.
                 var (file, _) = GateImport.Read(step.BodyText);
@@ -170,7 +179,8 @@ internal static class PlanRunner
             ? name.Value.GetString()!.Trim()
             : null;
 
-    private static async Task<(AdminError? Error, int? CreatedId, bool ReloadsGate)> ExecuteAsync(AdminCall call, PlanStep step, CancellationToken cancellationToken)
+    private static async Task<(AdminError? Error, int? CreatedId, bool ReloadsGate)> ExecuteAsync(
+        AdminCall call, PlanStep step, Action<AddressCheck?> noteAddress, CancellationToken cancellationToken)
     {
         var id = step.Id ?? 0;
         switch (step.Op)
@@ -267,6 +277,13 @@ internal static class PlanRunner
                     ? new AdminError(StatusCodes.Status422UnprocessableEntity, string.Join(" ", problems), Code: "validation")
                     : edit.Error;
                 return (error, null, error is null && edit.Outcome != "No change");
+            }
+
+            case PlanOps.AddressUpdate:
+            {
+                var (error, check) = await AddressEndpoints.StepAsync(call, step.Body, cancellationToken);
+                noteAddress(check);
+                return (error, null, false);
             }
 
             default:

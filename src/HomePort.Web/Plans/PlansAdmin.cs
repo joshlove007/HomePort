@@ -88,6 +88,7 @@ internal static class PlansAdmin
                 Outcome = r.Outcome,
                 Risk = r.HighRisks.Count > 0 ? nameof(AdminRisk.High) : nameof(AdminRisk.Normal),
                 Reasons = r.HighRisks,
+                Warnings = r.Address?.Warnings is { Count: > 0 } warnings ? warnings : null,
             }),
         ];
         var document = new PlanDocument(PlanDocument.CurrentFormat, call.OwnerScope is { } owner ? ItemOwners.Name(owner) : null,
@@ -180,10 +181,34 @@ internal static class PlansAdmin
             {
                 return new(number, new AdminError(StatusCodes.Status403Forbidden, "Only Admins change the gate.", Code: "auth.forbidden"));
             }
+
+            if (op == PlanOps.AddressUpdate && CheckAddress(call, steps.Count) is { } notThis)
+            {
+                return new(number, notThis);
+            }
         }
 
         return null;
     }
+
+    // Before anything is worked out: what HomePort says about the step (warnings, errors) tells what's set now, so it needs the
+    // right to read that.
+    private static AdminError? CheckAddress(AdminCall call, int steps) =>
+        call.MayChange(ItemOwner.HomePort) ??
+        (!call.Caller.Meets(GroupLevels.Admin)
+            ? new AdminError(StatusCodes.Status403Forbidden, "Only Admins change HomePort's address and network settings.", Code: "auth.forbidden")
+        : !call.Allows(AgentScopes.Read)
+            ? new AdminError(StatusCodes.Status403Forbidden, $"{PlanOps.AddressUpdate} needs a token with {AgentScopes.Read}.", Code: "auth.scope")
+        : steps > 1
+            ? new AdminError(StatusCodes.Status422UnprocessableEntity,
+                $"{PlanOps.AddressUpdate} goes in a plan of its own. It undoes itself unless an Admin keeps it, and the other steps would stay.", Code: "plan.address-alone")
+        : null);
+
+    /// <summary>Whether a plan changes HomePort's address settings, which is approved on its page only: HomePort checks the approver's own device there.</summary>
+    public static bool IsAddressChange(PlanDocument? document) => document?.Steps.Any(step => step.Op == PlanOps.AddressUpdate) == true;
+
+    public static readonly AdminError AddressOnPage = new(StatusCodes.Status403Forbidden,
+        "Approve this plan on its page: HomePort checks there that it doesn't trust your own device, and you need a browser to keep the change.", Code: "plan.page-only");
 
     /// <summary>Whether <paramref name="body"/>, at any depth (an import's apps too), has a field called <paramref name="name"/> (any case).</summary>
     private static bool Has(JsonElement body, string name) => body.ValueKind switch
@@ -325,6 +350,9 @@ internal static class PlansAdmin
     {
         /// <summary>A step changed the gate (or a tab's app address), so it reloads after the commit.</summary>
         public bool ReloadsGate { get; init; }
+
+        /// <summary>New address settings are being tried now: they're kept or undone on Address and network.</summary>
+        public bool TriesAddress { get; init; }
     }
 
     /// <summary>
@@ -366,6 +394,12 @@ internal static class PlansAdmin
                 return new AdminError(StatusCodes.Status409Conflict, "This isn't the plan the page showed. Reload the page and check it again.", Code: "plan.changed");
             }
 
+            var address = IsAddressChange(document);
+            if (address && call.Via.Kind != AdminVia.Ui)
+            {
+                return AddressOnPage;
+            }
+
             // A token revoked since (lost, or misbehaving), or revoked and cleared away: nothing it asked for applies.
             var maker = await MakerAsync(db, plan, cancellationToken);
             if (maker?.Revoked is not null || (plan.CreatedByTokenId is not null && maker is null))
@@ -395,18 +429,24 @@ internal static class PlansAdmin
             // After the steps, rolled back when it's refused: only they show what the plan opens from what's saved now. When that
             // changes before the answer, a step finds or leaves something else than the plan says, and it's refused above.
             var why = GateLoosened.All([.. results.SelectMany(r => r.Loosens)]);
-            if (high && await CheckCodeAsync(call, code, cancellationToken) is { } wrongCode)
+            ConfirmChoice? covers = null;
+            if (high)
             {
-                wrongCode.Ask?.Why = why;
-                return wrongCode;
+                (var wrongCode, covers) = await CheckCodeAsync(call, code, cancellationToken);
+                if (wrongCode is not null)
+                {
+                    wrongCode.Ask?.Why = why;
+                    return wrongCode;
+                }
             }
 
-            // Whoever approves makes the change, so it asks them what it would ask on its own page.
+            // Whoever approves makes the change, so it asks them what it would ask on its own page. Confirmed just now for the
+            // risk covers that too, and a code works once; otherwise the code wasn't needed yet.
             if (call.Via.Kind == AdminVia.Ui)
             {
-                if (results.SelectMany(r => r.Asks).ToList() is { Count: > 0 } groups &&
-                    await SignInProof.RequireAndKeepAsync(call, (await StepUp.SettingsAsync(call.Services, cancellationToken)).Strictest(groups), high ? null : code,
-                        SignInProof.SettingsPurpose, cancellationToken) is { } unconfirmed)
+                if (covers != ConfirmChoice.EveryTime && results.SelectMany(r => r.Asks).ToList() is { Count: > 0 } groups &&
+                    await SignInProof.RequireAndKeepAsync(call, (await StepUp.SettingsAsync(call.Services, cancellationToken)).Strictest(groups), code,
+                        SignInProof.SettingsPurpose, cancellationToken, address ? ConfirmNeed.SecondStep : ConfirmNeed.Any) is { } unconfirmed)
                 {
                     unconfirmed.Ask?.Why = why;
                     return unconfirmed;
@@ -434,15 +474,22 @@ internal static class PlansAdmin
             AdminAudit.Add(ApplyCall(call, plan, maker), "plan.apply", string.Create(CultureInfo.InvariantCulture,
                 $"Plan {plan.Id}: {results.Count} step(s) applied, {plan.Risk} risk; approved by {call.Caller.Username}"));
             await db.SaveChangesAsync(cancellationToken);
-            done = new Outcome(true, results.Count == 1 ? "Applied the plan's change." : $"Applied the plan's {results.Count} changes.", null)
+            var tries = address && (await Address.AddressSettings.ReadAsync(db, cancellationToken)).Settings.Pending is not null;
+            done = new Outcome(true, tries ? "HomePort uses the new settings now. Keep them, or it goes back in two minutes." : results.Count == 1 ? "Applied the plan's change." : $"Applied the plan's {results.Count} changes.", null)
             {
                 ReloadsGate = results.Any(r => r.ReloadsGate),
+                TriesAddress = tries,
             };
             return null;
         }, cancellationToken);
 
         if (error is null)
         {
+            if (done!.TriesAddress)
+            {
+                await call.Services.GetRequiredService<Address.AddressChanges>().RefreshAsync(CancellationToken.None);
+            }
+
             if (done!.ReloadsGate)
             {
                 // Committed: the gate must follow even if the page has gone.
@@ -532,13 +579,19 @@ internal static class PlansAdmin
             : (null, AdminError.NotAuthorized);
     }
 
-    private static async Task<AdminError?> CheckCodeAsync(AdminCall call, string? code, CancellationToken cancellationToken)
+    private static async Task<(AdminError? Refused, ConfirmChoice? Covers)> CheckCodeAsync(AdminCall call, string? code, CancellationToken cancellationToken)
     {
         if (call.Via.Kind == AdminVia.Ui)
         {
-            return SignInProof.Named(await SignInProof.RequireAndKeepAsync(call, ConfirmGroup.Plans, code, "plan-approve-code", cancellationToken, ConfirmNeed.SecondStep), "plan.");
+            var (refused, covers) = await SignInProof.PassAndKeepAsync(call, ConfirmGroup.Plans, code, "plan-approve-code", ConfirmNeed.SecondStep, cancellationToken);
+            return (refused.Named("plan."), covers);
         }
 
+        return (await CheckCommandLineCodeAsync(call, code, cancellationToken), null);
+    }
+
+    private static async Task<AdminError?> CheckCommandLineCodeAsync(AdminCall call, string? code, CancellationToken cancellationToken)
+    {
         // The command line has no session to remember anything in, so it takes a code each time, unless nothing asks for one.
         var settings = await StepUp.SettingsAsync(call.Services, cancellationToken);
         if (!settings.Required || settings.ChoiceFor(ConfirmGroup.Plans) == ConfirmChoice.Never)
@@ -564,6 +617,12 @@ internal static class PlansAdmin
     private static AdminError StepError(StepResult result)
     {
         var error = result.Error!;
+        // Somebody is trying other address settings: this plan can wait for that.
+        if (error.Code == "address.pending")
+        {
+            return error;
+        }
+
         return error.Code == "plan.stale"
             ? error with { Message = $"Nothing was applied: step {result.Number} ({result.Step.Op}) was changed since the plan was made." }
             : new AdminError(error.Status, $"Nothing was applied: step {result.Number} ({result.Step.Op}) was refused. {error.Message}", Code: "plan.step-refused");

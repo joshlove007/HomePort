@@ -42,8 +42,21 @@
                         <StatusBadge Status="AdminStatus.NeedsSetup" Label="@($"Undone in {Left(pending)}")" />
                     </div>
                     <MudText Class="hp-settings-card-help" role="status">
+                        @if (pending.TokenId is not null)
+                        {
+                            <span id="hp-address-by-token">API token "@pending.TokenName" of @pending.By is trying new settings. The fields below show the ones from before: what you save there takes the place of the token's change. </span>
+                        }
                         The new settings are in use. Unless an Admin confirms them, HomePort goes back to the old ones by itself.
                     </MudText>
+                    @if (pending.TokenId is not null)
+                    {
+                        <ul class="hp-plain-list ml-5 mb-3" id="hp-address-token-values">
+                            @foreach (var change in AddressChanges.Differences(Before, Options.Address))
+                            {
+                                <li>@change</li>
+                            }
+                        </ul>
+                    }
                     @if (OnNewAddress)
                     {
                         <form method="post" action="@AddressEndpoints.ConfirmPath" data-enhance="false">
@@ -66,7 +79,7 @@
                           Placeholder="https://homepage.example.com" Help="The address people use. Sign-in links, emails and single sign-on use it.">
                 @if (MovesHost)
                 {
-                    <MudCheckBox T="bool" @bind-Value="_keepOldHost" @bind-Value:after="Changed" Color="Color.Primary" Disabled="Locked" Label="@($"Keep answering on {Options.Address.PortalHost} too")" />
+                    <MudCheckBox T="bool" @bind-Value="_keepOldHost" @bind-Value:after="Changed" Color="Color.Primary" Disabled="Locked" Label="@($"Keep answering on {Before.PortalHost} too")" />
                 }
             </AddressField>
             <AddressField Label="Trusted proxies" FieldLabel="Addresses or networks" Value="_networks" Many="true" Edited="Changed" Disabled="Locked" Error="@ErrorFor(AddressRules.NetworksField)"
@@ -97,7 +110,7 @@
                 </MudText>
             </MudPaper>
 
-            @if (_settings.Pending is null && Dirty)
+            @if (_settings.Pending is null or { TokenId: not null } && Dirty)
             {
                 <MudPaper Outlined="true" Class="pa-4 hp-settings-card" id="hp-address-apply">
                     <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">Try the changes</MudText>
@@ -124,6 +137,10 @@
                                     <li><MudText Typo="Typo.body2">@note</MudText></li>
                                 }
                             </ul>
+                        }
+                        @if (_settings.Pending is { } givesWay)
+                        {
+                            <MudText Class="mb-2" id="hp-address-replaces">This undoes the change that API token "@givesWay.TokenName" is trying, and tries yours instead.</MudText>
                         }
                         @if (_check.Warnings.Count > 0)
                         {
@@ -164,11 +181,15 @@
         _ => ("Not found", "A name that isn't HomePort's or a gated app's gets a plain \"not found\"."),
     };
 
-    private bool Locked => _busy || _settings?.Pending is not null;
+    // A token's change never stands in an Admin's way.
+    private bool Locked => _busy || _settings?.Pending is { TokenId: null };
+
+    // What the fields start from.
+    private AddressSnapshot Before => _settings?.Pending is { TokenId: not null } ? Address.Settled(_settings) : Options.Address;
 
     private bool Dirty => _publicUrl.Dirty || _networks.Dirty || _sites.Dirty || _cookieDomain.Dirty || _hosts.Dirty;
 
-    private bool MovesHost => _publicUrl.Dirty && Options.Address.PortalHost is { } host &&
+    private bool MovesHost => _publicUrl.Dirty && Before.PortalHost is { } host &&
         (!Uri.TryCreate(_publicUrl.Text.Trim(), UriKind.Absolute, out var url) || GateSettings.NormalizeHostName(url.HostName()) != host);
 
     private bool OnNewAddress => Options.Address.PortalOrigin is not { } origin || _settings?.Pending is not { } pending
@@ -207,7 +228,7 @@
     private async Task ReadSettingsAsync()
     {
         _settings = (await ReadAsync(db => AddressSettings.ReadAsync(db, CancellationToken.None))).Settings;
-        var (saved, compose) = (_settings.Saved, Options.Compose);
+        var (saved, compose) = (ShownOf(_settings), Options.Compose);
         _publicUrl = Field(saved.PublicUrl, compose.PublicUrl);
         _networks = Field(Lines(saved.TrustedProxyNetworks), Lines(compose.TrustedProxyNetworks));
         _sites = Field(Lines(saved.FrameAncestors), Lines(compose.FrameAncestors));
@@ -221,13 +242,24 @@
     private void OnChanged() => _ = InvokeAsync(async () =>
     {
         var now = (await ReadAsync(db => AddressSettings.ReadAsync(db, CancellationToken.None))).Settings;
-        if (now.Pending?.Id != _waitingFor || !Dirty)
+        if (Dirty && !Locked && _settings is not null && now.Pending is null or { TokenId: not null } && AddressChanges.Same(ShownOf(_settings), ShownOf(now)))
+        {
+            // Only a token's change came or went: what's being typed is checked again and stays.
+            if (now.Pending?.Id != _waitingFor)
+            {
+                (_settings, _waitingFor) = (now, now.Pending?.Id);
+                Changed();
+            }
+        }
+        else if (now.Pending?.Id != _waitingFor || !Dirty)
         {
             await ReadSettingsAsync();
         }
 
         StateHasChanged();
     });
+
+    private static AddressValues ShownOf(AddressSettings settings) => settings.Pending is { TokenId: not null } ? settings.Settled : settings.Saved;
 
     private void Changed()
     {
@@ -288,7 +320,7 @@
             CookieDomain = Typed(_cookieDomain, AddressRules.CookieDomainField),
             AdditionalHosts = GetLines(Typed(_hosts, AddressRules.HostsField)),
         };
-        return new AddressEdit(set, compose, _keepOldHost, _accepted);
+        return new AddressEdit(set, compose, _keepOldHost, _accepted, _settings?.Pending is { TokenId: not null } trying ? trying.Id : null);
 
         string? Typed(AddressField.State field, string name)
         {

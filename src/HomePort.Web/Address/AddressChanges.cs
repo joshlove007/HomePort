@@ -10,7 +10,8 @@ namespace HomePort.Web.Address;
 
 /// <summary>A change to the address settings: the values to set, and the settings to give back to Compose.</summary>
 /// <param name="KeepOldHost">When the public address moves, HomePort's old name becomes an additional one.</param>
-internal sealed record AddressEdit(AddressValues Set, IReadOnlySet<string> UseCompose, bool KeepOldHost, bool AcceptWarnings);
+/// <param name="Replaces">The token's waiting change that the page said this one takes the place of (<see cref="PendingAddress.TokenId"/>).</param>
+internal sealed record AddressEdit(AddressValues Set, IReadOnlySet<string> UseCompose, bool KeepOldHost, bool AcceptWarnings, string? Replaces = null);
 
 /// <summary>
 /// Changes the address settings of the running HomePort. A change is live at once and undoes itself after
@@ -53,28 +54,36 @@ internal sealed partial class AddressChanges(
 
     /// <summary>
     /// Stages the change in the caller's transaction (<see cref="AdminWrite"/>); call <see cref="RefreshAsync"/> once it's
-    /// committed. On a page the person confirms it's them; the API takes only a token with <c>admin:high</c>.
+    /// committed. On a page the person confirms it's them, and a change that a token is trying gives way to theirs. The API
+    /// takes only a token with <c>address:write</c> and <c>admin:high</c>. In a plan, the approval confirms it and accepts the
+    /// warnings.
     /// </summary>
     public async Task<(AdminError? Error, AddressCheck? Check)> SaveAsync(
         AdminCall call, AddressEdit edit, string? requestHost, string? code, CancellationToken cancellationToken)
     {
         var (settings, _, _) = await AddressSettings.ReadAsync(call.Db, cancellationToken);
-        if (CannotStart(call, settings) is { } refused)
+        if (CannotStart(call, settings, edit.Replaces) is { } refused)
         {
             return (refused, null);
         }
 
-        var now = options.Address;
+        var replaced = settings.Pending;
+        if (replaced is not null)
+        {
+            await settings.UndoAsync(call.Db, call.Now, cancellationToken);
+        }
+
+        var now = replaced is null ? options.Address : Settled(settings);
         var next = Merge(settings.Saved, edit);
         requestHost = requestHost is null ? null : GateSettings.NormalizeHostName(requestHost);
         var clientAddress = call.Caller.SessionId is { } sessionId ? (await call.Db.Sessions.FindAsync([sessionId], cancellationToken))?.IpAddress : null;
-        var check = await AddressRules.CheckAsync(call.Services, options, next, requestHost, clientAddress, cancellationToken);
+        var check = await AddressRules.CheckAsync(call.Services, options, next, requestHost, clientAddress, cancellationToken, now);
         if (check.Errors.Count > 0)
         {
             return (new AdminError(StatusCodes.Status422UnprocessableEntity, string.Join(" ", check.Errors.Values), Code: "validation"), check);
         }
 
-        if (check.Warnings.Count > 0 && !edit.AcceptWarnings)
+        if (check.Warnings.Count > 0 && !edit.AcceptWarnings && !IsPlanned(call))
         {
             return (new AdminError(StatusCodes.Status422UnprocessableEntity, string.Join(" ", check.Warnings), Code: "address.warnings"), check);
         }
@@ -89,9 +98,17 @@ internal sealed partial class AddressChanges(
         }
 
         var changes = Differences(now, movedTo);
-        if (changes.Count == 0 && Same(settings.Saved, next))
+        if (changes.Count == 0 && replaced is null && Same(settings.Saved, next))
         {
             return (null, check);
+        }
+
+        if (changes.Count > 0 && call.Via.TokenId is { } token && !IsPlanned(call) && settings.TokenTrials.Find(trial => trial.TokenId == token) is { } last &&
+            last.Ended + AddressSettings.TokenPause - call.Now is { Ticks: > 0 } wait)
+        {
+            return (new AdminError(StatusCodes.Status429TooManyRequests,
+                "Nobody kept this token's last change, so it waits 10 minutes before the next one. An Admin can make the change on Address and network now.",
+                Code: "address.token-pause") { RetryAfter = wait }, check);
         }
 
         // Last, since a code works once.
@@ -104,7 +121,8 @@ internal sealed partial class AddressChanges(
         if (changes.Count > 0)
         {
             settings.Pending = Waiting(call, settings, requestHost,
-                checksConnection: movedTo.PublicUrl != now.PublicUrl || !movedTo.TrustedProxyNetworks.SequenceEqual(now.TrustedProxyNetworks));
+                checksConnection: movedTo.PublicUrl != now.PublicUrl || !movedTo.TrustedProxyNetworks.SequenceEqual(now.TrustedProxyNetworks),
+                now, replaced is null ? null : options.Address.PortalHost);
             // Sign-ins while it waits use the new domain, so both may need cleaning up, whichever stays.
             if (!AddressSnapshot.SameDomain(now.CookieDomain, movedTo.CookieDomain))
             {
@@ -114,6 +132,11 @@ internal sealed partial class AddressChanges(
         }
 
         settings.Saved = next;
+        if (replaced is not null)
+        {
+            AdminAudit.Add(call, UndoAction, $"The change that API token '{replaced.TokenName}' was trying gave way to an Admin's");
+        }
+
         AdminAudit.Add(call, UpdateAction, changes.Count == 0
             ? "Where the values come from changed; the values stay the same"
             : $"{string.Join("; ", changes)}; undone in 2 minutes unless confirmed");
@@ -138,7 +161,7 @@ internal sealed partial class AddressChanges(
         }
 
         var (settings, _, _) = await AddressSettings.ReadAsync(call.Db, cancellationToken);
-        if (CannotStart(call, settings) is { } refused)
+        if (CannotStart(call, settings, replaces: null) is { } refused)
         {
             return refused;
         }
@@ -148,7 +171,7 @@ internal sealed partial class AddressChanges(
             return notThem;
         }
 
-        settings.Pending = Waiting(call, settings, requestHost is null ? null : GateSettings.NormalizeHostName(requestHost), checksConnection);
+        settings.Pending = Waiting(call, settings, requestHost is null ? null : GateSettings.NormalizeHostName(requestHost), checksConnection, options.Address);
         settings.Pending.Sections = [new SectionBefore { Section = section, Json = await JsonAsync(call.Db, section, cancellationToken) }];
         AdminAudit.Add(call, action, $"{detail}; undone in 2 minutes unless confirmed");
         var store = call.Services.GetRequiredService<SettingsStore>();
@@ -210,8 +233,13 @@ internal sealed partial class AddressChanges(
     public async Task<AddressCheck> CheckAsync(IServiceProvider services, AddressEdit edit, string? requestHost, string? clientAddress, CancellationToken cancellationToken)
     {
         var (settings, _, _) = await AddressSettings.ReadAsync(services.GetRequiredService<HomePortDb>(), cancellationToken);
-        return await AddressRules.CheckAsync(services, options, Merge(settings.Saved, edit), requestHost, clientAddress, cancellationToken);
+        return edit.Replaces is not null && settings.Pending?.Id == edit.Replaces
+            ? await AddressRules.CheckAsync(services, options, Merge(settings.Settled, edit), requestHost, clientAddress, cancellationToken, Settled(settings))
+            : await AddressRules.CheckAsync(services, options, Merge(settings.Saved, edit), requestHost, clientAddress, cancellationToken);
     }
+
+    /// <summary>The values without a change that's waiting.</summary>
+    internal AddressSnapshot Settled(AddressSettings settings) => AddressSnapshot.From(options.Compose, new AddressSettings { Saved = settings.Settled }).Snapshot;
 
     /// <summary>Keeps the waiting change <paramref name="id"/>, in the caller's transaction. A person decides this, never a token.</summary>
     public async Task<AdminError?> ConfirmAsync(AdminCall call, string? id, CancellationToken cancellationToken)
@@ -473,24 +501,33 @@ internal sealed partial class AddressChanges(
     private static Task<string?> JsonAsync(HomePortDb db, string section, CancellationToken cancellationToken) =>
         db.Settings.AsNoTracking().Where(s => s.Name == section).Select(s => s.Json).FirstOrDefaultAsync(cancellationToken);
 
-    private static AdminError? CannotStart(AdminCall call, AddressSettings settings) =>
+    internal static readonly AdminError PageOnly = new(StatusCodes.Status403Forbidden, "Change this on its admin page, where you confirm it's you.", Code: "address.page-only");
+
+    // A step of a plan: being made, shown or applied. Whoever approves it confirms it's them and accepts the warnings.
+    private static bool IsPlanned(AdminCall call) => call.HighRiskNotes is not null;
+
+    private static AdminError? CannotStart(AdminCall call, AddressSettings settings, string? replaces) =>
         Refused(call) is { } refused ? refused
-        : !call.IsToken && call.Via.Kind != AdminVia.Ui
-            ? new AdminError(StatusCodes.Status403Forbidden, "Change this on its admin page, where you confirm it's you.", Code: "address.page-only")
+        : !call.IsToken && call.Via.Kind != AdminVia.Ui && !IsPlanned(call) ? PageOnly
+        : settings.Pending is { TokenId: not null } trying && call.Via.Kind == AdminVia.Ui
+            ? trying.Id == replaces ? null
+                : new AdminError(StatusCodes.Status409Conflict,
+                    $"API token '{trying.TokenName}' is trying other address settings now. Look at them on Address and network: you can undo them there, or save your own instead.", Code: "address.pending")
         : settings.Pending is not null
             ? new AdminError(StatusCodes.Status409Conflict, "Another change is waiting to be confirmed. Confirm or undo it first.", Code: "address.pending")
         : null;
 
-    private PendingAddress Waiting(AdminCall call, AddressSettings settings, string? requestHost, bool checksConnection)
+    private static PendingAddress Waiting(AdminCall call, AddressSettings settings, string? requestHost, bool checksConnection, AddressSnapshot now, string? alsoHost = null)
     {
-        var now = options.Address;
         return new PendingAddress
         {
             Id = Guid.NewGuid().ToString("N"),
             Until = call.Now + AddressSettings.ConfirmWithin,
             By = call.Caller.Username,
+            TokenId = call.Via.TokenId,
+            TokenName = call.Via.TokenId is null ? null : call.Via.TokenName,
             Previous = settings.Saved,
-            OldHosts = [.. new[] { now.PortalHost ?? requestHost }.Concat(now.AdditionalHosts.Select(UnknownHosts.OwnName)).OfType<string>().Distinct()],
+            OldHosts = [.. new[] { now.PortalHost ?? requestHost, alsoHost }.Concat(now.AdditionalHosts.Select(UnknownHosts.OwnName)).OfType<string>().Distinct()],
             OldPublicUrl = now.PublicUrl,
             ChecksConnection = checksConnection,
         };
@@ -536,7 +573,9 @@ internal sealed partial class AddressChanges(
 
     private static AdminError? Refused(AdminCall call) =>
         call.Caller.GroupId != GroupLevels.Admin ? new AdminError(StatusCodes.Status403Forbidden, "Only Admins change HomePort's address and network settings.")
-        : call.MayChange(ItemOwner.HomePort) ?? (call.IsToken ? call.HighRisk("address and network settings", "This needs a token with admin:high.") : null);
+        : call.MayChange(ItemOwner.HomePort) ?? (call.IsToken && !IsPlanned(call) && !call.Allows(AdminApi.AgentScopes.AddressWrite)
+            ? new AdminError(StatusCodes.Status403Forbidden, "This token doesn't have the address:write scope.", Code: "auth.scope")
+            : call.HighRisk("HomePort's address and network settings", "This needs a token with admin:high."));
 
     private static AddressValues Merge(AddressValues saved, AddressEdit edit)
     {
@@ -551,7 +590,7 @@ internal sealed partial class AddressChanges(
         };
     }
 
-    private static bool Same(AddressValues a, AddressValues b) =>
+    internal static bool Same(AddressValues a, AddressValues b) =>
         a.PublicUrl == b.PublicUrl && a.CookieDomain == b.CookieDomain && Same(a.TrustedProxyNetworks, b.TrustedProxyNetworks) &&
         Same(a.FrameAncestors, b.FrameAncestors) && Same(a.AdditionalHosts, b.AdditionalHosts);
 

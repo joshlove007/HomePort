@@ -91,7 +91,7 @@ internal static class ConfirmedChanges
             ]),
         new(ConfirmGroup.StrongTokens, "API tokens that may do a lot", ConfirmChoice.EveryTime,
             [
-                new("admin:high, certificates:write, signin:write, never expiring, and Apply without approval", "PAGE /admin/api-tokens", "PAGE /admin/api-tokens/{Id:int}"),
+                new("admin:high, certificates:write, signin:write, address:write, never expiring, and Apply without approval", "PAGE /admin/api-tokens", "PAGE /admin/api-tokens/{Id:int}"),
             ]),
         new(ConfirmGroup.Addresses, "Addresses, certificates and the gate", ConfirmChoice.Follow,
             [

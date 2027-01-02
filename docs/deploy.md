@@ -205,6 +205,8 @@ back to http, clear HomePort's cookies in a browser whose apps ask to sign in ag
   to dock again.
 - A trusted proxy is believed about who is connecting. HomePort refuses networks that cover far more than a proxy, and
   asks before it takes any other network than a single address.
+- A script or an agent can ask for a change through the [admin API](admin-api.md#address-and-network). Only an Admin keeps it,
+  here, and while a script's change is being tried you can undo it or save your own instead.
 - Only Admins can change these, after confirming it's them. Every step is in the audit log, and a change raises a
   security alert.
 

@@ -25,7 +25,12 @@ internal static class PlansApiEndpoints
         MaxDepth = 32,
     };
 
-    internal sealed record PlanStepView(int Number, string Op, int? Id, string? Category, JsonElement? Body, string Precondition, string Risk, IReadOnlyList<string> Reasons);
+    internal sealed record PlanStepView(int Number, string Op, int? Id, string? Category, JsonElement? Body, string Precondition, string Risk, IReadOnlyList<string> Reasons)
+    {
+        /// <summary>For <c>address.update</c>: what HomePort warned about when the plan was made.</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public IReadOnlyList<string>? Warnings { get; init; }
+    }
 
     /// <summary>The token that made a plan.</summary>
     internal sealed record PlanTokenView(int Id, string Name);
@@ -46,7 +51,7 @@ internal static class PlansApiEndpoints
             .RequireAdminApi(AgentScopes.ConfigPlan, GroupLevels.Admin)
             .WithIdempotency()
             .WithName("plans.create")
-            .WithSummary("Make a plan: steps that use the tab, category and gate writes. Nothing changes until an Admin approves it")
+            .WithSummary("Make a plan: steps that use the tab, category, gate and address writes. Nothing changes until an Admin approves it")
             .Accepts<PlanRequest>("application/json")
             .Produces<PlanView>(StatusCodes.Status201Created)
             .ProducesProblem(StatusCodes.Status403Forbidden)
@@ -160,7 +165,7 @@ internal static class PlansApiEndpoints
         return new PlanView(
             plan.Id, plan.ClientRef, createdByToken, PlansAdmin.StatusOf(plan, call.Now), plan.Risk, plan.PlanOnly, "sha256:" + plan.Hash, plan.Created, plan.Expires, plan.Approved,
             plan.Applied, plan.Reason, $"{publicUrl}{PlansAdmin.ApprovalPath}/{plan.Id}", plan.Text,
-            [.. steps.Select((s, i) => new PlanStepView(i + 1, s.Op, s.Id, s.Category, s.Body, s.Precondition, s.Risk, s.Reasons))]);
+            [.. steps.Select((s, i) => new PlanStepView(i + 1, s.Op, s.Id, s.Category, s.Body, s.Precondition, s.Risk, s.Reasons) { Warnings = s.Warnings })]);
     }
 
     private static IResult NotFound() => AdminProblem.Result(StatusCodes.Status404NotFound, "plan.not-found", "There's no such plan, or it isn't yours.");

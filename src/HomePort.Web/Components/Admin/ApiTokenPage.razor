@@ -254,7 +254,8 @@ else
         AgentScopes.All.Where(scope => (token.Kind == ApiToken.KindScript || !ApiTokenScopes.All.Any(v2 => v2.Name == scope.Name)) &&
             !(token.Kind == ApiToken.KindService && scope.Name == AgentScopes.AdminHigh) &&
             !(scope.Name == AgentScopes.LogbookWrite && token.Kind != ApiToken.KindService) &&
-            !(scope.Name == AgentScopes.SigninWrite && token.Kind != ApiToken.KindScript) &&
+            !(ApiTokensAdmin.IsForScripts(scope.Name) && token.Kind != ApiToken.KindScript) &&
+            !(scope.Name == AgentScopes.AddressWrite && !token.Scopes.Contains(AgentScopes.AdminHigh)) &&
             !(scope.Name == AgentScopes.CertificatesWrite && token.OwnerScope != "rigging") &&
             !(scope.Name == AgentScopes.AdminHigh && !token.Scopes.Contains(scope.Name)));
 

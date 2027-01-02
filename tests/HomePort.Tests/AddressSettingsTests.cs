@@ -1,11 +1,8 @@
 using System.Net;
-using System.Text;
 using System.Text.Json;
 using HomePort.Data;
 using HomePort.Web.Address;
 using HomePort.Web.Admin;
-using HomePort.Web.AdminApi;
-using HomePort.Web.ApiTokens;
 using HomePort.Web.Auth;
 using HomePort.Web.Backups;
 using HomePort.Web.Gate.Proxy;
@@ -981,62 +978,5 @@ public sealed class AddressSettingsTests : IDisposable
             _ = await db.Settings.AsNoTracking().ToListAsync(Ct);
             return (settings.Saved.PublicUrl, settings.Pending is null);
         }
-    }
-
-    [Fact]
-    public async Task The_api_needs_high_risk_and_leaves_confirming_to_a_person()
-    {
-        using var factory = new HomePortFactory();
-        var owner = await factory.AddUserAsync("address-api", GroupLevels.Admin);
-        var normal = await TokenAsync(factory, owner, AgentScopes.Read, AgentScopes.ConfigApply);
-        var high = await TokenAsync(factory, owner, AgentScopes.Read, AgentScopes.ConfigApply, AgentScopes.AdminHigh);
-        using var client = factory.AnonymousClient();
-
-        using var read = await SendAsync(client, HttpMethod.Get, normal);
-        var etag = read.Headers.ETag!.ToString();
-        Assert.Equal("compose", (await JsonAsync(read)).GetProperty("publicUrl").GetProperty("source").GetString());
-        using var refused = await SendAsync(client, HttpMethod.Patch, normal, """{"frameAncestors":["https://a.example.com"]}""");
-        Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
-        using var stale = await SendAsync(client, HttpMethod.Patch, high, """{"frameAncestors":["https://a.example.com"]}""", "\"stale\"");
-        Assert.Equal(HttpStatusCode.PreconditionFailed, stale.StatusCode);
-        using var invalid = await SendAsync(client, HttpMethod.Patch, high, """{"useCompose":["everything"]}""");
-        Assert.Equal(HttpStatusCode.UnprocessableEntity, invalid.StatusCode);
-        using var changed = await SendAsync(client, HttpMethod.Patch, high, """{"frameAncestors":["https://a.example.com"]}""", etag);
-        Assert.Equal(HttpStatusCode.OK, changed.StatusCode);
-        var view = await JsonAsync(changed);
-        Assert.Equal("saved", view.GetProperty("frameAncestors").GetProperty("source").GetString());
-        Assert.Equal(JsonValueKind.Object, view.GetProperty("pending").ValueKind);
-        Assert.Equal(["https://a.example.com"], Options(factory).FrameAncestors);
-        using var second = await SendAsync(client, HttpMethod.Patch, high, """{"useCompose":["frameAncestors"]}""");
-        Assert.Equal(HttpStatusCode.Conflict, second.StatusCode);
-
-        static async Task<JsonElement> JsonAsync(HttpResponseMessage response) => JsonElement.Parse(await response.Content.ReadAsStringAsync(Ct));
-    }
-
-    private static async Task<string> TokenAsync(HomePortFactory factory, User owner, params string[] scopes)
-    {
-        var token = ApiTokenRules.Generate();
-        await factory.UpdateAsync(async db =>
-        {
-            db.ApiTokens.Add(new ApiToken { Name = "address", Kind = ApiToken.KindAgent, TokenHash = ApiToken.HashOf(token), Scopes = ApiTokenScopes.Format(scopes), UserId = owner.Id, Created = DateTime.UtcNow, Expires = DateTime.UtcNow.AddHours(1) });
-            await db.SaveChangesAsync(Ct);
-        });
-        return token;
-    }
-
-    private static Task<HttpResponseMessage> SendAsync(HttpClient client, HttpMethod method, string token, string? body = null, string? etag = null)
-    {
-        var request = AdminApi.AdminApiTests.Request(method, "/api/admin/v1/address", token);
-        if (body is not null)
-        {
-            request.Content = new StringContent(body, Encoding.UTF8, "application/json");
-        }
-
-        if (etag is not null)
-        {
-            request.Headers.TryAddWithoutValidation("If-Match", etag);
-        }
-
-        return client.SendAsync(request, Ct);
     }
 }

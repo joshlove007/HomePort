@@ -54,6 +54,11 @@ internal sealed class PendingAddress
 
     public string? By { get; set; }
 
+    /// <summary>The API token that started it by itself. Null for an Admin's, which includes a plan they approved.</summary>
+    public int? TokenId { get; set; }
+
+    public string? TokenName { get; set; }
+
     /// <summary>What was saved before, to go back to.</summary>
     public AddressValues Previous { get; set; } = new();
 
@@ -76,6 +81,9 @@ internal sealed class PendingAddress
 /// <summary>A public host HomePort used over plain http until it moved to https, which was confirmed at <see cref="Until"/>.</summary>
 internal sealed record FormerHttpHost(string Host, DateTime Until);
 
+/// <summary>A change that a token started by itself ended at <see cref="Ended"/>, and nobody had kept it.</summary>
+internal sealed record TokenTrial(int TokenId, DateTime Ended);
+
 /// <summary>
 /// Settings section <c>address</c> (Admin &gt; Address and network, docs/deploy.md "Address and network"): one row, so the
 /// values and the change waiting to be confirmed are always saved together. Fields this version doesn't know are kept.
@@ -93,6 +101,9 @@ internal sealed class AddressSettings
     /// </summary>
     public static readonly TimeSpan ConfirmWithinOnceReached = TimeSpan.FromMinutes(5);
 
+    /// <summary>How long a token waits after a change of its own that nobody kept, so it can't string them together.</summary>
+    public static readonly TimeSpan TokenPause = TimeSpan.FromMinutes(10);
+
     public const int MaxFormerCookieDomains = 5;
 
     public AddressValues Saved { get; set; } = new();
@@ -104,6 +115,13 @@ internal sealed class AddressSettings
 
     /// <summary>Written when a move from http to https is confirmed: what was issued there until then doesn't count any more (<see cref="SessionCookie.PlainCounts"/>).</summary>
     public List<FormerHttpHost> FormerHttp { get; set; } = [];
+
+    /// <summary>Each token's last change that nobody kept, for <see cref="TokenPause"/>.</summary>
+    public List<TokenTrial> TokenTrials { get; set; } = [];
+
+    /// <summary>The saved values without a waiting change.</summary>
+    [JsonIgnore]
+    public AddressValues Settled => Pending is { } pending ? pending.Previous ?? new AddressValues() : Saved;
 
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? Other { get; set; }
@@ -137,6 +155,11 @@ internal sealed class AddressSettings
             {
                 (row.Json, row.Updated) = (before.Json, now);
             }
+        }
+
+        if (Pending?.TokenId is { } token)
+        {
+            TokenTrials = [new(token, now), .. TokenTrials.Where(trial => trial.TokenId != token && now - trial.Ended < TokenPause)];
         }
 
         Undo();
@@ -176,6 +199,7 @@ internal sealed class AddressSettings
             settings.Saved ??= new AddressValues();
             settings.FormerCookieDomains ??= [];
             settings.FormerHttp = [.. (settings.FormerHttp ?? []).Where(former => former?.Host is not null)];
+            settings.TokenTrials = [.. (settings.TokenTrials ?? []).Where(trial => trial is not null)];
             if (settings.Pending is { } pending)
             {
                 pending.OldHosts ??= [];

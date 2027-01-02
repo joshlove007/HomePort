@@ -763,8 +763,8 @@ The page lists what's in each group. In more detail:
 - **Backup & restore**: downloading a backup, making an export and restoring one.
 - **Import from Organizr**, when it's applied. An import that stops with something to agree to doesn't ask for a password twice.
 - **An [API token](api-tokens.md)**: making one, extending it, or giving it more permissions or networks. `admin:high`,
-  `certificates:write`, `signin:write`, never expiring and Apply without approval are a group of their own, which asks
-  every time unless you change that. `signin:write` needs you to have a second step in any case.
+  `certificates:write`, `signin:write`, `address:write`, never expiring and Apply without approval are a group of their own,
+  which asks every time unless you change that. `signin:write` and `address:write` need you to have a second step in any case.
 - **How people sign in through the [admin API](admin-api.md#how-people-sign-in)**: the same changes as on the pages. A session
   sends its password or code along, a token needs `admin:high`. This setting itself can't be changed there.
   Revoking a token or taking something away never asks.
