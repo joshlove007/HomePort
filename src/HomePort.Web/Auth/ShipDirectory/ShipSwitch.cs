@@ -499,7 +499,7 @@ internal static partial class ShipSwitch
                     {
                         var changed = AdminEmailChanges.InEntry(user.Email, account.BeforeEmail);
                         await UserRules.SetEmailAsync(db, user, account.BeforeEmail, by, cancellationToken);
-                        db.AuditLog.Add(new AuditEntry { Time = now, Action = "user.attributes", Detail = $"{AdminAudit.Describe("User", user.Id, user.Username, [changed])}, as before SHIP" });
+                        db.AuditLog.Add(new AuditEntry { Time = now, UserId = user.Id, Username = user.Username, Action = "user.attributes", Detail = $"{AdminAudit.Describe("User", user.Id, user.Username, [changed])}, as before SHIP" });
                     }
                 }
             }

@@ -56,7 +56,7 @@ internal sealed record SecurityAlert(
     /// <summary>The accounts (names, redacted) or addresses it's about, for summaries that merge several.</summary>
     public IReadOnlyList<string> Subjects { get; init; } = [];
 
-    /// <summary>Who did it, for the summary of those held back. Null: <see cref="Account"/>, if anybody.</summary>
+    /// <summary>Who did it, for the summary of those held back. Null: <see cref="Account"/>, if anybody. Empty: nobody it knows, or <see cref="How"/> says it.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public string? By { get; init; }
 
@@ -91,6 +91,9 @@ internal sealed record SecurityAlert(
     /// <summary>What says who somebody is at sign-in after the change (<see cref="Settings.TokenFields.Parts"/>).</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public IReadOnlyList<string> InUse { get; init; } = [];
+
+    /// <summary>Which way it came, such as "by an import from Organizr", for the summary of those held back: they have it in common.</summary>
+    public string? How { get; init; }
 
     public static string Key(SecurityEvent kind) => kind switch
     {

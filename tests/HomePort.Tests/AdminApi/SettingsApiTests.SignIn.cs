@@ -1024,6 +1024,16 @@ public sealed partial class SettingsApiTests
             }
         }, new SecurityAlertState());
 
+        // Resetting passwords over and over, one alert for each account, takes none of the places.
+        for (var i = 0; i < 90; i++)
+        {
+            scan.State.Admins[9_000_000 + (i % 30)] = GroupLevels.Admin;
+            await AuditAlerts.ClassifyAsync(scan, new AuditEntry { Id = 9_100_001_000 + i, Action = "user.password-reset", Detail = $"User {9_000_000 + (i % 30)} 'admin{i % 30}'", UserId = 1, Username = "alex", Via = "api:9009", Time = now }, Cancel);
+        }
+
+        Assert.Equal(30, sent.Count);
+        sent.Clear();
+
         for (var i = 1; i <= 30; i++)
         {
             await AuditAlerts.ClassifyAsync(scan, new AuditEntry { Id = 9_100_000_000 + i, Action = SignInChanges.ByTokenAction, Detail = $"API token 7 'x': directory field{i}", Username = "alex", Via = "api:9009", Time = now }, Cancel);
@@ -1043,7 +1053,7 @@ public sealed partial class SettingsApiTests
         }
 
         Assert.Contains("That's the last about other sign-in settings that HomePort sends at once for now", sent[^1].Text, StringComparison.Ordinal);
-        var summary = Assert.Single(throttle.Due(now + SecurityAlertThrottle.Window, now + SecurityAlertThrottle.Window));
+        var summary = Assert.Single(throttle.Due(now + SecurityAlertThrottle.Window, now + SecurityAlertThrottle.Window), alert => alert.How is null);
         Assert.Equal(23, summary.Count);
         Assert.Contains("directory field8", summary.Text, StringComparison.Ordinal);
     }
@@ -1345,6 +1355,8 @@ public sealed partial class SettingsApiTests
             ("new device", await OfAsync(Entry("signin.ok", "ip=198.51.100.1", "summary-admin", user: admin.Id, session: "summary-2")),
                 await OfAsync(Entry("signin.ok", "ip=203.0.113.3", "summary-admin", user: admin.Id, session: "summary-3")), ["summary-admin", "203.0.113.0/24", "203.0.113.3"]),
             ("second step off", await OfAsync(Entry("user.2fa.off", "x", "summary-admin", user: admin.Id)), await OfAsync(Entry("user.2fa.off", $"User {admin.Id} 'summary-admin'", "second", user: admin.Id + 1000)), ["summary-admin", "second"]),
+            ("password reset", await OfAsync(Entry("user.password-reset", $"User {admin.Id} 'summary-admin'", "first", "api:9405", 1)),
+                await OfAsync(Entry("user.password-reset", $"User {admin.Id} 'summary-admin'", "first", "api:9405", 1)), ["summary-admin", "by a script (API token 9405 of first)"]),
             ("API key", await OfAsync(Entry(AuditAlerts.ApiKeyAction, "x", "first")), await OfAsync(Entry(AuditAlerts.ApiKeyAction, "x", "second")), ["second"]),
             ("gate", AuditAlerts.GateOff(Entry("gate.proxy", "x", "first"), now), AuditAlerts.GateOff(Entry("gate.proxy", "x", "second"), now), ["second"]),
             ("tls", AuditAlerts.TlsWeakened("Directory", now, "ldap", Entry("x", "x", "first")), AuditAlerts.TlsWeakened("Directory", now, "ldap", Entry("x", "x", "second")), ["Directory", "second"]),
@@ -1360,7 +1372,7 @@ public sealed partial class SettingsApiTests
             Assert.True(extra.Count == 0, what);
             var summary = Assert.Single(Restarted(throttle).Due(now + SecurityAlertThrottle.Window, now + SecurityAlertThrottle.Window));
             var said = $"{summary.Title} {summary.Text}";
-            Assert.All([.. names, .. held.Subjects, .. new[] { held.By ?? held.Account, held.Address }.OfType<string>()], name => Assert.True(said.Contains(name, StringComparison.Ordinal), $"{what}: {name} isn't in {said}"));
+            Assert.All([.. names, .. held.Subjects, .. new[] { held.By ?? held.Account, held.Address, held.How }.OfType<string>()], name => Assert.True(said.Contains(name, StringComparison.Ordinal), $"{what}: {name} isn't in {said}"));
         }
     }
 

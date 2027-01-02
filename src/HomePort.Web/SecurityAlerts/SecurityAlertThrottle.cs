@@ -264,7 +264,7 @@ internal sealed class SecurityAlertThrottle
         {
             Id = Guid.NewGuid(),
             Title = $"{count} more: {first.Title}",
-            Text = $"{count} more alert(s) like \"{first.Title}\" were held back in the {minutes} minutes after it.{named}{who} The audit log has each one.",
+            Text = $"{count} more alert(s) like \"{first.Title}\"{(first.How is null ? string.Empty : $", {first.How},")} were held back in the {minutes} minutes after it.{named}{who} The audit log has each one.",
             Time = now,
             Count = slot.HeldBack,
             Subjects = [.. slot.Weaker.Keys, .. slot.Names],
@@ -405,7 +405,7 @@ internal sealed class SecurityAlertThrottle
                 return;
             }
 
-            foreach (var who in new[] { alert.By ?? (alert.Account is null ? null : AuditAlerts.Name(alert.Account)), alert.Address }.OfType<string>().Where(who => !Names.Contains(who, StringComparer.Ordinal) && !Who.Contains(who, StringComparer.Ordinal)))
+            foreach (var who in new[] { alert.By ?? (alert.Account is null ? null : AuditAlerts.Name(alert.Account)), alert.Address }.OfType<string>().Where(who => who.Length > 0 && !Names.Contains(who, StringComparer.Ordinal) && !Who.Contains(who, StringComparer.Ordinal)))
             {
                 if (Who.Count < NamesKept)
                 {
