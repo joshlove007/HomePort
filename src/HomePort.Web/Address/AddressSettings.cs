@@ -1,7 +1,9 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using HomePort.Data;
 using HomePort.Web.Auth;
+using HomePort.Web.Backups;
 using HomePort.Web.Gate;
 using HomePort.Web.Gate.Proxy;
 using HomePort.Web.Hosting;
@@ -226,6 +228,54 @@ internal sealed class AddressSettings
         {
             return (new AddressSettings(), false);
         }
+    }
+
+    /// <summary>
+    /// Whether the stored section can't be read, for a HomePort that knows a change is waiting: what's gone from it, or can't be
+    /// read, never ends that change. HomePort itself always writes <see cref="Saved"/>, and an id for <see cref="Pending"/>.
+    /// </summary>
+    internal static bool IsDamaged(string json) =>
+        !SettingsCheck.CanBeRead(Section, json) || SettingsJson.ParseObject(json) is not { Count: > 0 } || Parse(json).Settings.Pending is { Id.Length: 0 };
+
+    /// <summary>
+    /// The section as it was last read (<paramref name="known"/>), for when it's <paramref name="damaged"/> while a change waits. The
+    /// values and the change come from there, and so does whatever can't be read any more; the rest stays as it's stored now.
+    /// </summary>
+    internal static AddressSettings FromKnown(string known, string damaged)
+    {
+        var settings = Parse(known).Settings;
+        if (SettingsJson.ParseObject(damaged) is not { } stored || SettingsCheck.LostFields(Section, damaged) is not { } lost)
+        {
+            return settings;
+        }
+
+        var left = new JsonObject();
+        foreach (var (name, value) in stored)
+        {
+            if (!lost.Contains(name) && !Is(name, nameof(Saved)) && !Is(name, nameof(Pending)))
+            {
+                left[name] = value?.DeepClone();
+            }
+        }
+
+        var (rest, readable) = Parse(left.ToJsonString());
+        if (!readable)
+        {
+            return settings;
+        }
+
+        settings.FormerCookieDomains = Has(nameof(FormerCookieDomains)) ? rest.FormerCookieDomains : settings.FormerCookieDomains;
+        settings.FormerHttp = Has(nameof(FormerHttp)) ? rest.FormerHttp : settings.FormerHttp;
+        settings.TokenTrialEnded = Has(nameof(TokenTrialEnded)) ? rest.TokenTrialEnded : settings.TokenTrialEnded;
+        foreach (var (name, value) in rest.Other ?? [])
+        {
+            (settings.Other ??= [])[name] = value;
+        }
+
+        return settings;
+
+        static bool Is(string name, string field) => name.Equals(field, StringComparison.OrdinalIgnoreCase);
+        bool Has(string field) => left.Any(one => Is(one.Key, field));
     }
 
     /// <summary>

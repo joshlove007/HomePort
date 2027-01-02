@@ -26,9 +26,9 @@ internal sealed class UsableCertificates(CertificateFiles files, CertificateRoot
     /// HomePort's own public name as saved, after the one before a change that may still be undone. Read inside the write that depends
     /// on it, not from the values in use, which can be seconds behind.
     /// </summary>
-    public static async Task<IReadOnlyList<string>> PublicNamesAsync(HomePortDb db, HomePortOptions options, CancellationToken cancellationToken)
+    public static async Task<IReadOnlyList<string>> PublicNamesAsync(HomePortDb db, HomePortOptions options, AddressChanges changes, CancellationToken cancellationToken)
     {
-        var (settings, _, _) = await AddressSettings.ReadAsync(db, cancellationToken);
+        var (settings, _) = await changes.ReadAsync(db, cancellationToken);
         return [.. new[] { settings.Pending?.OldPublicUrl, AddressSnapshot.From(options.Compose, settings).Snapshot.PublicUrl }
             .Select(url => Uri.TryCreate(url, UriKind.Absolute, out var portal) ? CertificateNames.Normalize(portal.HostName()) : null).OfType<string>().Distinct(StringComparer.Ordinal)];
     }

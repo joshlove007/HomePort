@@ -303,7 +303,9 @@ public sealed class AddressApiTests : IDisposable
     [InlineData("https://new.example.com", true)]
     [InlineData("https://portal.example.com:8443", true)]
     [InlineData("http://portal.example.com:8443", true)]
+    [InlineData("http://portal.example.com", true)]
     [InlineData("https://portal.example.com", false)]
+    [InlineData("https://portal.example.com:443", false)]
     public async Task A_token_needs_a_plan_to_move_HomePort_to_another_address(string url, bool refused)
     {
         var owner = await OwnerAsync();
@@ -332,6 +334,20 @@ public sealed class AddressApiTests : IDisposable
         var done = await ApproveAsync(await AdminAsync(owner), plan.GetProperty("id").GetString()!, null);
         Assert.True(done.Applied, done.Error?.Message);
         Assert.Equal(url, Options.PublicUrl);
+    }
+
+    [Theory]
+    [InlineData("http://portal.example.com", "https://portal.example.com", true)]
+    [InlineData("http://portal.example.com:8443", "https://portal.example.com:8443", true)]
+    [InlineData("http://portal.example.com", "http://portal.example.com:80", false)]
+    [InlineData("https://portal.example.com:8443", "https://portal.example.com", true)]
+    public async Task Another_scheme_or_port_is_another_address_for_a_token(string now, string url, bool refused)
+    {
+        StartAgain(("HomePort:PublicUrl", now), ("HomePort:TrustedProxyNetworks:0", "10.9.0.1/32"));
+        var (token, _) = await TokenAsync(await OwnerAsync(), ApiToken.KindScript, Direct);
+        using var direct = await PatchAsync(token, $$"""{"publicUrl":"{{url}}"}""");
+        Assert.Equal(refused ? HttpStatusCode.UnprocessableEntity : HttpStatusCode.OK, direct.StatusCode);
+        Assert.Equal(refused, (await direct.Content.ReadAsStringAsync(Ct)).Contains("password resets", StringComparison.Ordinal));
     }
 
     [Fact]

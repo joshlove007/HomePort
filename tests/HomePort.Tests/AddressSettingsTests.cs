@@ -454,6 +454,113 @@ public sealed class AddressSettingsTests : IDisposable
         return (await scope.ServiceProvider.GetRequiredService<HomePortDb>().Settings.AsNoTracking().FirstOrDefaultAsync(s => s.Name == "sample", Ct))?.Json;
     }
 
+    public static TheoryData<string> Damages =>
+    [
+        "not json", "7", "null", "[]", "{}", """{"saved":7}""", """{"pending":7}""", """{"pending":{}}""",
+        """{"saved":{"publicUrl":"https://bad.example.com","frameAncestors":[null]},"pending":{"previous":null}}""",
+    ];
+
+    // Something was saved before, so going back isn't the same as going to Compose. Another setting is tried on top.
+    private static async Task<string> TryOnTopAsync(HomePortFactory factory, CurrentUser admin)
+    {
+        await factory.UpdateAsync(async db =>
+        {
+            db.Settings.Add(new SettingsSection { Name = AddressSettings.Section, Json = """{"saved":{"frameAncestors":["https://dash.example.com"]}}""", Updated = Start.UtcDateTime });
+            db.Settings.Add(new SettingsSection { Name = "sample", Json = """{"text":"one"}""", Updated = Start.UtcDateTime });
+            await db.SaveChangesAsync(Ct);
+        });
+        await factory.Services.GetRequiredService<AddressChanges>().RefreshAsync(Ct);
+        Assert.Null(await TrySampleAsync(factory, admin, "two"));
+        return (await RowAsync(factory)).Pending!.Id;
+    }
+
+    private static Task DamageAsync(HomePortFactory factory, string json) => factory.UpdateAsync(db =>
+        db.Settings.Where(s => s.Name == AddressSettings.Section).ExecuteUpdateAsync(s => s.SetProperty(row => row.Json, json), Ct));
+
+    [Theory]
+    [MemberData(nameof(Damages))]
+    public async Task A_change_is_still_undone_in_time_when_its_row_can_t_be_read_any_more(string damaged)
+    {
+        var sample = new SampleSetting();
+        using var factory = SampleFactory(sample);
+        var admin = await AdminAsync(factory);
+        var id = await TryOnTopAsync(factory, admin);
+        await DamageAsync(factory, damaged);
+
+        // It goes on waiting: nothing changes, nothing else starts, and it can't be kept.
+        await TickAsync(factory);
+        Assert.Contains("two", sample.Json, StringComparison.Ordinal);
+        Assert.Equal(["https://dash.example.com"], Options(factory).FrameAncestors);
+        Assert.Equal("address.pending", (await TrySampleAsync(factory, admin, "three"))!.Code);
+        Assert.Equal("settings.unreadable", (await ConfirmAsync(factory, admin, id))!.Code);
+
+        Clock(factory).Advance(AddressSettings.ConfirmWithin);
+        await TickAsync(factory);
+        Assert.Contains("one", sample.Json, StringComparison.Ordinal);
+        Assert.Contains("one", await SampleRowAsync(factory), StringComparison.Ordinal);
+        Assert.Equal(["https://dash.example.com"], Options(factory).FrameAncestors);
+        var row = await RowAsync(factory);
+        Assert.Null(row.Pending);
+        Assert.Equal(["https://dash.example.com"], row.Saved.FrameAncestors);
+        Assert.Null(row.Saved.PublicUrl);
+        Assert.Contains("couldn't be read", await factory.QueryAsync(db => db.AuditLog.Where(a => a.Action == AddressChanges.UndoAction).Select(a => a.Detail).SingleAsync(Ct)), StringComparison.Ordinal);
+        Assert.NotEqual("address.pending", (await TrySampleAsync(factory, admin, "four"))?.Code);
+    }
+
+    [Theory]
+    [MemberData(nameof(Damages))]
+    public async Task A_change_can_be_undone_by_hand_when_its_row_can_t_be_read_any_more(string damaged)
+    {
+        var sample = new SampleSetting();
+        using var factory = SampleFactory(sample);
+        var admin = await AdminAsync(factory);
+        var id = await TryOnTopAsync(factory, admin);
+        await DamageAsync(factory, damaged);
+        var changes = factory.Services.GetRequiredService<AddressChanges>();
+        await changes.RefreshAsync(Ct);
+
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            Assert.Null(await AdminWrite.RunAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), () => AddressChanges.UndoAsync(AdminCall.ForPage(scope.ServiceProvider, admin), id, Ct), Ct));
+        }
+
+        await changes.RefreshAsync(Ct);
+        Assert.Contains("one", sample.Json, StringComparison.Ordinal);
+        Assert.Contains("one", await SampleRowAsync(factory), StringComparison.Ordinal);
+        Assert.Equal(["https://dash.example.com"], Options(factory).FrameAncestors);
+        Assert.Null((await RowAsync(factory)).Pending);
+    }
+
+    [Fact]
+    public async Task Undoing_keeps_what_can_still_be_read_of_a_damaged_row()
+    {
+        var sample = new SampleSetting();
+        using var factory = SampleFactory(sample);
+        await TryOnTopAsync(factory, await AdminAsync(factory));
+        await DamageAsync(factory, """{"saved":7,"formerCookieDomains":[".kept.example.com"],"formerHttp":7,"later":{"a":1}}""");
+        Clock(factory).Advance(AddressSettings.ConfirmWithin);
+        await TickAsync(factory);
+
+        var row = await RowAsync(factory);
+        Assert.Equal(["https://dash.example.com"], row.Saved.FrameAncestors);
+        Assert.Equal([".kept.example.com"], row.FormerCookieDomains);
+        Assert.True(row.Other!.ContainsKey("later"));
+    }
+
+    [Fact]
+    public async Task A_row_that_was_readable_all_along_says_what_waits()
+    {
+        var sample = new SampleSetting();
+        using var factory = SampleFactory(sample);
+        var admin = await AdminAsync(factory);
+        await TryOnTopAsync(factory, admin);
+        // A whole row without a change, as another way to undo writes it, ends the wait.
+        await DamageAsync(factory, """{"saved":{"frameAncestors":["https://other.example.com"]}}""");
+        await TickAsync(factory);
+        Assert.Equal(["https://other.example.com"], Options(factory).FrameAncestors);
+        Assert.NotEqual("address.pending", (await TrySampleAsync(factory, admin, "three"))?.Code);
+    }
+
     [Fact]
     public async Task Another_features_setting_is_tried_confirmed_and_undone_the_same_way()
     {

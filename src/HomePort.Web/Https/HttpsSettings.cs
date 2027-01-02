@@ -80,10 +80,10 @@ internal sealed class HttpsSettings
     /// Whether https is on in the database, or was before a change that may still be undone. Read inside the write that
     /// depends on it.
     /// </summary>
-    public static async Task<bool> IsOnAsync(HomePortDb db, CancellationToken cancellationToken)
+    public static async Task<bool> IsOnAsync(HomePortDb db, AddressChanges changes, CancellationToken cancellationToken)
     {
         var json = await db.Settings.AsNoTracking().Where(s => s.Name == Section).Select(s => s.Json).FirstOrDefaultAsync(cancellationToken);
-        var waiting = (await AddressSettings.ReadAsync(db, cancellationToken)).Settings.Pending?.Sections.Find(section => section.Section == Section);
+        var waiting = (await changes.ReadAsync(db, cancellationToken)).Settings.Pending?.Sections.Find(section => section.Section == Section);
         return Parse(json)?.State == HttpsState.On || Parse(waiting?.Json)?.State == HttpsState.On;
     }
 

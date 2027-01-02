@@ -38,7 +38,7 @@ internal static class HttpsAdmin
 
         var store = call.Services.GetRequiredService<SettingsStore>();
         var before = HttpsSettings.Parse((await call.Db.Settings.FindAsync([HttpsSettings.Section], cancellationToken))?.Json) ?? new HttpsSettings();
-        if ((await AddressSettings.ReadAsync(call.Db, cancellationToken)).Settings.Pending?.Sections.Exists(section => section.Section == HttpsSettings.Section) == true)
+        if ((await call.Services.GetRequiredService<AddressChanges>().ReadAsync(call.Db, cancellationToken)).Settings.Pending?.Sections.Exists(section => section.Section == HttpsSettings.Section) == true)
         {
             return new AdminError(StatusCodes.Status409Conflict, "The last change is still waiting. Confirm or undo it on Address and network first.", Code: "address.pending");
         }

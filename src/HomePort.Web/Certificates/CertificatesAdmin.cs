@@ -291,14 +291,14 @@ internal static partial class CertificatesAdmin
     private static async Task<AdminError?> LastOneAsync(
         AdminCall call, CertificateSettings settings, IReadOnlyList<CertificateVersion?> goes, IReadOnlyList<string>? added, CancellationToken cancellationToken)
     {
-        if (goes.All(version => version is null) || !await Https.HttpsSettings.IsOnAsync(call.Db, cancellationToken))
+        if (goes.All(version => version is null) || !await Https.HttpsSettings.IsOnAsync(call.Db, call.Services.GetRequiredService<Address.AddressChanges>(), cancellationToken))
         {
             return null;
         }
 
         var usable = UsableCertificates.Of(call.Services);
         var stays = settings.Items.SelectMany(item => new[] { item.Current, item.Previous }).Where(version => version is not null && !goes.Contains(version)).ToList();
-        var names = await UsableCertificates.PublicNamesAsync(call.Db, call.Services.GetRequiredService<HomePortOptions>(), cancellationToken);
+        var names = await UsableCertificates.PublicNamesAsync(call.Db, call.Services.GetRequiredService<HomePortOptions>(), call.Services.GetRequiredService<Address.AddressChanges>(), cancellationToken);
         var lost = new List<(string Name, bool Valid)>();
         foreach (var name in names.Where(name => added is null || !CertificateNames.Covers(added, name)))
         {

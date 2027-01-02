@@ -32,6 +32,9 @@ internal static class AddressEndpoints
     /// <summary>The page's code when the person has to confirm it's them first (<see cref="AddressChanges.ConfirmAsync"/>).</summary>
     public const string NotConfirmed = "confirm";
 
+    /// <summary>The page's code when what's saved can't be read any more, so the change can't be kept.</summary>
+    public const string Unreadable = "unreadable";
+
     private const string AgainParameter = "again";
 
     internal sealed record SettingView(object? Value, string Source, object? Compose);
@@ -118,7 +121,7 @@ internal static class AddressEndpoints
         }
 
         var id = (await http.Request.ReadFormAsync(http.RequestAborted))[IdField].ToString();
-        var (settings, _, _) = await AddressSettings.ReadAsync(db, http.RequestAborted);
+        var (settings, _) = await changes.ReadAsync(db, http.RequestAborted);
         var problem = settings.Pending is { } pending && pending.Id == id
             ? Problem(http, options, pending) ?? SectionProblem(http, http.RequestServices.GetServices<ITriedSetting>(), pending)
             : null;
@@ -133,7 +136,7 @@ internal static class AddressEndpoints
         {
             var call = AdminCall.ForPage(http.RequestServices, CurrentUser.From(http));
             var error = await AdminWrite.RunAsync(db, () => changes.ConfirmAsync(call, id, CancellationToken.None), CancellationToken.None);
-            problem = error is null ? "yes" : error.Ask is null ? "expired" : NotConfirmed;
+            problem = error is null ? "yes" : error.Ask is not null ? NotConfirmed : error.Code == AddressChanges.UnreadableCode ? Unreadable : "expired";
             if (error is null)
             {
                 await changes.RefreshAsync(CancellationToken.None);
@@ -200,14 +203,14 @@ internal static class AddressEndpoints
         }
         catch (JsonException)
         {
-            return Unreadable.ToProblem();
+            return CantRead.ToProblem();
         }
     }
 
     /// <summary>For a damaged section: nothing it holds is shown as if it were the Compose values, and no token writes over it.</summary>
-    private static readonly AdminError Unreadable = new(StatusCodes.Status409Conflict,
+    private static readonly AdminError CantRead = new(StatusCodes.Status409Conflict,
         "The saved address and network settings can't be read. An Admin sets them up again on the Address and network page first, or restores a backup from when they could.",
-        Code: "settings.unreadable");
+        Code: AddressChanges.UnreadableCode);
 
     private static async Task<IResult> PatchAsync(
         AdminCall call, HttpRequest request, AddressChanges changes, [FromHeader(Name = "If-Match")] string? ifMatch, CancellationToken cancellationToken)
@@ -257,7 +260,7 @@ internal static class AddressEndpoints
             }
             catch (JsonException)
             {
-                return Unreadable;
+                return CantRead;
             }
 
             if (ETags.Mismatch(current, ifMatch) is { } changed)

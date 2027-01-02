@@ -269,7 +269,7 @@ internal static class AddressRules
             notes.Add("People stay signed in to HomePort. Apps that share its sign-in (Jellyfin, Plex, Seerr, an nginx gate) may ask them to sign in once more.");
         }
 
-        if (origin != now.PortalOrigin && await HttpsSettings.IsOnAsync(db, cancellationToken))
+        if (origin != now.PortalOrigin && await HttpsSettings.IsOnAsync(db, services.GetRequiredService<AddressChanges>(), cancellationToken))
         {
             if (url?.Scheme != Uri.UriSchemeHttps)
             {
@@ -309,7 +309,7 @@ internal static class AddressRules
         }
 
         // The person on the page moves it themselves; a token never decides where such links lead.
-        if (byToken && url is not null && (host != now.PortalHost || OwnPort(url) != (Uri.TryCreate(now.PublicUrl, UriKind.Absolute, out var before) ? OwnPort(before) : null)))
+        if (byToken && url is not null && (!Uri.TryCreate(now.PublicUrl, UriKind.Absolute, out var before) || host != now.PortalHost || url.Scheme != before.Scheme || url.Port != before.Port))
         {
             warnings.Add($"HomePort moves to another address. Links in emails, password resets too, lead to {origin} from the moment it's tried.");
         }
@@ -337,8 +337,6 @@ internal static class AddressRules
 
         return new AddressCheck(errors, warnings, notes) { CookieDomainUnchecked = checksDomain && ownHost is null };
     }
-
-    private static int? OwnPort(Uri url) => url.IsDefaultPort ? null : url.Port;
 
     private static void Note(Dictionary<string, string> errors, string field, string? error)
     {

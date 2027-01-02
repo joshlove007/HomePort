@@ -232,7 +232,7 @@
 
     private async Task ReadSettingsAsync()
     {
-        _settings = (await ReadAsync(db => AddressSettings.ReadAsync(db, CancellationToken.None))).Settings;
+        _settings = (await ReadAsync(db => Address.ReadAsync(db, CancellationToken.None))).Settings;
         var (saved, compose) = (ShownOf(_settings), Options.Compose);
         _publicUrl = Field(saved.PublicUrl, compose.PublicUrl);
         _networks = Field(Lines(saved.TrustedProxyNetworks), Lines(compose.TrustedProxyNetworks));
@@ -246,7 +246,7 @@
     // Confirmed, undone or changed elsewhere (another window, the timer, the admin command). What's being typed stays.
     private void OnChanged() => _ = InvokeAsync(async () =>
     {
-        var now = (await ReadAsync(db => AddressSettings.ReadAsync(db, CancellationToken.None))).Settings;
+        var now = (await ReadAsync(db => Address.ReadAsync(db, CancellationToken.None))).Settings;
         if (Dirty && !Locked && _settings is not null && now.Pending is null or { TokenId: not null } && AddressChanges.Same(ShownOf(_settings), ShownOf(now)))
         {
             // Only a token's change came or went: what's being typed is checked again and stays.
@@ -428,6 +428,7 @@
         "own-https" => "That came in over HomePort's own HTTPS, which this change stops using as the way in. Open HomePort the way it should work from now on and confirm there.",
         "certificate" => "HomePort has no valid certificate for its public address. Undo this change and add one on Certificates first.",
         "proxy" => "Your request came through a proxy that HomePort doesn't trust. Undo this change, then add the proxy's address under Trusted proxies.",
+        AddressEndpoints.Unreadable => "The saved settings can't be read any more, so this change can't be kept. Undo it, or wait until it's undone, and make it again.",
         _ => "Too late: that change was already undone. Nothing is waiting any more.",
     };
 

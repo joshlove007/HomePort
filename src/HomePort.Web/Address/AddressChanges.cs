@@ -47,12 +47,26 @@ internal sealed partial class AddressChanges(
     // What each ITriedSetting has taken over.
     private readonly Dictionary<string, string?> _sections = new(StringComparer.Ordinal);
 
-    private sealed record WaitingChange(PendingAddress Change, long Seen);
+    // With the section as it was last read, for when it can't be any more.
+    private sealed record WaitingChange(PendingAddress Change, long Seen, string Json);
 
     // When this process first saw that a token's change ended without being kept, for the same reason.
     private volatile EndedTrial? _tokenTrial;
 
     private sealed record EndedTrial(DateTime Ended, long Seen);
+
+    /// <summary>
+    /// The saved settings, as <see cref="AddressSettings.ReadAsync"/>. While a change waits and they can't be read any more, they
+    /// are what HomePort last knew (<see cref="AddressSettings.FromKnown"/>), so the change is still undone.
+    /// </summary>
+    public async Task<(AddressSettings Settings, bool Damaged)> ReadAsync(HomePortDb db, CancellationToken cancellationToken)
+    {
+        var (settings, json, _) = await AddressSettings.ReadAsync(db, cancellationToken);
+        return Known(json) is { } known ? (known, true) : (settings, false);
+    }
+
+    private AddressSettings? Known(string? json) =>
+        _pending is { } waiting && json is not null && AddressSettings.IsDamaged(json) ? AddressSettings.FromKnown(waiting.Json, json) : null;
 
     /// <summary>The values in use changed, or a change was confirmed or undone.</summary>
     public event Action? Changed;
@@ -66,7 +80,7 @@ internal sealed partial class AddressChanges(
     public async Task<(AdminError? Error, AddressCheck? Check)> SaveAsync(
         AdminCall call, AddressEdit edit, string? requestHost, string? code, CancellationToken cancellationToken)
     {
-        var (settings, _, _) = await AddressSettings.ReadAsync(call.Db, cancellationToken);
+        var (settings, _) = await ReadAsync(call.Db, cancellationToken);
         if (CannotStart(call, settings, edit.Replaces) is { } refused)
         {
             return (refused, null);
@@ -172,7 +186,7 @@ internal sealed partial class AddressChanges(
             throw new ArgumentException($"No {nameof(ITriedSetting)} is registered for {section}.", nameof(section));
         }
 
-        var (settings, _, _) = await AddressSettings.ReadAsync(call.Db, cancellationToken);
+        var (settings, _) = await ReadAsync(call.Db, cancellationToken);
         if (CannotStart(call, settings, replaces: null) is { } refused)
         {
             return refused;
@@ -220,8 +234,8 @@ internal sealed partial class AddressChanges(
                 var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
                 await AdminWrite.RunUpkeepAsync(db, async () =>
                 {
-                    var (settings, _, _) = await AddressSettings.ReadAsync(db, CancellationToken.None);
-                    if (settings.Pending is { Extended: false } pending && pending.Id == change.Id && pending.Id != _undone && !Expired(pending))
+                    var (settings, damaged) = await ReadAsync(db, CancellationToken.None);
+                    if (!damaged && settings.Pending is { Extended: false } pending && pending.Id == change.Id && pending.Id != _undone && !Expired(pending))
                     {
                         pending.Extended = true;
                         pending.Until += AddressSettings.ConfirmWithinOnceReached - AddressSettings.ConfirmWithin;
@@ -245,7 +259,7 @@ internal sealed partial class AddressChanges(
     /// <summary>What <see cref="SaveAsync"/> would say about the values, without saving anything.</summary>
     public async Task<AddressCheck> CheckAsync(IServiceProvider services, AddressEdit edit, string? requestHost, string? clientAddress, CancellationToken cancellationToken)
     {
-        var (settings, _, _) = await AddressSettings.ReadAsync(services.GetRequiredService<HomePortDb>(), cancellationToken);
+        var (settings, _) = await ReadAsync(services.GetRequiredService<HomePortDb>(), cancellationToken);
         return edit.Replaces is not null && settings.Pending?.Id == edit.Replaces
             ? await AddressRules.CheckAsync(services, options, Merge(settings.Settled, edit), requestHost, clientAddress, cancellationToken, Settled(settings))
             : await AddressRules.CheckAsync(services, options, Merge(settings.Saved, edit), requestHost, clientAddress, cancellationToken);
@@ -265,10 +279,15 @@ internal sealed partial class AddressChanges(
             return refused;
         }
 
-        var (settings, _, _) = await AddressSettings.ReadAsync(call.Db, cancellationToken);
+        var (settings, damaged) = await ReadAsync(call.Db, cancellationToken);
         if (call.IsToken || settings.Pending is not { } pending || pending.Id != id || pending.Id == _undone || Expired(pending))
         {
             return new AdminError(StatusCodes.Status409Conflict, "That change was already undone.", Code: "address.expired");
+        }
+
+        if (damaged)
+        {
+            return CantKeep;
         }
 
         if (pending.TokenId is not null && await call.ConfirmAsync(ConfirmGroup.Addresses, cancellationToken, need: ConfirmNeed.SecondStep) is { } notThem)
@@ -303,7 +322,7 @@ internal sealed partial class AddressChanges(
             return refused;
         }
 
-        var (settings, _, _) = await AddressSettings.ReadAsync(call.Db, cancellationToken);
+        var (settings, _) = await call.Services.GetRequiredService<AddressChanges>().ReadAsync(call.Db, cancellationToken);
         if (settings.Pending is not { } pending || pending.Id != id)
         {
             return new AdminError(StatusCodes.Status409Conflict, "That change isn't waiting any more.", Code: "address.expired");
@@ -356,6 +375,9 @@ internal sealed partial class AddressChanges(
                 }
             }
 
+            var waiting = _pending;
+            var known = Known(json);
+            settings = known ?? settings;
             await ApplySectionsAsync(settings.Pending is { } change && (change.Id == _undone || Expired(change))
                 ? [.. change.Sections, .. sections.Where(section => !change.Sections.Exists(before => before.Section == section.Section))]
                 : sections);
@@ -366,23 +388,28 @@ internal sealed partial class AddressChanges(
                 return;
             }
 
-            if (!readable)
+            if (known is not null)
+            {
+                LogKept(logger);
+            }
+            else if (!readable)
             {
                 LogUnreadable(logger);
             }
 
             if (settings.Pending is { } pending)
             {
+                var last = known is null ? json! : waiting!.Json;
                 if (pending.Id == _undone || Expired(pending))
                 {
                     // Not brought back while the database still has it; TickAsync writes the undo.
                     _undone = pending.Id;
-                    _pending = new WaitingChange(pending, time.GetTimestamp());
+                    _pending = new WaitingChange(pending, time.GetTimestamp(), last);
                     settings.Undo();
                 }
                 else
                 {
-                    _pending = new WaitingChange(pending, _pending is { } seen && seen.Change.Id == pending.Id ? seen.Seen : time.GetTimestamp());
+                    _pending = new WaitingChange(pending, _pending is { } seen && seen.Change.Id == pending.Id ? seen.Seen : time.GetTimestamp(), last);
                 }
             }
             else
@@ -406,7 +433,7 @@ internal sealed partial class AddressChanges(
     {
         if (_pending is { } waiting && (waiting.Change.Id == _undone || Expired(waiting.Change)))
         {
-            await UndoExpiredAsync(waiting.Change, cancellationToken);
+            await UndoExpiredAsync(waiting, cancellationToken);
         }
         else if (read || _pending is not null)
         {
@@ -446,8 +473,9 @@ internal sealed partial class AddressChanges(
     }
 
     // Memory first, so a database that can't be written never keeps a bad value in use.
-    private async Task UndoExpiredAsync(PendingAddress pending, CancellationToken cancellationToken)
+    private async Task UndoExpiredAsync(WaitingChange waiting, CancellationToken cancellationToken)
     {
+        var pending = waiting.Change;
         if (_undone != pending.Id)
         {
             _undone = pending.Id;
@@ -470,7 +498,7 @@ internal sealed partial class AddressChanges(
 
         await using (var scope = scopes.CreateAsyncScope())
         {
-            await UndoExpiredAsync(scope.ServiceProvider, pending.Id, time.GetUtcNow().UtcDateTime, cancellationToken);
+            await UndoExpiredAsync(scope.ServiceProvider, pending.Id, time.GetUtcNow().UtcDateTime, cancellationToken, waiting.Json);
         }
 
         // Also puts a confirmation back that won the race for the row.
@@ -479,16 +507,20 @@ internal sealed partial class AddressChanges(
     }
 
     /// <summary>Writes down that the change <paramref name="id"/> ran out of time, unless it's gone already.</summary>
-    internal static async Task UndoExpiredAsync(IServiceProvider services, string id, DateTime now, CancellationToken cancellationToken)
+    /// <param name="known">The section as it was last read, to go by when it can't be any more.</param>
+    internal static async Task UndoExpiredAsync(IServiceProvider services, string id, DateTime now, CancellationToken cancellationToken, string? known = null)
     {
         var db = services.GetRequiredService<HomePortDb>();
         await AdminWrite.RunUpkeepAsync(db, async () =>
         {
-            var (settings, _, _) = await AddressSettings.ReadAsync(db, cancellationToken);
+            var (settings, json, _) = await AddressSettings.ReadAsync(db, cancellationToken);
+            var damaged = known is not null && json is not null && AddressSettings.IsDamaged(json);
+            settings = damaged ? AddressSettings.FromKnown(known!, json!) : settings;
             if (settings.Pending?.Id == id)
             {
                 await settings.UndoAsync(db, now, cancellationToken);
-                db.AuditLog.Add(new AuditEntry { Time = now, Action = UndoAction, Detail = "Nobody confirmed the new address settings in time, so they were undone" });
+                db.AuditLog.Add(new AuditEntry { Time = now, Action = UndoAction, Detail = "Nobody confirmed the new address settings in time, so they were undone" +
+                    (damaged ? "; the saved ones couldn't be read any more, so HomePort put back what it last read" : string.Empty) });
                 await services.GetRequiredService<SettingsStore>().SaveAsync(AddressSettings.Section, settings, cancellationToken);
             }
 
@@ -522,6 +554,12 @@ internal sealed partial class AddressChanges(
 
     private static Task<string?> JsonAsync(HomePortDb db, string section, CancellationToken cancellationToken) =>
         db.Settings.AsNoTracking().Where(s => s.Name == section).Select(s => s.Json).FirstOrDefaultAsync(cancellationToken);
+
+    /// <summary>The code of a change that can't be kept, since what it belongs to can't be read.</summary>
+    internal const string UnreadableCode = "settings.unreadable";
+
+    private static readonly AdminError CantKeep = new(StatusCodes.Status409Conflict,
+        "The saved address settings can't be read any more, so this change can't be kept. Undo it, or wait until it's undone, and make it again.", Code: UnreadableCode);
 
     internal static readonly AdminError PageOnly = new(StatusCodes.Status403Forbidden, "Change this on its admin page, where you confirm it's you.", Code: "address.page-only");
 
@@ -710,6 +748,9 @@ internal sealed partial class AddressChanges(
 
     [LoggerMessage(EventId = 210, Level = LogLevel.Warning, Message = "The saved address settings can't be read, so the Compose values are used. Save them again on Admin > Address and network.")]
     private static partial void LogUnreadable(ILogger logger);
+
+    [LoggerMessage(EventId = 216, Level = LogLevel.Warning, Message = "The saved address settings can't be read any more while a change waits. It can't be kept; HomePort goes back to what it last read when its time is up.")]
+    private static partial void LogKept(ILogger logger);
 
     [LoggerMessage(EventId = 211, Level = LogLevel.Warning, Message = "The saved {Setting} can't be used, so its Compose value is. Save it again on Admin > Address and network.")]
     private static partial void LogUnusable(ILogger logger, string setting);
