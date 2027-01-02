@@ -112,8 +112,10 @@ internal static class SettingsCheck
 
     /// <summary>
     /// One line per section HomePort couldn't read (<see cref="CanBeRead"/>), known or not, naming the section and the type, never the values.
+    /// One that's empty (<c>{}</c>) stops no restore, as it never did: HomePort reads it as damaged then, with the strict choices, until an
+    /// Admin sets it up again. <paramref name="notes"/> gets that.
     /// </summary>
-    public static List<string> Problems(string databasePath)
+    public static List<string> Problems(string databasePath, List<string>? notes = null)
     {
         using var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = databasePath, Pooling = false }.ToString());
         connection.Open();
@@ -147,6 +149,12 @@ internal static class SettingsCheck
             catch (JsonException)
             {
                 problems.Add($"The settings section '{name}' {(SettingsJson.HasBrokenText(json) ? "has half a character in a name or a text" : "isn't valid JSON")}; correct it in the source install, export again and restore that.");
+                continue;
+            }
+
+            if (root is JsonObject { Count: 0 })
+            {
+                notes?.Add($"The settings section '{name}' is empty. After the restore HomePort goes by strict choices for it until an Admin sets it up again on its page.");
                 continue;
             }
 

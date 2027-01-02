@@ -268,6 +268,20 @@ public sealed class RestoreDatabaseChecksTests
         Assert.Empty(SettingsCheck.Problems(SettingsDatabase(temp, [(section, json)])));
     }
 
+    /// <summary>An empty section never stopped a restore. Where it can't be read, the rehearsal says what happens with it.</summary>
+    [Fact]
+    public void Every_section_may_be_empty_and_the_rehearsal_says_which_are_strict_then()
+    {
+        using var temp = new TempDirectory();
+        var sections = SettingsCheck.KnownSections.Select(section => section.Key).Append("oidc.entra").ToList();
+        var notes = new List<string>();
+        Assert.Empty(SettingsCheck.Problems(SettingsDatabase(temp, [.. sections.Select(section => (section, "{}"))]), notes));
+
+        var strict = sections.Where(section => !SettingsCheck.CanBeRead(section, "{}")).Order(StringComparer.Ordinal).ToList();
+        Assert.Contains("ldap", strict);
+        Assert.Equal(strict.Select(section => $"'{section}'"), notes.Select(note => note.Split(' ')[3]).Order(StringComparer.Ordinal));
+    }
+
     [Fact]
     public void Every_known_section_saved_with_its_defaults_or_real_values_passes()
     {
