@@ -24,6 +24,7 @@ internal sealed class PortalSettings : ReadableWhenDamaged
     public string UnsortedTabs { get; set; } = "top";
 
     /// <summary>Comma-separated <c>sandbox</c> tokens for iframe tabs. Empty means no sandbox attribute.</summary>
+    [Decides]
     public string Sandbox { get; set; } =
         "allow-presentation,allow-forms,allow-same-origin,allow-pointer-lock,allow-scripts,allow-popups,allow-modals," +
         "allow-top-navigation,allow-downloads,allow-orientation-lock,allow-popups-to-escape-sandbox," +
@@ -59,6 +60,7 @@ internal sealed class PortalSettings : ReadableWhenDamaged
     /// <c>any</c> (the default: the portal may frame any http(s) page) or <c>tabs</c> (only the origins of the caller's
     /// iframe tabs plus <see cref="FrameSourcesList"/>, CSP <c>frame-src</c>). HomePort's own, set on Admin › Portal › Portal settings.
     /// </summary>
+    [Decides]
     public string FrameSources { get; set; } = AnyFrameSources;
 
     /// <summary>Extra origins the portal may frame when <see cref="FrameSources"/> is <c>tabs</c>, separated by spaces, commas or new lines.</summary>
@@ -115,6 +117,7 @@ internal sealed class PortalSettings : ReadableWhenDamaged
             .Where(token => token.All(c => char.IsAsciiLetterLower(c) || c == '-'))
             .Distinct()];
 
+    // Docked apps and tabs set to Recommended, Strict or Custom have limits of their own; only Compatible ones go by these.
     protected override void BeStrict() =>
-        FrameSources = TabFrameSources;
+        (FrameSources, Sandbox, IframeAllow) = (TabFrameSources, FramePolicy.Strict.Sandbox!, FramePolicy.Strict.Allow!);
 }

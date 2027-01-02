@@ -73,4 +73,13 @@ internal sealed class SelfServiceSettings : ReadableWhenDamaged
 
     protected override void BeStrict() =>
         RecoveryEnabled = false;
+
+    protected override void StayStrict(IReadOnlySet<string> read, IReadOnlySet<string> lost)
+    {
+        // Without the group it was for, new people would join the default one.
+        if (!RegistrationOn || lost.Contains(nameof(RegistrationGroupId)))
+        {
+            Registration = RegistrationOff;
+        }
+    }
 }

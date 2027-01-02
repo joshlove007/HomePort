@@ -313,7 +313,7 @@
         </MudCard>
 
     </MudStack>
-    <UnsavedChangesBar Dirty="_saved.IsDirty(CurrentForm)" Repair="@(_isAdmin && _damaged)" Busy="_busy" OnSave="SaveAsync" OnDiscard="Discard" />
+    <UnsavedChangesBar Dirty="_saved.IsDirty(CurrentForm)" Repair="@(_isAdmin && _damaged)" RepairNote="@(_groupsLost ? GroupsLost : null)" Busy="_busy" OnSave="SaveAsync" OnDiscard="Discard" />
 }
 </AdminPageShell>
 
@@ -380,7 +380,7 @@
         !SecretStore.KeepsStored(bindPassword) ||
         !await secrets.ExistsAsync(LdapSettings.BindPasswordSecret, cancellationToken) ||
         !HomePort.Web.Settings.CredentialBindings.NeedsSecretsAgain(
-            LdapSettings.Section, await settings.GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken), form);
+            LdapSettings.Section, await settings.GetToRepairAsync<LdapSettings>(LdapSettings.Section, cancellationToken), form);
 
     /// <summary>Everything Save writes, for the unsaved-changes bar. Uploads and the API key apply at once and aren't in it.</summary>
     private sealed record Form(SigninSettings Signin, LdapSettings Ldap, string? BindPassword, string? ReturnHosts, string? Hosts, int Dim);
@@ -405,13 +405,13 @@
 
     protected override async Task OnInitializedAsync()
     {
-        _signin = await Settings.GetAsync<SigninSettings>(SigninSettings.Section);
-        _ldap = await Settings.GetAsync<LdapSettings>(LdapSettings.Section);
+        _signin = await Settings.GetToRepairAsync<SigninSettings>(SigninSettings.Section);
+        _ldap = await Settings.GetToRepairAsync<LdapSettings>(LdapSettings.Section);
         _returnHosts = string.Join(", ", _signin.ReturnHosts);
         _hosts = string.Join(", ", _ldap.Hosts);
         _savedIssuer = PasswordSignIn.DirectoryIssuer(_ldap);
         _hasDirectoryLinks = await Db.ExternalLogins.AnyAsync(l => l.Provider == DirectoryIdentity.Provider);
-        _damaged = _signin.Damaged || _ldap.Damaged;
+        (_damaged, _groupsLost) = (_signin.Damaged || _ldap.Damaged, _ldap.GroupsLost);
         _storedLdap = FormSnapshot.Copy(_ldap);
         _storedSignin = FormSnapshot.Copy(_signin);
         _hasBindPassword = await Secrets.ExistsAsync(LdapSettings.BindPasswordSecret);
@@ -456,6 +456,11 @@
     private Task<SettingsAccess> AccessNowAsync() => AccessAsync(Db, _caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None);
 
     private const string SavedMessage = "Sign-in settings saved";
+
+    private bool _groupsLost;
+
+    internal const string GroupsLost =
+        "The directory groups can't be read either: once you save, nobody can sign in through the directory until you've set them again on Directory groups.";
 
     private async Task SaveAsync()
     {
@@ -515,7 +520,7 @@
 
             _signin!.OrganizrCookieHostOnlySince = form.Signin.OrganizrCookieHostOnlySince;
             _storedSignin = FormSnapshot.Copy(form.Signin);
-            _damaged = false;
+            (_damaged, _groupsLost) = (false, false);
 
             if (_backgroundUrl is not null)
             {
@@ -748,9 +753,11 @@
             return "Only admins can do that.";
         }
 
+        var before = await background.GetSettingsAsync(cancellationToken);
         var error = await background.SaveAsync(upload, cancellationToken);
         if (error is null)
         {
+            SettingsRepair.Audit(db, caller, time, SigninBackgroundSettings.Section, before);
             AdminAudit.Add(db, caller, time, "signin.background", "Sign-in background uploaded");
             await db.SaveChangesAsync(cancellationToken);
         }
@@ -767,8 +774,10 @@
             return "Only admins can do that.";
         }
 
+        var before = await background.GetSettingsAsync(cancellationToken);
         if (await background.SaveDimAsync(dim, cancellationToken) is { } change)
         {
+            SettingsRepair.Audit(db, caller, time, SigninBackgroundSettings.Section, before);
             AdminAudit.Add(db, caller, time, "signin.background", $"Sign-in background dim: {change.From}% -> {change.To}%");
             await db.SaveChangesAsync(cancellationToken);
         }
@@ -785,6 +794,7 @@
             return "Only admins can do that.";
         }
 
+        SettingsRepair.Audit(db, caller, time, SigninBackgroundSettings.Section, await background.GetSettingsAsync(cancellationToken));
         await background.RemoveAsync(cancellationToken);
         AdminAudit.Add(db, caller, time, "signin.background", "Sign-in background removed");
         await db.SaveChangesAsync(cancellationToken);

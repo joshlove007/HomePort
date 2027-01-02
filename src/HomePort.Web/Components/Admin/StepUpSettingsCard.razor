@@ -57,7 +57,7 @@
             @if (_stored is { Damaged: true })
             {
                 <MudAlert Severity="Severity.Warning" Dense="true" Class="my-3" id="hp-stepup-damaged">
-                    The saved choices can't be read, so HomePort asks every time. Check them and save.
+                    The saved choices can't be read, so HomePort asks every time. Here's what's left of them, with the strict choice for the rest. Check them, also whether single sign-on's second step counts, and save.
                 </MudAlert>
             }
             @if (Weakening)
@@ -81,7 +81,7 @@
     private protected override async Task LoadAsync()
     {
         await using var scope = Scopes.CreateAsyncScope();
-        _stored = await StepUp.SettingsAsync(scope.ServiceProvider, CancellationToken.None);
+        _stored = await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetToRepairAsync<StepUpSettings>(StepUpSettings.Section);
         _form = _stored.Copy();
     }
 

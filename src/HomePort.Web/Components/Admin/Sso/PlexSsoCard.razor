@@ -91,7 +91,7 @@
         _isAdmin = Caller.GroupId == GroupLevels.Admin;
         _sharedDomain = string.IsNullOrWhiteSpace(Options.CookieDomain) ? null : Options.CookieDomain.Trim();
         (_settings, _linked) = await ReadAsync(async db => (
-            await new SettingsStore(db, Time).GetAsync<PlexSsoSettings>(PlexSsoSettings.Section),
+            await new SettingsStore(db, Time).GetToRepairAsync<PlexSsoSettings>(PlexSsoSettings.Section),
             await PlexSsoAdmin.LinkedCountAsync(db, CancellationToken.None)));
         _enabled = _settings.Enabled;
         _saved.Take(Snapshot);

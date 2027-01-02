@@ -7,7 +7,7 @@
     <div class="hp-unsaved" role="region" aria-label="@(Repair ? "Settings to repair" : "Unsaved changes")">
         <span class="hp-unsaved-text" role="status">
             <MudIcon Icon="@Icons.Material.Outlined.Edit" Size="Size.Small" aria-hidden="true" />
-            @(!CanSave ? Waiting : Repair ? RepairText : "Unsaved changes")
+            @(!CanSave ? Waiting : Repair ? $"{RepairText} {RepairNote}".TrimEnd() : "Unsaved changes")
         </span>
         <span class="hp-unsaved-actions">
             @if (Dirty)
@@ -28,7 +28,7 @@
     public bool Dirty { get; set; }
 
     internal const string RepairText =
-        "Some saved settings on this page can't be read, so it shows safe ones instead. Restore a backup from before, or check everything and save.";
+        "Some saved settings on this page can't be read, so it shows what's left of them and strict choices for the rest. Restore a backup from before, or check everything and save.";
 
     /// <summary>
     /// What's stored can't be read (<see cref="HomePort.Data.ReadableWhenDamaged.Damaged"/>): the bar says so and Save works
@@ -36,6 +36,10 @@
     /// </summary>
     [Parameter]
     public bool Repair { get; set; }
+
+    /// <summary>What else to know before saving a repair, about something this page doesn't show.</summary>
+    [Parameter]
+    public string? RepairNote { get; set; }
 
     /// <summary>
     /// Other unsaved edits on the page that this bar doesn't save (an open editor panel with its own Save): leaving still

@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization.Metadata;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -56,6 +57,79 @@ public sealed partial class SettingsStore(HomePortDb db, TimeProvider time, ILog
         return settings;
     }
 
+    /// <summary>
+    /// As <see cref="GetAsync{T}"/>, for the page that repairs them and its save: every field that can still be read is there, so
+    /// nothing is lost that the page doesn't show. They're still <see cref="ReadableWhenDamaged.Damaged"/>, and nobody signs in by them.
+    /// </summary>
+    public async Task<T> GetToRepairAsync<T>(string section, CancellationToken cancellationToken = default)
+        where T : ReadableWhenDamaged, new()
+    {
+        var settings = await GetAsync<T>(section, cancellationToken);
+        return settings.Damaged && await ReadAsync(section, cancellationToken) is { } stored ? (T)PutTogether(stored.Json, settings) : settings;
+    }
+
+    private static ReadableWhenDamaged PutTogether(string json, ReadableWhenDamaged strict)
+    {
+        JsonObject kept = [];
+        var (read, lost) = (new HashSet<string>(StringComparer.OrdinalIgnoreCase), new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+        var type = Whole.GetTypeInfo(strict.GetType());
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            if (document.RootElement.ValueKind != JsonValueKind.Object || !document.RootElement.EnumerateObject().Any())
+            {
+                return strict;
+            }
+
+            foreach (var field in document.RootElement.EnumerateObject())
+            {
+                var property = PropertyOf(type, field.Name);
+                var name = property?.Name ?? field.Name;
+                if (property is not null && !CanBeRead(field.Value, property, type.Type))
+                {
+                    kept.Remove(name);
+                    read.Remove(name);
+                    lost.Add(name);
+                    continue;
+                }
+
+                kept[name] = JsonSerializer.SerializeToNode(field.Value);
+                read.Add(name);
+                lost.Remove(name);
+            }
+        }
+        catch (JsonException)
+        {
+            return strict;
+        }
+
+        var settings = (ReadableWhenDamaged)kept.Deserialize(type)!;
+        foreach (var property in type.Properties.Where(p => lost.Contains(p.Name)))
+        {
+            property.Set?.Invoke(settings, property.Get?.Invoke(strict));
+        }
+
+        settings.PutTogether(read, lost);
+        return settings;
+    }
+
+    // On its own, so one bad field doesn't take the others along.
+    private static bool CanBeRead(JsonElement value, JsonPropertyInfo property, Type type)
+    {
+        try
+        {
+            new JsonObject { [property.Name] = JsonSerializer.SerializeToNode(value) }.Deserialize(type, Whole);
+            return !HasNullEntry(value, property.PropertyType);
+        }
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
+    private static JsonPropertyInfo? PropertyOf(JsonTypeInfo type, string name) =>
+        type.Properties.FirstOrDefault(p => !p.IsExtensionData && string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase));
+
     /// <summary>Whether <paramref name="json"/>, stored for a section read as <paramref name="type"/>, can't be read. Only a <see cref="CheckedSettings"/> is looked at.</summary>
     public static bool IsDamaged(string json, Type type)
     {
@@ -80,7 +154,7 @@ public sealed partial class SettingsStore(HomePortDb db, TimeProvider time, ILog
     {
         using var document = JsonDocument.Parse(json);
         var root = document.RootElement;
-        if (root.ValueKind != JsonValueKind.Object || !root.EnumerateObject().Any() || HasNullEntry(root))
+        if (root.ValueKind != JsonValueKind.Object || !root.EnumerateObject().Any() || HasNullEntry(root, type))
         {
             throw new JsonException("There's nothing in it, or nothing where a value has to be.");
         }
@@ -97,13 +171,22 @@ public sealed partial class SettingsStore(HomePortDb db, TimeProvider time, ILog
         }
     }
 
-    // A null in a list: what's declared about a list's entries isn't checked when it's read.
-    private static bool HasNullEntry(JsonElement value) => value.ValueKind switch
+    // A null in a list or dictionary, however deep: what's declared about their entries isn't checked when it's read, and no
+    // checked settings have any that may be null. Fields the class doesn't have are somebody else's, so they're left alone.
+    private static bool HasNullEntry(JsonElement value, Type type)
     {
-        JsonValueKind.Array => value.EnumerateArray().Any(entry => entry.ValueKind == JsonValueKind.Null || HasNullEntry(entry)),
-        JsonValueKind.Object => value.EnumerateObject().Any(field => HasNullEntry(field.Value)),
-        _ => false,
-    };
+        var info = Whole.GetTypeInfo(type);
+        return (info.Kind, value.ValueKind) switch
+        {
+            (JsonTypeInfoKind.Object, JsonValueKind.Object) => value.EnumerateObject().Any(field =>
+                PropertyOf(info, field.Name) is { } property && HasNullEntry(field.Value, property.PropertyType)),
+            (JsonTypeInfoKind.Dictionary, JsonValueKind.Object) => value.EnumerateObject().Any(entry => IsNullEntry(entry.Value)),
+            (JsonTypeInfoKind.Enumerable, JsonValueKind.Array) => value.EnumerateArray().Any(IsNullEntry),
+            _ => false,
+        };
+
+        bool IsNullEntry(JsonElement entry) => entry.ValueKind == JsonValueKind.Null || HasNullEntry(entry, info.ElementType!);
+    }
 
     private static void EmptyForNull(JsonTypeInfo type)
     {
@@ -125,9 +208,10 @@ public sealed partial class SettingsStore(HomePortDb db, TimeProvider time, ILog
     public async Task<T> GetCheckedAsync<T>(string section, CancellationToken cancellationToken = default)
         where T : class, new()
     {
-        if (typeof(T).IsSubclassOf(typeof(CheckedSettings)) && await ReadAsync(section, cancellationToken) is { } stored)
+        if (typeof(T).IsSubclassOf(typeof(CheckedSettings)))
         {
-            Check(stored.Json, typeof(T));
+            // By the same rules as GetAsync, so what one reads the other does too.
+            return await ReadAsync(section, cancellationToken) is { } stored ? (T)(object)Check(stored.Json, typeof(T)) : new T();
         }
 
         return (await IdentitySettings.GetCheckedAsync<T>(this, section, cancellationToken)).Value;

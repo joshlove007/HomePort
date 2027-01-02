@@ -125,6 +125,7 @@ internal static class OidcAdminActions
             return refused;
         }
 
+        SettingsRepair.Audit(call.Db, call.Caller, call.Time, OidcSettings.Section, stored);
         await call.Services.GetRequiredService<SettingsStore>().SaveWholeAsync(OidcSettings.Section, submitted, cancellationToken);
         if (privileged)
         {
@@ -214,7 +215,7 @@ internal static class OidcAdminActions
         var store = call.Services.GetRequiredService<SettingsStore>();
         var secrets = call.Services.GetRequiredService<SecretStore>();
         var section = OidcProviderSettings.SectionFor(providerId);
-        var stored = await store.GetAsync<OidcProviderSettings>(section, cancellationToken);
+        var stored = await store.GetToRepairAsync<OidcProviderSettings>(section, cancellationToken);
         submitted.ClientSecretFile = submitted.ClientSecretFile.Trim();
         if (secrets.Files.ProblemWithChange(stored.ClientSecretFile, submitted.ClientSecretFile) is { } fileProblem)
         {
@@ -250,6 +251,7 @@ internal static class OidcAdminActions
             return refused;
         }
 
+        SettingsRepair.Audit(call.Db, call.Caller, call.Time, section, stored);
         await store.SaveWholeAsync(section, submitted, cancellationToken);
         await secrets.ApplyAsync(OidcProviderSettings.SecretName(providerId), secret ?? string.Empty, cancellationToken);
         AdminAudit.Add(call.Db, call.Caller, call.Time, ProviderAction, $"{providerId} settings saved" + (secretChanged ? ", with a new client secret" : string.Empty) +
@@ -270,7 +272,7 @@ internal static class OidcAdminActions
     /// <summary>A provider's saved settings and whether it has a stored client secret, read together.</summary>
     public static Task<(OidcProviderSettings Stored, bool HasSecret)> SavedProviderAsync(IServiceScopeFactory scopes, string providerId, CancellationToken cancellationToken) =>
         InScopeAsync(scopes, (db, services) => HomePort.Web.Homepage.SettingsSnapshot.ReadAsync(db, async () => (
-            await services.GetRequiredService<SettingsStore>().GetAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(providerId), cancellationToken),
+            await services.GetRequiredService<SettingsStore>().GetToRepairAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(providerId), cancellationToken),
             await services.GetRequiredService<SecretStore>().ExistsAsync(OidcProviderSettings.SecretName(providerId), cancellationToken)), cancellationToken));
 
     /// <summary>Makes a new Entra certificate (the old one stops working once Entra only knows the new one), Admins only.</summary>

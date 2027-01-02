@@ -87,7 +87,7 @@ internal static class MailAdmin
 
         var store = call.Services.GetRequiredService<SettingsStore>();
         var secrets = call.Services.GetRequiredService<SecretStore>();
-        var saved = await store.GetAsync<MailSettings>(MailSettings.Section, cancellationToken);
+        var saved = await store.GetToRepairAsync<MailSettings>(MailSettings.Section, cancellationToken);
         if (secrets.Files.ProblemWithChange(saved.PasswordFile, submitted.PasswordFile) is { } fileProblem)
         {
             return ApiBody.FieldError("passwordFile", fileProblem);
@@ -113,12 +113,13 @@ internal static class MailAdmin
             }
         }
 
-        if ((Moves(saved, submitted) || !SecretStore.KeepsStored(password)) &&
+        if ((saved.Damaged || Moves(saved, submitted) || !SecretStore.KeepsStored(password)) &&
             (call.HighRisk("Changing the email server, its sender address or where its links point", HighRefusal) ?? await call.ConfirmAsync(ConfirmGroup.Mail, cancellationToken)) is { } refused)
         {
             return refused;
         }
 
+        SettingsRepair.Audit(call.Db, call.Caller, call.Time, MailSettings.Section, saved);
         await store.SaveWholeAsync(MailSettings.Section, submitted, cancellationToken);
         await secrets.ApplyAsync(MailSettings.PasswordSecret, password, cancellationToken);
         var changed = ChangedFields.Between(saved, submitted);

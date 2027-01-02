@@ -38,6 +38,7 @@ internal static class StepUpAdmin
             return refused;
         }
 
+        SettingsRepair.Audit(call.Db, call.Caller, call.Time, StepUpSettings.Section, current);
         await call.Services.GetRequiredService<SettingsStore>().SaveWholeAsync(StepUpSettings.Section, next.Copy(), cancellationToken);
         AdminAudit.Add(call, weaker ? WeakenAction : UpdateAction, Words(next));
         await call.Db.SaveChangesAsync(cancellationToken);

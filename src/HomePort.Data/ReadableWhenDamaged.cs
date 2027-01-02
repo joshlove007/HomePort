@@ -32,10 +32,26 @@ public abstract class ReadableWhenDamaged : CheckedSettings
     {
     }
 
+    /// <summary>
+    /// For the page that repairs them, which starts from what could still be read: what's in there but isn't a value HomePort knows,
+    /// or only makes sense with something that's lost, becomes strict too.
+    /// </summary>
+    /// <param name="read">The fields that are stored and can be read.</param>
+    /// <param name="lost">Those that are stored and can't; they have what <see cref="BeStrict"/> gives.</param>
+    protected virtual void StayStrict(IReadOnlySet<string> read, IReadOnlySet<string> lost)
+    {
+    }
+
     internal void StandIn()
     {
         Damaged = true;
         BeStrict();
+    }
+
+    internal void PutTogether(IReadOnlySet<string> read, IReadOnlySet<string> lost)
+    {
+        Damaged = true;
+        StayStrict(read, lost);
     }
 }
 

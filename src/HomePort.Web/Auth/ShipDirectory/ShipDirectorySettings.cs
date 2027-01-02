@@ -22,11 +22,13 @@ internal sealed class ShipDirectorySettings : CheckedSettings
 
     /// <summary>What's stored doesn't say whether it's on: saved before HomePort could follow SHIP, or damaged since.</summary>
     [JsonIgnore]
-    public bool OnUnknown { get; private set; }
+    public bool OnUnknown => _onUnknown;
+
+    private bool _onUnknown;
 
     protected override bool IsWhole(JsonElement stored)
     {
-        OnUnknown = !Has(stored, nameof(On));
+        _onUnknown = !Has(stored, nameof(On));
         // Nobody could sign in with a SHIP that has no address.
         return !On || !string.IsNullOrWhiteSpace(Issuer);
     }

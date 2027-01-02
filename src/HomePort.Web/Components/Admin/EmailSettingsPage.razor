@@ -152,7 +152,7 @@
         await using var scope = Scopes.CreateAsyncScope();
         var services = scope.ServiceProvider;
         var mailer = services.GetRequiredService<Mailer>();
-        _settings = await mailer.GetSettingsAsync(CancellationToken.None);
+        _settings = await services.GetRequiredService<SettingsStore>().GetToRepairAsync<MailSettings>(MailSettings.Section);
         _savedConfigured = _settings.IsConfigured;
         _linkBase = mailer.LinkBase(_settings);
         _password = await services.GetRequiredService<SecretStore>().ExistsAsync(MailSettings.PasswordSecret) ? SecretStore.Masked : string.Empty;

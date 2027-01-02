@@ -90,7 +90,7 @@ internal sealed class SigninBackground(HomePortOptions options, SettingsStore se
         try
         {
             await PublishAsync(name, bytes, cancellationToken);
-            var current = await GetSettingsAsync(cancellationToken);
+            var current = await settings.GetToRepairAsync<SigninBackgroundSettings>(SigninBackgroundSettings.Section, cancellationToken);
             var previous = current.File;
             current.File = name;
             await settings.SaveWholeAsync(SigninBackgroundSettings.Section, current, cancellationToken);
@@ -113,7 +113,7 @@ internal sealed class SigninBackground(HomePortOptions options, SettingsStore se
         await Mutations.WaitAsync(cancellationToken);
         try
         {
-            var current = await GetSettingsAsync(cancellationToken);
+            var current = await settings.GetToRepairAsync<SigninBackgroundSettings>(SigninBackgroundSettings.Section, cancellationToken);
             var previous = current.File;
             current.File = null;
             await settings.SaveWholeAsync(SigninBackgroundSettings.Section, current, cancellationToken);
@@ -135,7 +135,7 @@ internal sealed class SigninBackground(HomePortOptions options, SettingsStore se
         await Mutations.WaitAsync(cancellationToken);
         try
         {
-            var current = await GetSettingsAsync(cancellationToken);
+            var current = await settings.GetToRepairAsync<SigninBackgroundSettings>(SigninBackgroundSettings.Section, cancellationToken);
             var previous = current.EffectiveDim;
             if (!current.Damaged && current.Dim == dim)
             {

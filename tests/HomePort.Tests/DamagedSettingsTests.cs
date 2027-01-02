@@ -7,6 +7,7 @@ using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Auth.ShipDirectory;
 using HomePort.Web.Backups;
 using HomePort.Web.SelfService;
+using HomePort.Web.Tabs;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -142,7 +143,7 @@ public sealed class DamagedSettingsTests : IDisposable
     [Fact]
     public async Task What_stands_in_allows_less_and_is_never_saved()
     {
-        foreach (var section in new[] { SelfServiceSettings.Section, SigninSettings.Section, StepUpSettings.Section, LdapSettings.Section })
+        foreach (var section in new[] { SelfServiceSettings.Section, SigninSettings.Section, StepUpSettings.Section, LdapSettings.Section, PortalSettings.Section })
         {
             await StoreAsync(section, "{");
         }
@@ -157,6 +158,10 @@ public sealed class DamagedSettingsTests : IDisposable
             var stepUp = await store.GetAsync<StepUpSettings>(StepUpSettings.Section, Ct);
             Assert.True(stepUp is { Ask: true, Required: true, Hours: 1 });
             Assert.All(Enum.GetValues<ConfirmGroup>(), group => Assert.Equal(ConfirmChoice.EveryTime, stepUp.ChoiceFor(group)));
+            var portal = await store.GetAsync<PortalSettings>(PortalSettings.Section, Ct);
+            var compatible = FramePolicy.For(new Tab { Name = "app", IframeSecurity = IframeSecurity.Compatible }, portal);
+            Assert.Equal((FramePolicy.Strict.Sandbox, FramePolicy.Strict.Allow, true), (compatible.Sandbox, compatible.Allow, portal.LimitsFrameSources));
+            Assert.Equal(FramePolicy.Recommended, FramePolicy.For(new Tab { Name = "app" }, portal));
             Assert.Equal(LdapSettings.External, (await store.GetAsync<LdapSettings>(LdapSettings.Section, Ct)).Mode);
 
             await Assert.ThrowsAsync<DamagedSettingsException>(() => store.SaveAsync(SigninSettings.Section, signin, Ct));

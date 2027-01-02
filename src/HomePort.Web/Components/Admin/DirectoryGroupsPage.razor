@@ -32,6 +32,13 @@
                 <MudSkeleton SkeletonType="SkeletonType.Rectangle" Height="320px" Class="hp-access-skeleton" />
             </div>
         }
+        else if (_unreadable)
+        {
+            <MudAlert Severity="Severity.Warning" id="hp-dirgroups-unreadable">
+                The saved directory settings can't be read, and these mappings are part of them. Check and save
+                <MudLink Href="/admin/signin">Sign-in</MudLink> first, or restore a backup from before. After that this page shows what could still be read.
+            </MudAlert>
+        }
         else
         {
             @if (!_directoryReady)
@@ -177,6 +184,7 @@
     private DirectoryGroupSettings _stored = new();
     private readonly FormSnapshot _saved = new();
     private bool _directoryReady;
+    private bool _unreadable;
 
     // Why Refresh and Test are off until the directory is set up on Sign-in.
     private const string SetUpFirst = "Set up the directory first.";
@@ -219,7 +227,7 @@
             return (await store.GetAsync<LdapSettings>(LdapSettings.Section), await db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync());
         });
         _groups = groups;
-        _stored = ldap.Groups;
+        (_stored, _unreadable) = (ldap.Groups, ldap.Damaged);
         _directoryReady = ldap.Enabled && ldap.IsConfigured && !string.IsNullOrWhiteSpace(ldap.BaseDn);
         _isActiveDirectory = ldap.DirectoryType is not ("openLdap" or "freeIpa");
         _form = new Form

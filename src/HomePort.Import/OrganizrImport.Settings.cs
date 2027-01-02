@@ -94,6 +94,14 @@ public sealed partial class OrganizrImport
             }
         }
 
+        foreach (var row in await db.Settings.AsNoTracking().Select(s => new { s.Name, s.Json }).ToListAsync(cancellationToken))
+        {
+            if (!canRead(row.Name, row.Json))
+            {
+                run.Unreadable.Add(row.Name);
+            }
+        }
+
         MapLdapBackend(run, sections["ldap"]);
         MapSelfService(run, sections);
         if (SettingsMap.MapRTorrentEndpoint(sections["homepage.rtorrent"]) is { } rtorrentNote)
@@ -102,6 +110,7 @@ public sealed partial class OrganizrImport
         }
         await MapMailAsync(run, sections, cancellationToken);
         await KeepSignInMethodsAsync(run, sections, cancellationToken);
+        LeaveUnreadable(run, sections);
         WarnAboutWeakSettings(run, sections);
         ReportIgnoredSettings(run);
 
@@ -124,6 +133,25 @@ public sealed partial class OrganizrImport
             }
         }
     }
+
+    /// <summary>
+    /// Settings HomePort can't read stay exactly as they're stored, and so do their secrets: written over, what an Admin had made
+    /// stricter than Organizr would be gone.
+    /// </summary>
+    private static void LeaveUnreadable(Run run, Dictionary<string, JsonObject> sections)
+    {
+        foreach (var name in run.Unreadable.Where(sections.ContainsKey).Order(StringComparer.Ordinal).ToList())
+        {
+            sections.Remove(name);
+            run.HeldSecrets.UnionWith(SettingsMap.Secrets.Select(rule => rule.Name).Where(secret => SettingsMap.SectionOfSecret(secret) == name));
+            WarnUnreadable(run, name);
+            // Nobody knows which directory it is, so nobody the import brings over is linked to it.
+            run.KeptOtherDirectory |= name == SettingsMap.LdapSection;
+        }
+    }
+
+    private static void WarnUnreadable(Run run, string section) =>
+        run.Report.Warn($"{section}: not imported. HomePort can't read the settings saved for it, so they stay as they are. Repair them on their page or restore a backup, and import again.");
 
     private static void MapLdapBackend(Run run, JsonObject ldap)
     {
@@ -171,13 +199,12 @@ public sealed partial class OrganizrImport
             }
         }
 
-        var signin = sections["signin"];
-        if (signin["rememberMeDays"]!.GetValue<int>() > 30)
+        if (sections.TryGetValue("signin", out var signin) && signin["rememberMeDays"]!.GetValue<int>() > 30)
         {
             run.Report.Warn($"signin: \"remember me\" keeps people signed in for {signin["rememberMeDays"]} days; HomePort suggests 30 at most.");
         }
 
-        if (signin["maxLoginAttempts"]!.GetValue<int>() is <= 0 or > 10)
+        if (signin is not null && signin["maxLoginAttempts"]!.GetValue<int>() is <= 0 or > 10)
         {
             run.Report.Warn($"signin: {signin["maxLoginAttempts"]} failed sign-ins are allowed before a lockout; HomePort suggests 5.");
         }

@@ -53,13 +53,17 @@ internal sealed class OidcSettings : ReadableWhenDamaged
     /// nobody is linked to a provider then, so for somebody who is, it can't be told (<see cref="StepUp"/>).
     /// </summary>
     [JsonIgnore]
-    public bool EnabledUnknown { get; private set; }
+    public bool EnabledUnknown => _enabledUnknown;
+
+    private bool _enabledUnknown;
 
     protected override bool IsWhole(JsonElement stored)
     {
-        EnabledUnknown = !Has(stored, nameof(Enabled));
+        _enabledUnknown = !Has(stored, nameof(Enabled));
         return true;
     }
+
+    protected override void BeStrict() => (AutoCreateUsers, LinkExistingUsers) = (false, false);
 }
 
 /// <summary>One provider's settings, section <c>oidc.&lt;provider&gt;</c> (<c>oidc.entra</c>, <c>oidc.synology</c>, ...).</summary>
@@ -196,12 +200,29 @@ internal sealed class OidcProviderSettings : ReadableWhenDamaged
 
     /// <summary>As <see cref="OidcSettings.EnabledUnknown"/>.</summary>
     [JsonIgnore]
-    public bool EnabledUnknown { get; private set; }
+    public bool EnabledUnknown => _enabledUnknown;
+
+    private bool _enabledUnknown;
 
     protected override bool IsWhole(JsonElement stored)
     {
-        EnabledUnknown = !Has(stored, nameof(Enabled));
-        return TwoFactor is TwoFactorNone or TwoFactorAdmins or TwoFactorEveryone;
+        _enabledUnknown = !Has(stored, nameof(Enabled));
+        return KnowsTwoFactor;
+    }
+
+    private bool KnowsTwoFactor => TwoFactor is TwoFactorNone or TwoFactorAdmins or TwoFactorEveryone;
+
+    protected override void BeStrict() => (TwoFactor, TrustProviderTwoFactor) = (TwoFactorEveryone, false);
+
+    protected override void StayStrict(IReadOnlySet<string> read, IReadOnlySet<string> lost)
+    {
+        if (!KnowsTwoFactor || lost.Contains(nameof(TwoFactor)))
+        {
+            BeStrict();
+        }
+
+        // No pinned keys means any key, and nobody can tell which ones were there.
+        Enabled &= !lost.Contains(nameof(PinnedKeys));
     }
 
     [JsonIgnore]

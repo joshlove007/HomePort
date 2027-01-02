@@ -120,5 +120,24 @@ internal sealed class LdapSettings : ReadableWhenDamaged
         (Mode is Internal or Both or External || (Mode.Length == 0 && !Enabled)) &&
         (Has(stored, nameof(Mode)) || !Has(stored, nameof(VerifyCertificate)));
 
-    protected override void BeStrict() => Mode = External;
+    protected override void BeStrict() => (Mode, Groups) = (External, OnlyMapped());
+
+    protected override void StayStrict(IReadOnlySet<string> read, IReadOnlySet<string> lost)
+    {
+        if (!read.Contains(nameof(Mode)) || (Mode is not (Internal or Both or External) && (Mode.Length > 0 || Enabled)))
+        {
+            Mode = External;
+        }
+
+        if (!read.Contains(nameof(Groups)))
+        {
+            Groups = OnlyMapped();
+        }
+    }
+
+    /// <summary>The directory groups are gone as well, so nobody gets in through the directory until an Admin sets them again.</summary>
+    [JsonIgnore]
+    public bool GroupsLost => Damaged && Groups is { Enabled: true, DenyWhenNoMatch: true, Mappings.Count: 0 };
+
+    private static DirectoryGroupSettings OnlyMapped() => new() { Enabled = true, DenyWhenNoMatch = true };
 }

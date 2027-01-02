@@ -358,7 +358,7 @@ else if (_provider is not null)
     {
         _isAdmin = await OidcAdminActions.IsAdminAsync(Scopes, _caller, CancellationToken.None);
         await using var scope = Scopes.CreateAsyncScope();
-        _provider = await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(_preset!.Id));
+        _provider = await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetToRepairAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(_preset!.Id));
         _stored = _loaded = FormSnapshot.Copy(_provider);
         _isShip = await ShipSignIn.IsShipAsync(scope.ServiceProvider, _preset, CancellationToken.None);
         if (!_preset.IsEntra && _provider.UsesCertificate)
@@ -416,7 +416,7 @@ else if (_provider is not null)
             _provider.TenantId = _provider.TenantId.Trim();
             _provider.DiscoveryUrl = _provider.DiscoveryUrl.Trim();
 
-            if (_isAdmin && await OidcAdminRights.QuestionAsync(Scopes, now => now.With(_preset!.Id, OidcAdminRights.AsSaved(_preset, now.GetProvider(_preset.Id), _provider)), CancellationToken.None) is { } question &&
+            if (_isAdmin && await OidcAdminRights.QuestionAsync(Scopes, now => now.With(_preset!.Id, OidcAdminRights.AsSaved(_preset, _provider.Damaged ? _loaded! : now.GetProvider(_preset.Id), _provider)), CancellationToken.None) is { } question &&
                 !await UserConfirmDialog.AskAsync(Dialogs, new("Give admin rights?", question, "Confirm")))
             {
                 return;

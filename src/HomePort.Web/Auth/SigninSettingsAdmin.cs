@@ -89,7 +89,15 @@ internal static class SigninSettingsAdmin
     public static async Task<string?> QuestionAsync(IServiceScopeFactory scopes, LdapSettings form, string? bindPassword, CancellationToken cancellationToken)
     {
         await using var scope = scopes.CreateAsyncScope();
-        var stored = await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken);
+        var settings = scope.ServiceProvider.GetRequiredService<SettingsStore>();
+        var stored = await settings.GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken);
+        if (stored.Damaged)
+        {
+            // Nobody signs in through the directory now, so this asks about everybody the save lets back in.
+            form = Copy(form);
+            form.Groups = (await settings.GetToRepairAsync<LdapSettings>(LdapSettings.Section, cancellationToken)).Groups;
+        }
+
         return await QuestionAsync(scope.ServiceProvider, stored, form, bindPassword, cancellationToken);
     }
 
@@ -103,7 +111,7 @@ internal static class SigninSettingsAdmin
     {
         var after = Copy(form);
         // Those two have pages of their own; the save keeps what they saved.
-        (after.Attributes, after.Groups) = (stored.Attributes, stored.Groups);
+        (after.Attributes, after.Groups) = (stored.Attributes, stored.Damaged ? form.Groups : stored.Groups);
         return ChangesSecret(bindPassword, await services.GetRequiredService<SecretStore>().ExistsAsync(LdapSettings.BindPasswordSecret, cancellationToken)) || !Same(Comparable(stored), Comparable(after))
             ? await DirectoryGroups.DirectoryGroupsAdmin.GivesAdminRightsAsync(services.GetRequiredService<HomePortDb>(), stored, after, cancellationToken)
             : null;
@@ -127,13 +135,13 @@ internal static class SigninSettingsAdmin
 
         var settings = call.Services.GetRequiredService<SettingsStore>();
         var secrets = call.Services.GetRequiredService<SecretStore>();
-        var storedLdap = await settings.GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken);
+        var storedLdap = await settings.GetToRepairAsync<LdapSettings>(LdapSettings.Section, cancellationToken);
         if (!await Components.Admin.SigninSettingsPage.MayKeepBindPasswordAsync(settings, secrets, ldap, bindPassword, cancellationToken))
         {
             return new AdminError(StatusCodes.Status422UnprocessableEntity, reenter);
         }
 
-        var stored = await settings.GetAsync<SigninSettings>(SigninSettings.Section, cancellationToken);
+        var stored = await settings.GetToRepairAsync<SigninSettings>(SigninSettings.Section, cancellationToken);
         if (NeedsProof(stored, form, storedLdap, ldap, bindPassword, await secrets.ExistsAsync(LdapSettings.BindPasswordSecret, cancellationToken)) &&
             await SignInChanges.ConfirmAsync(call, new Confirmation(code), Purpose, cancellationToken) is { } refused)
         {
@@ -155,6 +163,9 @@ internal static class SigninSettingsAdmin
         form.OrganizrCookieHostOnlySince = !form.OrganizrCookieHostOnly ? null
             : stored is { OrganizrCookieHostOnly: true, OrganizrCookieHostOnlySince: { } since } ? since
             : call.Time.GetUtcNow().UtcDateTime;
+        SettingsRepair.Audit(call.Db, call.Caller, call.Time, SigninSettings.Section, stored);
+        SettingsRepair.Audit(call.Db, call.Caller, call.Time, LdapSettings.Section, storedLdap,
+            storedLdap.GroupsLost ? "; nor could its directory groups, so nobody signs in through the directory until they're set again" : null);
         await settings.SaveWholeAsync(SigninSettings.Section, form, cancellationToken);
         // Weaker TLS is audited on its own (no values), for the security alerts.
         TlsChanges.AuditIfWeakened(call.Db, call.Caller, call.Time, LdapSettings.Section, storedLdap, ldap);

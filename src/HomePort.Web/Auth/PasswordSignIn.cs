@@ -128,6 +128,8 @@ internal sealed partial class PasswordSignIn(
         // While HomePort follows SHIP only the Local account has a password here, the directory's included.
         if (name.Length == 0 || string.IsNullOrEmpty(password) || (local?.IsLocalAccount != true && await ShipDirectory.ShipMode.IsOnAsync(db, cancellationToken)))
         {
+            // As long as the Local account's, whose password is checked.
+            LocalPasswords.SpendTimeAsIfVerifying(password ?? string.Empty);
             return await FailAsync(ip, account, local, settings, cancellationToken);
         }
 
@@ -264,6 +266,8 @@ internal sealed partial class PasswordSignIn(
         // "external" means the directory only, even when it's switched off or has no servers: fail closed.
         if (local is null ? directory.Mode == LdapSettings.External : !await directory.LocalPasswordWorksAsync(db, local, cancellationToken))
         {
+            // As long as where a password is checked, so the answer doesn't tell whose could work.
+            LocalPasswords.SpendTimeAsIfVerifying(password);
             return (await FailAsync(ip, account, local, settings, cancellationToken)) with { DirectoryDown = directorySignIn is { Status: LdapBindStatus.Unreachable } };
         }
 

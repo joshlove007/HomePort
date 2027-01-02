@@ -2924,7 +2924,7 @@ public sealed class OrganizrImportTests
         });
     }
 
-    private static async Task<ImportReport> RunAsync(HomePortFactory factory, OrganizrFixture organizr, bool apply, ImportOptions? options = null)
+    internal static async Task<ImportReport> RunAsync(HomePortFactory factory, OrganizrFixture organizr, bool apply, ImportOptions? options = null)
     {
         await using var scope = factory.Services.CreateAsyncScope();
         var importer = ImportRunner.Create(scope.ServiceProvider);

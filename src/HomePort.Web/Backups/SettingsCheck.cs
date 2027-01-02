@@ -2,6 +2,7 @@ using System.Collections;
 using System.Reflection;
 using System.Text.Json;
 using HomePort.Data;
+using HomePort.Web.Auth.Oidc;
 using Microsoft.Data.Sqlite;
 
 namespace HomePort.Web.Backups;
@@ -11,7 +12,7 @@ namespace HomePort.Web.Backups;
 /// doesn't fit its class (<c>gate</c> with <c>"proxyEnabled": "bad"</c>) is refused before the restore rather than
 /// stopping HomePort when something reads it at startup. The known sections are the settings classes' own
 /// <c>Section</c> constants (every <c>…Settings</c> class with one); sections with names made at run time
-/// (<c>portal.user.&lt;id&gt;</c>, <c>oidc.&lt;provider&gt;</c>) are left to the code that reads them.
+/// (<c>portal.user.&lt;id&gt;</c>) are left to the code that reads them, except single sign-on's providers.
 /// </summary>
 internal static class SettingsCheck
 {
@@ -19,6 +20,24 @@ internal static class SettingsCheck
 
     /// <summary>Each known section with the classes it's read as.</summary>
     internal static ILookup<string, Type> KnownSections => Known.Value;
+
+    /// <summary>The classes <paramref name="section"/> is read as, those of a provider (<c>oidc.&lt;provider&gt;</c>) included.</summary>
+    internal static IEnumerable<Type> TypesOf(string section) =>
+        section.StartsWith(OidcSettings.Section + ".", StringComparison.Ordinal) ? [typeof(OidcProviderSettings)] : Known.Value[section];
+
+    /// <summary>Whether HomePort can read <paramref name="json"/>, stored as <paramref name="section"/>.</summary>
+    public static bool CanBeRead(string section, string json)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            return document.RootElement.ValueKind == JsonValueKind.Object && !TypesOf(section).Any(type => SettingsStore.IsDamaged(json, type));
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
 
     /// <summary>One line per section that doesn't fit its type, naming the section and the type, never the values.</summary>
     public static List<string> Problems(string databasePath)
@@ -48,6 +67,12 @@ internal static class SettingsCheck
             catch (JsonException)
             {
                 problems.Add($"The settings section '{name}' isn't valid JSON; correct it in the source install, export again and restore that.");
+                continue;
+            }
+
+            if (TypesOf(name).FirstOrDefault(type => SettingsStore.IsDamaged(json, type)) is { } damaged)
+            {
+                problems.Add($"The settings section '{name}' can't be read by this HomePort ({damaged.Name}); correct it in the source install, export again and restore that.");
                 continue;
             }
 

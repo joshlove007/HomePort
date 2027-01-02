@@ -124,6 +124,12 @@ internal sealed class ConfigPlan
             return AdminError.Invalid(rule.Key);
         }
 
+        // Any other word, or none, would leave it open who may sign in.
+        if (rule is { Section: SettingsMap.LdapSection, Property: "mode" } && ConfigUpdate.Text(setting) is not (LdapSettings.Internal or LdapSettings.Both or LdapSettings.External))
+        {
+            return AdminError.Invalid(rule.Key);
+        }
+
         _settings.Add((rule, setting));
         return null;
     }
@@ -327,12 +333,6 @@ internal sealed class ConfigPlan
                     }
                 }
 
-                // Any other word, or none, would leave it open who may sign in.
-                if (rule is { Section: SettingsMap.LdapSection, Property: "mode" } && ConfigUpdate.Text(value) is not (LdapSettings.Internal or LdapSettings.Both or LdapSettings.External))
-                {
-                    return AdminError.Invalid(rule.Key);
-                }
-
                 Change(rule.Section)[rule.Property] = value;
                 Changed.Add(rule.Key);
             }
@@ -369,12 +369,6 @@ internal sealed class ConfigPlan
             Set(SettingsMap.LdapSection, "mode", LdapSettings.Internal);
         }
 
-        // A few keys written over settings that can't be read would pass for all of them. Their page saves them whole.
-        if (touched.Any(name => rows.TryGetValue(name, out var row) && CheckedTypes(name).Any(type => SettingsStore.IsDamaged(row.Json, type))))
-        {
-            return AdminWrite.Damaged;
-        }
-
         var secretNames = _secrets.Select(s => s.Name).Concat(_unmapped.Keys.Select(SettingsMap.UnmappedSecretName)).ToList();
         var storedSecrets = (await db.Secrets.Where(s => secretNames.Contains(s.Name)).Select(s => s.Name).ToListAsync(cancellationToken))
             .ToHashSet(StringComparer.Ordinal);
@@ -404,6 +398,14 @@ internal sealed class ConfigPlan
                 Change(SettingsMap.UnmappedSection)[key] = normalised;
                 Changed.Add(key);
             }
+        }
+
+        // A few keys written over settings that can't be read would pass for all of them, and a secret belongs to the rest of
+        // its section. Their page saves them whole. Clearing a secret that isn't there is no change.
+        var written = secretChanges.Where(s => s.Value.Length > 0 || storedSecrets.Contains(s.Name)).Select(s => SettingsMap.SectionOfSecret(s.Name));
+        if (touched.Concat(written).Any(name => rows.TryGetValue(name, out var row) && CheckedTypes(name).Any(type => SettingsStore.IsDamaged(row.Json, type))))
+        {
+            return AdminWrite.Damaged;
         }
 
         foreach (var name in touched)

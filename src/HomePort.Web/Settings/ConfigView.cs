@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using HomePort.Data;
 using HomePort.Import;
+using HomePort.Web.Auth;
 using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Settings;
@@ -57,6 +58,12 @@ internal static class ConfigView
         if (TypedDefaults.IsNullableNumber(rule.Section, rule.Property) && section.TryGetPropertyValue(rule.Property, out var stored) && stored is null)
         {
             return string.Empty;
+        }
+
+        // Imported empty while no directory is used, which works as internal. Sent back, it has to be a word HomePort takes.
+        if (rule is { Section: SettingsMap.LdapSection, Property: "mode" } && SettingsMap.Scalar(section[rule.Property]) is "")
+        {
+            return LdapSettings.Internal;
         }
 
         return Effective(rule, section) is { } value ? SettingsMap.ToConfigValue(rule, value) : null;

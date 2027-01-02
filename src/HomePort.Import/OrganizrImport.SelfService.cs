@@ -52,6 +52,13 @@ public sealed partial class OrganizrImport
             return;
         }
 
+        if (run.Unreadable.Contains(MailSection))
+        {
+            // Its password would be stored right here. The keys stay in the unmapped bag.
+            WarnUnreadable(run, MailSection);
+            return;
+        }
+
         var mail = SectionOf(sections, MailSection);
         var host = MailerText(run, "smtpHost", "host")?.Trim() ?? string.Empty;
 

@@ -760,7 +760,8 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   "Unsaved changes · Discard · Save". Leaving the page with changes asks first (a dialog inside the admin, the
   browser's own prompt for a reload or another site). Actions that apply at once (uploads, generating a key, test
   buttons) stay where they are and aren't part of the form. For a `ReadableWhenDamaged` section pass its `Damaged` as
-  `Repair`: the bar then says the saved settings can't be read, and saves without a change. To adopt it:
+  `Repair`: the bar then says the saved settings can't be read, and saves without a change. Load them, and read them again in the save,
+  with `GetToRepairAsync`, so fields the page doesn't show aren't lost, and add `SettingsRepair.Audit`. To adopt it:
 
   ```razor
   <UnsavedChangesBar Dirty="_saved.IsDirty(_settings)" Busy="_busy" OnSave="SaveAsync" OnDiscard="Discard" />

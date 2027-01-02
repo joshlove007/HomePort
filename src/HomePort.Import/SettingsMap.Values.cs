@@ -25,6 +25,10 @@ public static partial class SettingsMap
         [("1", "activeDirectory"), ("2", "openLdap"), ("3", "freeIpa")];
 
     /// <summary>Where a secret-looking key nothing maps is kept in the secret store.</summary>
+    /// <summary>The settings section a secret belongs to.</summary>
+    public static string SectionOfSecret(string name) =>
+        name == "signin.registrationPassword" ? "signin.selfservice" : name[..Math.Max(name.LastIndexOf('.'), 0)];
+
     public static string UnmappedSecretName(string key) => $"{UnmappedSection}.{key}";
 
     public static string DirectoryTypeFor(string? ldapType) =>

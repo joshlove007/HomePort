@@ -171,7 +171,7 @@
 
     private protected override async Task LoadAsync()
     {
-        var settings = await ReadAsync(db => new SettingsStore(db, Time).GetAsync<PortalSettings>(PortalSettings.Section));
+        var settings = await ReadAsync(db => new SettingsStore(db, Time).GetToRepairAsync<PortalSettings>(PortalSettings.Section));
         settings.NavigationStyle = PortalNavigation.Resolve(settings.NavigationStyle, null);
         settings.UnsortedTabs = settings.UnsortedAtBottom ? "bottom" : "top";
         settings.IconBackgrounds = settings.SubtleIconTiles ? "subtle" : "none";

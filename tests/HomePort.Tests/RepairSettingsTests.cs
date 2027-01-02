@@ -5,8 +5,10 @@ using HomePort.Data;
 using HomePort.Tests.Oidc;
 using HomePort.Web.Admin;
 using HomePort.Web.Auth;
+using HomePort.Web.Auth.DirectoryGroups;
 using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Auth.ShipDirectory;
+using HomePort.Web.Backups;
 using HomePort.Web.Components.Admin;
 using HomePort.Web.Settings;
 using HomePort.Web.Sso.Plex;
@@ -111,6 +113,92 @@ public sealed class RepairSettingsTests : IDisposable
         });
     }
 
+    [Theory]
+    [InlineData("""{"ask":false,"groups":{"People":null}}""", true)]
+    [InlineData("""{"ask":false,"groups":{"People":"Allways"}}""", true)]
+    [InlineData("""{"ask":false,"groups":null}""", true)]
+    [InlineData("""{"ask":false,"groups":{"People":"EveryTime"}}""", false)]
+    [InlineData("""{"required":true,"acceptSso":true,"ssoMinutes":15}""", false)]
+    public async Task What_asks_to_confirm_its_you(string json, bool damaged)
+    {
+        var stepUp = await StoredAsync<StepUpSettings>(StepUpSettings.Section, json);
+        Assert.Equal(damaged, stepUp.Damaged);
+        Assert.Equal(damaged || !json.Contains("false", StringComparison.Ordinal), stepUp.Ask);
+    }
+
+    [Theory]
+    [InlineData("""{"mode":"both","groups":{"enabled":true,"mappings":{"Staff":null}}}""", true)]
+    [InlineData("""{"mode":"both","newer":[null],"other":{"list":[null]}}""", false)]
+    public async Task A_null_deep_inside_counts_but_not_in_fields_HomePort_doesnt_have(string json, bool damaged) =>
+        Assert.Equal(damaged, (await StoredAsync<LdapSettings>(LdapSettings.Section, json)).Damaged);
+
+    [Theory]
+    [InlineData("""{"sandbox":null}""", true)]
+    [InlineData("""{"frameSources":null}""", true)]
+    [InlineData("""{"sandbox":"","iframeAllow":null,"frameSources":"any"}""", false)]
+    public async Task The_portals_frame_limits(string json, bool damaged) =>
+        Assert.Equal(damaged, (await StoredAsync<PortalSettings>(PortalSettings.Section, json)).Damaged);
+
+    /// <summary>Texts an older version saved as null read the same for the pages and the admin API.</summary>
+    [Fact]
+    public async Task Both_ways_of_reading_go_by_the_same_rules()
+    {
+        await StoreAsync(LdapSettings.Section, """{"enabled":true,"mode":"both","hosts":["ldap://dc.example.com"],"userPrefix":null,"bindUsername":null,"verifyCertificate":true}""");
+        var ldap = await _fixture.WithScopeAsync(services => services.GetRequiredService<SettingsStore>().GetCheckedAsync<LdapSettings>(LdapSettings.Section, Ct));
+        Assert.Equal((string.Empty, string.Empty, LdapSettings.Both), (ldap.UserPrefix, ldap.BindUsername, ldap.Mode));
+    }
+
+    /// <summary>It says how reading went: nothing stored or sent sets it, and it's never written.</summary>
+    [Fact]
+    public async Task Not_knowing_whether_a_provider_is_on_is_no_setting()
+    {
+        var provider = await StoredAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor("generic"), """{"enabled":true,"enabledUnknown":true,"clientId":"homeport"}""");
+        Assert.False(provider.EnabledUnknown);
+        var unknown = await StoredAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor("generic"), """{"clientId":"homeport","enabledUnknown":false}""");
+        Assert.True(unknown is { EnabledUnknown: true, Enabled: false });
+        Assert.DoesNotContain("unknown", JsonSerializer.Serialize(unknown, JsonSerializerOptions.Web), StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("unknown", JsonSerializer.Serialize(new OidcSettings(), JsonSerializerOptions.Web), StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Only too little time fails this, never a slow machine.</summary>
+    [Fact]
+    public async Task A_refused_name_takes_as_long_as_a_checked_password()
+    {
+        await _fixture.AddUserAsync("alex", "Correct-horse-1", GroupLevels.Admin);
+        await _fixture.AddUserAsync("coadmin", "Correct-horse-1", GroupLevels.CoAdmin);
+        await StoreAsync(LdapSettings.Section, "{");
+        foreach (var name in new[] { "nobody", "coadmin" })
+        {
+            var refused = await FastestAsync(() => _fixture.WithScopeAsync(async services =>
+            {
+                var http = new Microsoft.AspNetCore.Http.DefaultHttpContext { RequestServices = services };
+                http.Connection.RemoteIpAddress = IPAddress.Parse(SigninFixture.NewIp());
+                var signIn = services.GetRequiredService<PasswordSignIn>();
+                Assert.Equal(SignInStatus.Failed, (await signIn.CheckPasswordAsync(http, new SigninSettings { MaxLoginAttempts = 100 }, name, "Wrong-horse-1", Ct)).Status);
+                return true;
+            }));
+            var check = await FastestAsync(() =>
+            {
+                LocalPasswords.SpendTimeAsIfVerifying("Wrong-horse-1");
+                return Task.CompletedTask;
+            });
+            Assert.True(refused > 0.8 * check, $"{name}: {refused} against {check}");
+        }
+
+        static async Task<TimeSpan> FastestAsync(Func<Task> run)
+        {
+            var fastest = TimeSpan.MaxValue;
+            for (var i = 0; i < 5; i++)
+            {
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                await run();
+                fastest = clock.Elapsed < fastest ? clock.Elapsed : fastest;
+            }
+
+            return fastest;
+        }
+    }
+
     /// <summary>A password nobody wrote down the origin of is the directory's only when there's another way in for sure.</summary>
     [Fact]
     public async Task An_Admins_password_of_unknown_origin_works_until_theres_a_Local_account()
@@ -167,6 +255,20 @@ public sealed class RepairSettingsTests : IDisposable
         Assert.Equal((false, LdapSettings.Internal), await ReadAsync<LdapSettings>(LdapSettings.Section) is var ldap ? (ldap.Damaged, ldap.Mode) : default);
     }
 
+    [Theory]
+    [InlineData("{", "allow-scripts allow-same-origin allow-forms")]
+    [InlineData("""{"sandbox":"allow-scripts","frameSources":null,"newer":1}""", "allow-scripts")]
+    public async Task Repairing_the_portal_settings_keeps_the_frame_limits(string json, string sandbox)
+    {
+        var caller = await AdminAsync();
+        await StoreAsync(PortalSettings.Section, json);
+        var shown = await ToRepairAsync<PortalSettings>(PortalSettings.Section);
+        Assert.Null(await AdminPage.RunAsCallerAsync(Scopes, caller, TimeProvider.System, (services, current) =>
+            PortalSettingsAdmin.SaveAsync(AdminCall.ForPage(services, current), FormSnapshot.Copy(shown), Ct)));
+        var saved = await ReadAsync<PortalSettings>(PortalSettings.Section);
+        Assert.Equal((false, sandbox, true), (saved.Damaged, saved.Sandbox, saved.LimitsFrameSources));
+    }
+
     [Fact]
     public async Task Other_pages_saved_as_they_are_repair_theirs()
     {
@@ -192,8 +294,123 @@ public sealed class RepairSettingsTests : IDisposable
             var refused = await AdminPage.RunAsCallerAsync(Scopes, caller, TimeProvider.System, (services, current) => save(AdminCall.ForPage(services, current), stored));
             Assert.True(refused is null, $"{section}: {refused?.Message}");
             Assert.False((await ReadAsync<T>(section)).Damaged, section);
+            Assert.Single(await RepairsAsync(), detail => detail.Contains($"'{section}'", StringComparison.Ordinal));
         }
     }
+
+    /// <summary>The Sign-in page doesn't show the directory groups, so what it saves keeps them, or nobody gets in by them.</summary>
+    [Theory]
+    [InlineData("""{"enabled":true,"mode":"External","hosts":["ldap://dc.example.com"],"verifyCertificate":true,"groups":{"enabled":true,"mappings":{"Staff":2},"denyWhenNoMatch":true}}""", 1)]
+    [InlineData("""{"enabled":true,"hosts":["ldap://dc.example.com"],"verifyCertificate":true,"groups":{"enabled":true,"mappings":{"Staff":2},"denyWhenNoMatch":true}}""", 1)]
+    [InlineData("""{"enabled":true,"mode":"both","groups":{"enabled":true,"mappings":{"Staff":null},"denyWhenNoMatch":true}}""", 0)]
+    [InlineData("""{"enabled":true,"mode":"Both"}""", 0)]
+    [InlineData("{", 0)]
+    public async Task Repairing_the_directory_never_lets_in_more_people(string json, int mappings)
+    {
+        var caller = await AdminAsync();
+        await StoreAsync(LdapSettings.Section, json);
+        Assert.Null(await SaveSigninAsync(caller, Code(), ldap => (ldap.Enabled, ldap.Mode, ldap.Hosts) = (true, LdapSettings.Both, ["ldap://dc.example.com"])));
+        var ldap = await ReadAsync<LdapSettings>(LdapSettings.Section);
+        Assert.Equal((false, true, mappings), (ldap.Damaged, ldap.UsedForSignIn, ldap.Groups.Mappings.Count));
+        Assert.Equal(DirectoryGroupOutcome.Deny, DirectoryGroupMapper.Decide(ldap.Groups, new LdapGroups([])).Outcome);
+        Assert.NotNull(ldap.Groups.Query(ldap));
+        var repair = Assert.Single(await RepairsAsync());
+        Assert.Equal(mappings == 0, repair.Contains("directory groups", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_provider_shows_what_is_left_and_strict_choices_for_the_rest()
+    {
+        var section = OidcProviderSettings.SectionFor("generic");
+        await StoreAsync(section, """{"enabled":true,"clientId":"homeport","twoFactor":"Everyone","trustProviderTwoFactor":true,"pinnedKeys":["abc"],"newer":{"a":1}}""");
+        var left = await ToRepairAsync<OidcProviderSettings>(section);
+        Assert.Equal((true, true, "homeport", OidcProviderSettings.TwoFactorEveryone, false), (left.Damaged, left.Enabled, left.ClientId, left.TwoFactor, left.TrustProviderTwoFactor));
+        Assert.Equal(["abc"], left.PinnedKeys);
+        var used = await ReadAsync<OidcProviderSettings>(section);
+        Assert.Equal((true, false), (used.Damaged, used.Enabled));
+
+        await StoreAsync(section, """{"enabled":true,"clientId":"homeport","twoFactor":"admins","pinnedKeys":[null]}""");
+        left = await ToRepairAsync<OidcProviderSettings>(section);
+        Assert.Equal((false, OidcProviderSettings.TwoFactorAdmins), (left.Enabled, left.TwoFactor));
+    }
+
+    [Fact]
+    public async Task Confirm_its_you_keeps_what_can_still_be_read()
+    {
+        await StoreAsync(StepUpSettings.Section, """{"ask":true,"hours":4,"acceptSso":false,"groups":{"People":"Allways","Mail":"Never"}}""");
+        var left = await ToRepairAsync<StepUpSettings>(StepUpSettings.Section);
+        Assert.Equal((true, 4, false, ConfirmChoice.EveryTime, ConfirmChoice.Never), (left.Damaged, left.Hours, left.AcceptSso, left.Chosen(ConfirmGroup.People), left.Chosen(ConfirmGroup.Mail)));
+    }
+
+    /// <summary>The import leaves what can't be read alone, and says so before and after.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task The_Organizr_import_leaves_settings_it_cant_read(bool apply)
+    {
+        string[] sections = [LdapSettings.Section, OidcProviderSettings.SectionFor("entra"), SigninSettings.Section, "mail"];
+        using var organizr = new OrganizrFixture();
+        foreach (var section in sections)
+        {
+            await StoreAsync(section, "{\"enabled\":true,\"twoFactor\":\"everyone\"");
+        }
+
+        await _fixture.WithScopeAsync(async services =>
+        {
+            await services.GetRequiredService<SecretStore>().SetAsync(LdapSettings.BindPasswordSecret, "before", Ct);
+            return true;
+        });
+        var report = await OrganizrImportTests.RunAsync(_fixture.Factory, organizr, apply);
+        foreach (var section in sections)
+        {
+            Assert.Equal("{\"enabled\":true,\"twoFactor\":\"everyone\"", await JsonAsync(section));
+        }
+
+        foreach (var section in sections[..3])
+        {
+            Assert.Single(report.Warnings, w => w.Message.StartsWith($"{section}: not imported", StringComparison.Ordinal));
+        }
+
+        Assert.Equal("before", await _fixture.WithScopeAsync(services => services.GetRequiredService<SecretStore>().GetAsync(LdapSettings.BindPasswordSecret, Ct)));
+    }
+
+    [Theory]
+    [InlineData("ldap", """{"enabled":true,"mode":"Both"}""", false)]
+    [InlineData("ldap", """{"enabled":true,"mode":"both","userPrefix":""}""", true)]
+    [InlineData("oidc.entra", """{"twoFactor":"Everyone"}""", false)]
+    [InlineData("oidc.entra", """{"clientId":"homeport"}""", true)]
+    [InlineData("portal", "{", false)]
+    [InlineData("nobodys", "{}", true)]
+    public void A_restore_and_the_import_know_what_can_be_read(string section, string json, bool readable) =>
+        Assert.Equal(readable, SettingsCheck.CanBeRead(section, json));
+
+    [Theory]
+    [InlineData("mail", "/admin", null)]
+    [InlineData("mail", "/admin/security-alerts", null)]
+    [InlineData(ShipDirectorySettings.Section, "/admin/oidc/ship/people", "hp-ship-unreadable")]
+    [InlineData(LdapSettings.Section, "/admin/signin/directory-groups", "hp-dirgroups-unreadable")]
+    public async Task Admin_pages_open_and_say_what_cant_be_read(string section, string page, string? note)
+    {
+        await _fixture.AddUserAsync("alex", "Correct-horse-1", GroupLevels.Admin);
+        var ip = SigninFixture.NewIp();
+        using var client = _fixture.Factory.AnonymousClient();
+        using var signedIn = await SigninFixture.PostSignInPageAsync(client, ip, "", "signin", ("Username", "alex"), ("Password", "Correct-horse-1"));
+        var cookie = SigninFixture.FindCookie(signedIn, AuthSetup.CookieName)!.Value;
+        await StoreAsync(section, "{");
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(page, UriKind.Relative));
+        request.Headers.Add(HomePortFactory.RemoteAddressHeader, ip);
+        request.Headers.Add("Cookie", $"{cookie.Name}={cookie.Value}");
+        using var response = await client.SendAsync(request, Ct);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains(note ?? "<html", await response.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+    }
+
+    private Task<List<string>> RepairsAsync() => _fixture.WithScopeAsync(services =>
+        services.GetRequiredService<HomePortDb>().AuditLog.Where(a => a.Action == SettingsRepair.Action).Select(a => a.Detail!).ToListAsync(Ct));
+
+    private Task<T> ToRepairAsync<T>(string section)
+        where T : ReadableWhenDamaged, new() =>
+        _fixture.WithScopeAsync(services => services.GetRequiredService<SettingsStore>().GetToRepairAsync<T>(section, Ct));
 
     /// <summary>A Co-Admin's save keeps the rest as stored, which can't be read. It says so, and the directory's damage doesn't matter to it.</summary>
     [Fact]
@@ -221,18 +438,30 @@ public sealed class RepairSettingsTests : IDisposable
     [InlineData("""{"mode":"external","enabled":null}""", "ldapBindUsername", "reader", 409)]
     [InlineData("{", "authType", "both", 409)]
     [InlineData("""{"mode":"both"}""", "authType", "", 422)]
+    [InlineData("""{"mode":"","enabled":false}""", "authType", "", 422)]
+    [InlineData("""{"mode":"","enabled":false}""", "authType", "internal", null)]
+    [InlineData("{", "ldapBindPassword", "made-up", 409)]
+    [InlineData("{", "ldapBindPassword", "", 409)]
+    [InlineData("""{"mode":"both"}""", "ldapBindPassword", "made-up", null)]
     [InlineData("""{"mode":"both"}""", "authType", "everybody", 422)]
     [InlineData("""{"mode":"both"}""", "authType", "external", null)]
     [InlineData("""{"mode":"","enabled":false}""", "authBackend", "ldap", null)]
     public async Task The_config_API_never_passes_a_few_keys_off_as_all(string json, string key, string value, int? refused)
     {
         await StoreAsync(LdapSettings.Section, json);
+        await _fixture.WithScopeAsync(async services =>
+        {
+            await services.GetRequiredService<SecretStore>().SetAsync(LdapSettings.BindPasswordSecret, "before", Ct);
+            return true;
+        });
         var error = await _fixture.WithScopeAsync(async services =>
         {
             var plan = new ConfigPlan();
             return plan.Add(key, JsonValue.Create(value)) ?? await plan.ApplyAsync(services.GetRequiredService<HomePortDb>(), services.GetRequiredService<SecretStore>(), DateTime.UtcNow, Ct);
         });
         Assert.Equal(refused, error?.Status);
+        var secret = await _fixture.WithScopeAsync(services => services.GetRequiredService<SecretStore>().GetAsync(LdapSettings.BindPasswordSecret, Ct));
+        Assert.Equal(refused is null && key == "ldapBindPassword" ? value : "before", secret);
         if (refused is null)
         {
             Assert.False((await ReadAsync<LdapSettings>(LdapSettings.Section)).Damaged);
@@ -324,7 +553,7 @@ public sealed class RepairSettingsTests : IDisposable
     // As the page does: copies of what it loaded.
     private async Task<AdminError?> SaveSigninAsync(CurrentUser caller, string? code, Action<LdapSettings>? change = null)
     {
-        var (signin, ldap) = (FormSnapshot.Copy(await ReadAsync<SigninSettings>(SigninSettings.Section)), FormSnapshot.Copy(await ReadAsync<LdapSettings>(LdapSettings.Section)));
+        var (signin, ldap) = (FormSnapshot.Copy(await ToRepairAsync<SigninSettings>(SigninSettings.Section)), FormSnapshot.Copy(await ToRepairAsync<LdapSettings>(LdapSettings.Section)));
         change?.Invoke(ldap);
         return await AdminPage.RunAsCallerAsync(Scopes, caller, TimeProvider.System, (services, current) =>
             SigninSettingsAdmin.SaveAsync(AdminCall.ForPage(services, current), signin, ldap, SecretStore.Masked, code, "again", _ => { }, Ct));

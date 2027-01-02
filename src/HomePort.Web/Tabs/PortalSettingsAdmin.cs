@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using HomePort.Data;
 using HomePort.Web.Admin;
@@ -24,8 +25,10 @@ internal static class PortalSettingsAdmin
 
         var store = call.Services.GetRequiredService<SettingsStore>();
         var before = await store.GetAsync<PortalSettings>(PortalSettings.Section, cancellationToken);
-        // What can't be read is replaced, since any of it may be why.
-        var stored = before.Damaged ? [] : await store.GetAsync<Dictionary<string, JsonNode?>>(PortalSettings.Section, cancellationToken);
+        // Of what can't be read, the fields that still can are kept.
+        var stored = before.Damaged
+            ? JsonSerializer.SerializeToNode(await store.GetToRepairAsync<PortalSettings>(PortalSettings.Section, cancellationToken), JsonSerializerOptions.Web)!.Deserialize<Dictionary<string, JsonNode?>>()!
+            : await store.GetAsync<Dictionary<string, JsonNode?>>(PortalSettings.Section, cancellationToken);
         if (AllowsMoreFrames(before, edited) && await call.ConfirmAsync(ConfirmGroup.Apps, cancellationToken) is { } unconfirmed)
         {
             return unconfirmed;
@@ -47,6 +50,7 @@ internal static class PortalSettingsAdmin
         }
 
         AdminAudit.Add(call, "config.update", $"Portal menu: {ChangedFields.Words(changed)}");
+        SettingsRepair.Audit(call.Db, call.Caller, call.Time, PortalSettings.Section, before);
         await store.SaveAsync(PortalSettings.Section, stored, cancellationToken);
         return null;
     }

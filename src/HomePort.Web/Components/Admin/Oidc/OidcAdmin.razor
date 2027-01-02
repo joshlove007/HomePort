@@ -270,7 +270,7 @@ else
         await using var scope = Scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
         _config = await OidcConfig.LoadAsync(scope.ServiceProvider.GetRequiredService<SettingsStore>(), CancellationToken.None);
-        _settings = _config.Global;
+        _settings = await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetToRepairAsync<OidcSettings>(OidcSettings.Section);
         _stored = await ReadStoredAsync();
         _mappingRows = GroupMappingRows.From(_settings.GroupMappings);
         _expiry = OidcExpiry.All(_config, Certificates.Current, Time.GetUtcNow().UtcDateTime);

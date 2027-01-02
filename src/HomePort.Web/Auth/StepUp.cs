@@ -1,3 +1,4 @@
+using System.Text.Json;
 using HomePort.Data;
 using HomePort.Web.Auth.Oidc;
 using Microsoft.EntityFrameworkCore;
@@ -89,6 +90,15 @@ internal sealed class StepUpSettings : ReadableWhenDamaged
     public bool Same(StepUpSettings other) =>
         Ask == other.Ask && Window() == other.Window() && Required == other.Required && AcceptSso == other.AcceptSso &&
         Enum.GetValues<ConfirmGroup>().All(group => Chosen(group) == other.Chosen(group));
+
+    // A word nobody knows would fall back to the group's default, which may ask for less.
+    protected override bool IsWhole(JsonElement stored) =>
+        Groups.Values.All(IsChoice);
+
+    private static bool IsChoice(string name) => Enum.TryParse<ConfirmChoice>(name, out var choice) && Enum.IsDefined(choice);
+
+    protected override void StayStrict(IReadOnlySet<string> read, IReadOnlySet<string> lost) =>
+        Groups = Groups.ToDictionary(group => group.Key, group => IsChoice(group.Value) ? group.Value : nameof(ConfirmChoice.EveryTime));
 
     protected override void BeStrict() =>
         (Hours, Groups) = (1, Enum.GetValues<ConfirmGroup>().ToDictionary(group => group.ToString(), _ => nameof(ConfirmChoice.EveryTime)));

@@ -102,7 +102,7 @@ internal static partial class CredentialReminders
         var fromFiles = new HashSet<string>(StringComparer.Ordinal);
         foreach (var (secret, section, property) in FileReferences)
         {
-            if (saved.TryGetValue(section, out var json) && System.Text.Json.Nodes.JsonNode.Parse(json) is System.Text.Json.Nodes.JsonObject values &&
+            if (saved.TryGetValue(section, out var json) && ValuesOf(json) is { } values &&
                 values[property] is System.Text.Json.Nodes.JsonValue value && value.TryGetValue<string>(out var file) && file.Trim().Length > 0)
             {
                 fromFiles.Add(secret);
@@ -110,6 +110,19 @@ internal static partial class CredentialReminders
         }
 
         return fromFiles;
+    }
+
+    // Null for settings that can't be read: nobody knows then, so the stored secret is still reminded of.
+    private static System.Text.Json.Nodes.JsonObject? ValuesOf(string json)
+    {
+        try
+        {
+            return System.Text.Json.Nodes.JsonNode.Parse(json) as System.Text.Json.Nodes.JsonObject;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return null;
+        }
     }
 
     /// <summary>
