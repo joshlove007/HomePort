@@ -830,6 +830,14 @@
       }
     });
   };
+  // Another page is on its way: what was still to happen for the one before doesn't any more. Only the wait for HomePort's
+  // words goes on, since those are about the card and not one of its pages.
+  const forgetPage = s => {
+    clearTimeout(s.drawing);
+    clearTimeout(s.resting);
+    stopShrinking(s);
+    s.settling = false;
+  };
   const stopShrinking = s => {
     clearTimeout(s.shrinking);
     s.shrinking = 0;
@@ -1053,7 +1061,9 @@
       expectLoad(pane);
       if (isSurface(pane)) {
         newRound(pane);
+        forgetPage(s);
         expectWaiting(pane);
+        setSmall(pane, false);
       }
     }
   };
@@ -1145,6 +1155,9 @@
     // and wrongly dropping a working app's handshake costs more than a missing "Open in a new window".
     if (between > 0) {
       return;
+    }
+    if (isSurface(pane)) {
+      forgetPage(s);
     }
     // While trying again the card keeps saying so.
     if (isSurface(pane) && !s.retry) {

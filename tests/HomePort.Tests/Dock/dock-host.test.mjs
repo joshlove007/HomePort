@@ -168,6 +168,10 @@ const pageWith = ({ accent = '', stored = new Map(), answers = {} }, ...panes) =
   };
   // The page draws its tabs and cards.
   const appear = () => observers.at(-2)([{ type: 'childList', addedNodes: [{}] }]);
+  const readdress = (pane, src) => {
+    pane.frame.src = src;
+    observers.at(-2)([{ type: 'attributes', addedNodes: [], target: pane.frame }]);
+  };
   const localStorage = { getItem: key => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value), removeItem: key => stored.delete(key) };
   const context = vm.createContext({
     window, document, localStorage, CustomEvent, Event, EventTarget, TextEncoder, URL, performance, crypto, getComputedStyle, fetch, Element: FakeElement,
@@ -198,7 +202,7 @@ const pageWith = ({ accent = '', stored = new Map(), answers = {} }, ...panes) =
       callback();
     }
   });
-  return { tellSubject, appear, waiting, runAfter, window, document, kept, events, dock, receive, load, runTimers, assigned, posts, of: kind => events.filter(e => e.kind === kind) };
+  return { tellSubject, appear, readdress, waiting, runAfter, window, document, kept, events, dock, receive, load, runTimers, assigned, posts, of: kind => events.filter(e => e.kind === kind) };
 };
 
 const hello = (extra = {}) => ({
@@ -1394,6 +1398,33 @@ test('a drawn card that loads again says what it waits for, unless it is there w
   draw();
   assert.equal(surface.said.textContent, '');
   assert.ok(!surface.hidesLines);
+});
+
+test('what was still to happen for a page does not happen once the next one loads', () => {
+  for (const [height, next] of [[25, 'load'], [300, 'load'], [25, 'start']]) {
+    const surface = new FakeSurface('account.security');
+    surface.waitsFor = 'Getting your password';
+    surface.frame.src = `${APP}/card`;
+    const host = page(surface);
+    const from = { source: surface.frame.contentWindow };
+    host.appear();
+    host.receive(surfaceHello(), from);
+    host.load(surface);
+    host.runAfter(1000);
+    host.receive(resize(height), from);
+    if (next === 'load') {
+      host.load(surface);
+      assert.equal(surface.dataset.state, 'pending');
+    } else {
+      host.readdress(surface, `${APP}/card?again`);
+    }
+    host.runAfter(80);
+    host.runAfter(4500);
+    assert.equal(surface.dataset.small, undefined, `${height} ${next}`);
+    assert.equal(surface.dataset.drawn, undefined, `${height} ${next}`);
+    assert.equal(surface.said.textContent, 'Getting your password');
+    same(surface.said.writes.filter(Boolean), ['Getting your password']);
+  }
 });
 
 test('a short card that loads again is not taken for signing in', () => {
