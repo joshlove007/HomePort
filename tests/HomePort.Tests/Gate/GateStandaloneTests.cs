@@ -692,7 +692,7 @@ public sealed class GateRulesTests
     [Fact]
     public void Host_only_cookie_apps_with_a_port_in_the_host_get_a_warning()
     {
-        Assert.Contains("the port of HomePort's public address only", GateAdmin.PortWarning("media.example.com:8443", hostOnlyCookie: true), StringComparison.Ordinal);
+        Assert.Contains("the port that HomePort's public address and \"Where your apps are reached\" give them", GateAdmin.PortWarning("media.example.com:8443", hostOnlyCookie: true), StringComparison.Ordinal);
         Assert.Null(GateAdmin.PortWarning("media.example.com", hostOnlyCookie: true));
         Assert.Null(GateAdmin.PortWarning("media.example.com:8443", hostOnlyCookie: false));
     }
