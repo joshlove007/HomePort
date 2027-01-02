@@ -291,8 +291,10 @@ internal sealed class OidcProviderSettings : ReadableWhenDamaged
     public bool ShouldUpdateGroups(OidcSettings global) => UpdateGroupsOnLogin switch
     {
         UpdateOn => true,
-        UpdateOff => false,
-        _ => global.UpdateGroupsOnLogin,
+        UpdateGlobal => global.UpdateGroupsOnLogin,
+        // Nobody chose. Any other word is one HomePort doesn't know, and that moves nobody to another group.
+        _ when string.IsNullOrWhiteSpace(UpdateGroupsOnLogin) => global.UpdateGroupsOnLogin,
+        _ => false,
     };
 }
 

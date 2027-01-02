@@ -86,7 +86,7 @@ public sealed partial class SettingsStore(HomePortDb db, TimeProvider time, ILog
             settings.PutTogether(missing, lost);
             return settings;
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
         {
             return strict;
         }
@@ -110,7 +110,7 @@ public sealed partial class SettingsStore(HomePortDb db, TimeProvider time, ILog
             Filled(document.RootElement, JsonSerializer.SerializeToNode(Activator.CreateInstance(type), type, Json)!.AsObject(), Whole.GetTypeInfo(type), missing, lost);
             return lost;
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
         {
             return null;
         }
@@ -192,13 +192,13 @@ public sealed partial class SettingsStore(HomePortDb db, TimeProvider time, ILog
     {
         using var document = JsonDocument.Parse(json);
         var root = document.RootElement;
-        if (root.ValueKind != JsonValueKind.Object || !root.EnumerateObject().Any() || HasNullEntry(root, type))
-        {
-            throw new JsonException("There's nothing in it, or nothing where a value has to be.");
-        }
-
         try
         {
+            if (root.ValueKind != JsonValueKind.Object || !root.EnumerateObject().Any() || HasNullEntry(root, type))
+            {
+                throw new JsonException("There's nothing in it, or nothing where a value has to be.");
+            }
+
             return root.Deserialize(type, Whole) is CheckedSettings read && read.IsWhole(root)
                 ? read
                 : throw new JsonException("A value is missing, or not one HomePort knows.");

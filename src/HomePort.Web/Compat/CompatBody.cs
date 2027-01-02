@@ -34,6 +34,10 @@ internal sealed class CompatBody
             {
                 using var document = await JsonDocument.ParseAsync(request.Body, cancellationToken: request.HttpContext.RequestAborted);
                 root = document.RootElement.Clone();
+                if (Backups.SettingsCheck.HasBrokenText(root))
+                {
+                    return new CompatBody(values, null);
+                }
             }
             catch (JsonException)
             {

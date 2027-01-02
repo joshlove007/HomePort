@@ -113,7 +113,9 @@ internal static class ConfigView
     {
         try
         {
-            return JsonNode.Parse(json) as JsonObject ?? [];
+            using var document = JsonDocument.Parse(json);
+            // Saving over it is refused (ConfigPlan).
+            return Backups.SettingsCheck.HasBrokenText(document.RootElement) ? [] : JsonNode.Parse(json) as JsonObject ?? [];
         }
         catch (JsonException)
         {

@@ -159,6 +159,9 @@ public sealed class RepairSettingsTests : IDisposable
         Assert.True(CredentialBindings.NeedsSecretsAgain(MailSettings.Section, mail, FormSnapshot.Copy(mail)));
 
         Assert.Equal((5, 3), (GroupMapper.Pick([3, 1, 5], "highest"), GroupMapper.Pick([3, 1, 5], OidcSettings.ModeFirst)));
+        var moves = new OidcSettings { UpdateGroupsOnLogin = true };
+        Assert.Equal((true, true, true, false, false), (Moves("global"), Moves(""), Moves("on"), Moves("off"), Moves("ON")));
+        bool Moves(string word) => new OidcProviderSettings { UpdateGroupsOnLogin = word }.ShouldUpdateGroups(moves);
         Assert.Equal((true, false), (new PortalSettings { FrameSources = "tab" }.LimitsFrameSources, new PortalSettings { FrameSources = "any" }.LimitsFrameSources));
     }
 

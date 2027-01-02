@@ -52,6 +52,44 @@ public sealed class StepUpGapsTests : IDisposable
         Assert.Contains(OidcAdminActions.ProviderAction, await ActionsAsync());
     }
 
+    /// <summary>Signing out is no advice for somebody who may not get back in.</summary>
+    [Theory]
+    [InlineData("oidc", true)]
+    [InlineData("oidc.keycloak", true)]
+    [InlineData("ldap", false)]
+    [InlineData(null, false)]
+    public async Task Nobody_is_told_to_sign_out_while_their_sign_in_cant_be_read(string? section, bool stay)
+    {
+        await _test.ConfigureAsync();
+        var (admin, caller) = await AdminAsync();
+        await _test.WithDbAsync(async db =>
+        {
+            await db.Sessions.ExecuteUpdateAsync(s => s.SetProperty(x => x.Created, DateTime.UtcNow.AddHours(-1)), Ct);
+            if (!await db.ExternalLogins.AnyAsync(l => l.UserId == admin.Id, Ct))
+            {
+                db.ExternalLogins.Add(new ExternalLogin { Provider = "keycloak", Issuer = FakeIdp.Issuer, Subject = "sub-admin", UserId = admin.Id, Linked = DateTime.UtcNow.AddDays(-1) });
+            }
+
+            if (section is not null)
+            {
+                await db.Settings.Where(s => s.Name == section).ExecuteDeleteAsync(Ct);
+                db.Settings.Add(new SettingsSection { Name = section, Json = "{", Updated = DateTime.UtcNow.AddDays(-1) });
+            }
+
+            return await db.SaveChangesAsync(Ct);
+        });
+
+        await using var scope = _test.Scopes.CreateAsyncScope();
+        var offer = await SignInProof.OfferAsync(scope.ServiceProvider, caller, Ct);
+        Assert.Equal(stay, offer.StaySignedIn);
+        Assert.Equal(stay, offer.Missing == SignInProof.StaySignedInWords);
+        Assert.DoesNotContain("sign out and in", SignInProof.StaySignedInWords, StringComparison.OrdinalIgnoreCase);
+
+        // The same for a directory account, when it's the directory.
+        await _test.WithDbAsync(db => db.Users.Where(u => u.Id == admin.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.AuthSource, "ldap"), Ct));
+        Assert.Equal(section is not null, await SignInProof.StaysSignedInAsync(scope.ServiceProvider, caller, Ct));
+    }
+
     [Fact]
     public async Task Letting_more_people_in_needs_a_second_factor_and_one_confirmation_covers_the_whole_save()
     {

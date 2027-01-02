@@ -36,11 +36,32 @@ internal static class SettingsCheck
         try
         {
             using var document = JsonDocument.Parse(json);
-            return document.RootElement.ValueKind == JsonValueKind.Object && TypesOf(section).All(type => Fits(json, type));
+            return document.RootElement.ValueKind == JsonValueKind.Object && !HasBrokenText(document.RootElement) && TypesOf(section).All(type => Fits(json, type));
         }
         catch (Exception exception) when (exception is JsonException or NotSupportedException or InvalidOperationException)
         {
             return false;
+        }
+    }
+
+    /// <summary>
+    /// Half a character (<c>\ud800</c> alone) in a name or a text, however deep: it parses, and reading or writing it throws.
+    /// </summary>
+    public static bool HasBrokenText(JsonElement value)
+    {
+        try
+        {
+            return value.ValueKind switch
+            {
+                JsonValueKind.Object => value.EnumerateObject().Any(field => field.Name is null || HasBrokenText(field.Value)),
+                JsonValueKind.Array => value.EnumerateArray().Any(HasBrokenText),
+                JsonValueKind.String => value.GetString() is null,
+                _ => false,
+            };
+        }
+        catch (InvalidOperationException)
+        {
+            return true;
         }
     }
 

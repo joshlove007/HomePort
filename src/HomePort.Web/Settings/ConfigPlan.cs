@@ -281,6 +281,20 @@ internal sealed class ConfigPlan
             return new AdminError(StatusCodes.Status422UnprocessableEntity, $"{ConfigUpdate.UuidKey} can't be changed");
         }
 
+        // It's JSON, and what else is in it must not go: a backup or an edit by hand puts it right.
+        bool Broken(string name)
+        {
+            try
+            {
+                using var document = JsonDocument.Parse(rows.TryGetValue(name, out var row) ? row.Json : "{}");
+                return Backups.SettingsCheck.HasBrokenText(document.RootElement);
+            }
+            catch (JsonException)
+            {
+                return false;
+            }
+        }
+
         bool Unreadable(string name) => rows.TryGetValue(name, out var row) && !Backups.SettingsCheck.CanBeRead(name, row.Json);
 
         // In a section that may be repaired by key: whether one of the fields that can't be read is among these, or none can.
@@ -413,7 +427,7 @@ internal sealed class ConfigPlan
         // section. Clearing one that isn't there is no change.
         var written = secretChanges.Where(s => s.Value.Length > 0 || storedSecrets.Contains(s.Name)).Select(s => SettingsMap.SectionOfSecret(s.Name));
         if (touched.Concat(written).Any(name => Unreadable(name) &&
-            (Backups.SettingsCheck.NeedsItsPage(name) || !touched.Contains(name) || !Backups.SettingsCheck.CanBeRead(name, sections[name].ToJsonString()))))
+            (Broken(name) || Backups.SettingsCheck.NeedsItsPage(name) || !touched.Contains(name) || !Backups.SettingsCheck.CanBeRead(name, sections[name].ToJsonString()))))
         {
             return AdminWrite.Damaged;
         }

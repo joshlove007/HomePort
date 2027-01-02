@@ -61,12 +61,18 @@ internal static class OidcConnection
             return;
         }
 
-        await AdminWrite.RunAsync(db, async () =>
+        // HomePort's own note, so a provider with something else that can't be read keeps no other from getting it.
+        await AdminWrite.RunUpkeepAsync(db, async () =>
         {
             foreach (var row in await db.Settings.Where(s => sections.Contains(s.Name)).ToListAsync(cancellationToken))
             {
                 if (Without(row, now) is { } settings)
                 {
+                    if (settings[Property] is JsonArray or JsonObject)
+                    {
+                        db.AuditLog.Add(new AuditEntry { Time = now, Action = SettingsRepair.Action, Detail = SettingsRepair.Words(row.Name, [Property]) + "; HomePort did it as it started" });
+                    }
+
                     settings[Property] = await ProviderConnection.ChangedAtAsync(db, row.Name, now, cancellationToken);
                     // Not Updated: nobody saved the provider, and a confirmed second step only counts until somebody does.
                     row.Json = settings.ToJsonString();
@@ -86,9 +92,9 @@ internal static class OidcConnection
             return JsonNode.Parse(row.Json) is JsonObject settings &&
                 (settings[Property] is not JsonValue saved || (saved.TryGetValue<DateTime>(out var time) && ClockAhead.IsAhead(time, now))) ? settings : null;
         }
-        catch (Exception exception) when (exception is JsonException or ArgumentException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
         {
-            // ArgumentException: the same name twice, from an edit by hand.
+            // The same name twice, or half a character in one, from an edit by hand.
             return null;
         }
     }

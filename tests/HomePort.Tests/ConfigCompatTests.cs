@@ -190,6 +190,29 @@ public sealed class ConfigCompatTests : IClassFixture<HomePortFactory>
         Assert.Equal("synthetic-plain", await SecretAsync("homepage.qbittorrent.password"));
     }
 
+    /// <summary>Half a character in a name or a text is refused, sent or stored, and nothing stored next to it is lost.</summary>
+    [Theory]
+    [InlineData("""{"\ud800":"1"}""")]
+    [InlineData("""{"rememberMe":true,"nested":{"\ud800":1}}""")]
+    [InlineData("""{"rememberMe":true,"nested":["\udc00"]}""")]
+    public async Task Half_a_character_is_refused(string broken)
+    {
+        using var client = await SignedInAsync(GroupLevels.Admin);
+        using var content = new StringContent(broken, System.Text.Encoding.UTF8, "application/json");
+        var sent = await CompatCalls.SendAsync(client, new HttpRequestMessage(HttpMethod.Put, new Uri("/api/v2/config", UriKind.Relative)) { Content = content });
+        sent.AssertError(HttpStatusCode.UnprocessableEntity, "A name or a text in the request has half a character in it (a lone surrogate)");
+
+        await _factory.UpdateAsync(async db =>
+        {
+            await db.Settings.Where(s => s.Name == SettingsMap.UnmappedSection).ExecuteDeleteAsync(TestContext.Current.CancellationToken);
+            db.Settings.Add(new SettingsSection { Name = SettingsMap.UnmappedSection, Json = broken, Updated = DateTime.UtcNow });
+            await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        });
+        Assert.Equal(HttpStatusCode.OK, (await GetAsync(client, "/api/v2/config")).Status);
+        Assert.Equal(HttpStatusCode.Conflict, (await PutAsync(client, "/api/v2/config", new { examplePluginURL = "https://plugin.example.test" })).Status);
+        Assert.Equal(broken, await SectionAsync(SettingsMap.UnmappedSection));
+    }
+
     [Fact]
     public async Task Unknown_keys_go_to_the_unmapped_bag_and_secret_looking_ones_to_the_secret_store()
     {

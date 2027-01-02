@@ -299,8 +299,9 @@ internal static class SignInMethods
     }
 
     public static AdminError RepairNeedsAnAdmin { get; } = new(StatusCodes.Status409Conflict,
-        "Not saved: HomePort couldn't read these settings, and no Admin could sign in after this. Check them and switch on what your Admins sign in with, " +
-        "or first set up the Local account under Admin > Single sign-on > Local account.", Code: NoAdminLeftCode);
+        "Not saved: HomePort couldn't read these settings, and no Admin could sign in after this. Check them and switch on what your Admins sign in with. " +
+        "A provider that couldn't be read may ask everybody for a second step again, so choose there who needs one. When the directory and single sign-on both can't be read, " +
+        "start with the one your Admins use. Or first set up the Local account under Admin > Single sign-on > Local account: it gets in whatever you choose here.", Code: NoAdminLeftCode);
 
     // The sections that decide whether somebody can sign in, and can't be read now.
     private static async Task<HashSet<string>> UnreadableAsync(IServiceProvider services, CancellationToken cancellationToken)

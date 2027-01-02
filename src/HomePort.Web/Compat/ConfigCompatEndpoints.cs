@@ -65,7 +65,12 @@ internal static class ConfigCompatEndpoints
             return OrganizrResponse.Error($"Not authorized for current Route: {http.Request.PathBase}{http.Request.Path}", StatusCodes.Status401Unauthorized);
         }
 
-        var body = await ReadBodyAsync(http.Request, cancellationToken);
+        var (body, broken) = await ReadBodyAsync(http.Request, cancellationToken);
+        if (broken)
+        {
+            return OrganizrResponse.Error("A name or a text in the request has half a character in it (a lone surrogate)", StatusCodes.Status422UnprocessableEntity);
+        }
+
         if (body is null)
         {
             return OrganizrResponse.Error("Request body is too large", StatusCodes.Status413PayloadTooLarge);
@@ -77,14 +82,15 @@ internal static class ConfigCompatEndpoints
 
     /// <summary>
     /// The JSON object sent, key by key (the last of duplicate keys wins). Anything that isn't a JSON object is empty, as
-    /// Organizr reads it; null when the body is over <see cref="MaxBodyBytes"/>.
+    /// Organizr reads it; null when the body is over <see cref="MaxBodyBytes"/>. Broken when
+    /// a text in it can't be read (<see cref="Backups.SettingsCheck.HasBrokenText"/>).
     /// </summary>
-    internal static async Task<Dictionary<string, JsonNode?>?> ReadBodyAsync(HttpRequest request, CancellationToken cancellationToken)
+    private static async Task<(Dictionary<string, JsonNode?>? Values, bool Broken)> ReadBodyAsync(HttpRequest request, CancellationToken cancellationToken)
     {
         var values = new Dictionary<string, JsonNode?>(StringComparer.Ordinal);
         if (request.ContentType?.Contains("application/json", StringComparison.OrdinalIgnoreCase) != true)
         {
-            return values;
+            return (values, false);
         }
 
         using var buffer = new MemoryStream();
@@ -94,7 +100,7 @@ internal static class ConfigCompatEndpoints
         {
             if (buffer.Length + read > MaxBodyBytes)
             {
-                return null;
+                return (null, false);
             }
 
             buffer.Write(chunk, 0, read);
@@ -103,6 +109,11 @@ internal static class ConfigCompatEndpoints
         try
         {
             using var document = JsonDocument.Parse(buffer.ToArray());
+            if (Backups.SettingsCheck.HasBrokenText(document.RootElement))
+            {
+                return (values, true);
+            }
+
             if (document.RootElement.ValueKind == JsonValueKind.Object)
             {
                 foreach (var property in document.RootElement.EnumerateObject())
@@ -116,6 +127,6 @@ internal static class ConfigCompatEndpoints
             values.Clear();
         }
 
-        return values;
+        return (values, false);
     }
 }
