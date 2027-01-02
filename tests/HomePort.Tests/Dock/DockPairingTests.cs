@@ -224,6 +224,32 @@ public sealed class DockPairingTests : IClassFixture<DockPairingTests.Fixture>
         Assert.Equal(manifest.EmbedUrl, (await SavedAsync("Asked")).Tab!.Url);
     }
 
+    /// <summary>A link that comes with a new card waits with it (protocol 1.8 §11.5); one that comes alone doesn't.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_new_link_waits_when_the_same_update_brings_a_new_card(bool withCard)
+    {
+        var admin = await SignInAsync();
+        var manifest = await ManifestAsync(admin);
+        _fixture.App.FrameAncestors.Add("https://homepage.example.test");
+        var name = "Links " + withCard;
+        var docked = await InScopeAsync(services => DockConnect.ConnectManuallyAsync(services, admin, Host, manifest, Everything(manifest), Draft(name), Confirmed.Passed, Ct));
+        Assert.True(docked.Succeeded, docked.Message);
+        var newer = System.Text.Json.Nodes.JsonNode.Parse(manifest.Json)!.AsObject();
+        newer["manage"] = System.Text.Json.Nodes.JsonNode.Parse("""{"group":"/admin/objects/{id}"}""");
+        if (withCard)
+        {
+            newer["surfaces"] = System.Text.Json.Nodes.JsonNode.Parse("""{"admin.group":{"path":"/card"}}""");
+        }
+
+        var error = await InScopeAsync(services => DockConnect.UseManifestAsync(services, admin, docked.TabId!.Value, DockManifest.Parse(newer.ToJsonString(), FakeDockApp.Origin, out _)!, Host, Confirmed.Passed, Ct));
+
+        Assert.Equal(withCard, error is not null);
+        var kept = DockManifest.FromSnapshot((await SavedAsync(name)).Dock!.Manifest, FakeDockApp.Origin)!;
+        Assert.Equal(withCard ? null : "/admin/objects/{id}", kept.Manage.Group);
+    }
+
     [Fact]
     public async Task An_app_is_docked_in_one_tab_only()
     {

@@ -29,7 +29,8 @@
             </Meanwhile>
         </DockSurfaceFrame>
     }
-    <div class="hp-ship-card-actions mud-dialog-actions">
+    @* Dimmed while the card asks something (dock:dialog, js/dock-host.js). The title and the X above never are. *@
+    <div class="hp-ship-card-actions mud-dialog-actions" data-dock-actions>
         @if (_edit is not null)
         {
             <MudButton Href="@_edit.Href" data-hp-ship="@_subject" data-enhance-nav="false">@(Kind == "group" ? "Edit and members" : "Details and groups")</MudButton>

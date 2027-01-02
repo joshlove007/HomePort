@@ -3,7 +3,7 @@
 | | |
 | --- | --- |
 | Contract | 1.1 ([what changed](#changes-in-11)) |
-| Status | Built in HomePort, with the shared vectors. Not yet: HomePort still takes the type 1.1 adds ([8.3](#83-iologbooksecurityweakenedv1)) as one it doesn't know, so it stores it and raises its alert, but doesn't check its `data`, and the vectors are still those of 1.0. |
+| Status | Built in HomePort, with the shared vectors. |
 | Owner | HomePort, which owns intake, the Logbook and alerts |
 | Senders | Rigging first (its types: [Rigging #39](https://github.com/joshlove007/Rigging/pull/39), `docs/design-events.md`), SHIP's events-out next, later any docked app |
 | Files | This page, [`vectors/pairing-words.txt`](vectors/pairing-words.txt), and `vectors/events-v1.json` ([section 11](#11-test-vectors), added with intake) |
@@ -471,7 +471,9 @@ DELETE /api/admin/v1/logbook/sources/me   (Bearer: the source's token)
 Checks: steps 2 to 4 of [section 3](#3-intake) (`401`, `429`, `403 auth.scope`), as problem+json like every other
 error. Then HomePort revokes the calling token, which ends its registration if it has one, exactly as an Admin
 revoking the token would ([6.3](#63-revocation-and-ending)), audits it, and answers `204`. It's idempotent in effect:
-once the token is revoked, a repeat gets `401` as any revoked token does. Only a `204` confirms the revocation: a
+once the token is revoked, a repeat gets `401` as any revoked token does. When an approved source's token revokes
+itself, HomePort also adds a `warning` of its own to the Logbook and sends its admins a security alert that the app
+disconnected itself, once, whether or not the sender's last event arrived. Only a `204` confirms the revocation: a
 `401` can also mean a refusal that is only for a while (section 1), so after a `401`, or any answer other than `204`,
 the sender tells its admin to check
 the token in HomePort and revoke it there if it's still live.
@@ -799,8 +801,8 @@ you" asks for less, or more proxies are trusted.
   `data.setting`.
 - So each setting is notified on its own, within two limits of [section 9](#9-what-homeport-shows-and-does):
   - the same setting again, from the same source within an hour, is held, and the next one sent mentions it;
-  - after 10 alert notifications in an hour from one source, over all its types and settings, further ones aren't sent.
-    HomePort doesn't know a sender's list of settings, so this is also what bounds made-up ones.
+  - after 10 ordinary alert notifications in an hour from one source, over all its types and settings, further ones
+    aren't sent. HomePort doesn't know a sender's list of settings, so this is also what bounds made-up ones.
 
   Either way, every event is in the Logbook.
 
@@ -817,17 +819,19 @@ unknown types alike:
 
 **Notifications.** For alerts, HomePort deduplicates per `(source, type, subject)` (a left-out `subject` counts as a
 value of its own) per hour, so one install can't silence another's alerts: the first goes out, later ones within the
-next 60 minutes are only counted, and the next one sent after that says how many were held. At most 10 alert
-notifications an hour go out per source; past that, alerts still show in HomePort, and the next notification that
-goes out says how many weren't sent.
+next 60 minutes are only counted, and the next one sent after that says how many were held. At most 10 ordinary
+alert notifications go out per source within any 60 minutes, over all its types and subjects. The one that reaches the limit
+says that further ordinary ones are only kept in the Logbook until there's room again, which is within
+an hour. The next ordinary one that goes out after that says how many weren't sent. If the source sends no more alerts,
+no notification with that number follows.
 
 **Critical events.** An event with `critical` and without `delivered` is always sent, through every security alert
 channel, email included. It ignores the kind's alerts switch, the deduplication per `(source, type, subject)` and the
 ordinary limit of 10 an hour, and isn't counted towards them. It has its own, higher cap instead: 30 an hour per
-source. Above that, HomePort sends one summary an hour per source, through every security alert channel, with the
-count of critical events it didn't send. So a compromised sender can't send critical notifications without limit, but it can't hide a critical event behind
-ordinary ones either. An event with `critical` and `"delivered": "source"` is recorded and shown, marked "Also
-delivered by <app>", and not sent.
+source, and the one that reaches it says so. Above that, HomePort sends one summary an hour per source, through every
+security alert channel, with the count of critical events it didn't send. So a compromised sender can't send critical
+notifications without limit, but it can't hide a critical event behind ordinary ones either. An event with
+`critical` and `"delivered": "source"` is recorded and shown, marked "Also delivered by <app>", and not sent.
 
 These alerts go through HomePort's usual security alert delivery (its channels, bounded queue and retries): ordinary
 alerts as ordinary ones, and `critical` events as urgent ones. A `critical` event within its cap is never counted
@@ -859,8 +863,8 @@ its schema is refused with `invalid-envelope`.
 | Requests per token, before parsing | about 300 a minute (HomePort may tune it; senders stay far below) | `429 rate-limited` |
 | Events (not heartbeats) | 60 a minute and 600 an hour | `429 rate-limited` |
 | Heartbeats | 2 a minute | `429 rate-limited` |
-| Alert notifications | 10 an hour | not sent; counted in the next one |
-| Critical alert notifications (`critical`, without `delivered`) | 30 an hour | not sent; one summary an hour, through every channel, with the count |
+| Ordinary alert notifications | 10 an hour | not sent; the one that reaches the limit says so, and the next one sent after them counts them |
+| Critical alert notifications (`critical`, without `delivered`) | 30 an hour | not sent; the one that reaches the limit says so, and one summary an hour, through every channel, has the count |
 | Acceptance records in the 7-day window (not heartbeats) | 100,000 without `critical`, plus a reserve of 1,000 with it | `503 store-full` / `503 critical-store-full` |
 
 Each rate limit is a token bucket that starts full: the per-token bucket holds 300 and refills 5 a second; events take
@@ -965,6 +969,9 @@ each side; that is the accepted cost.
   only produce records and notifications. The limits bound the noise, the silence warning catches the quiet, and
   revoking the source cuts it off at once.
 - **The token alone, or the key alone**, gives no accepted event and no rotation: both are needed.
+- **A stolen token** can revoke itself ([5.8](#58-revoking-its-own-token)), which disconnects the source. HomePort's
+  admins hear of it: that alert ignores the kind's alerts switch, the deduplication and the hourly limits, so it can't be
+  hidden behind other alerts. It can't be repeated to flood them either, since each one takes a source an Admin approved.
 - **`delivered`** lets a source stop HomePort's notifications for its own events. A compromised sender gains nothing
   by it that it couldn't get by not sending them at all, and the events still show in HomePort.
 - **`critical`** can't be buried: a sender's admin can't raise ordinary alerts until the limit or the deduplication
@@ -1013,7 +1020,7 @@ All binary values are standard base64 unless a member name says otherwise.
 
 ```json
 {
-  "contract": "logbook-events 1.0",
+  "contract": "logbook-events 1.1",
   "warning": "TEST KEYS ONLY. These private keys are public. Never use them anywhere but tests.",
   "words": { "file": "pairing-words.txt", "sha256": "a14e96de73acba501ad72cc3c125f88a839554827c1c5e5ac3cf68d16ff1e5ac" },
   "homeportId": "<32 lowercase hex>",
@@ -1198,6 +1205,8 @@ know: stored, and raised as an alert.
   ([6.3](#63-revocation-and-ending)).
 - New shared type `io.logbook.security.weakened.v1` ([8.3](#83-iologbooksecurityweakenedv1)), the first shared type with
   a `subject`: the setting's fixed name.
+- HomePort's notification that reaches a source's hourly limit says that further ones are held back
+  ([section 9](#9-what-homeport-shows-and-does)). Senders change nothing for it.
 
 ## 13. Open questions
 
