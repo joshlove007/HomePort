@@ -271,14 +271,13 @@ internal static class OidcAdminActions
         submitted = FormSnapshot.Copy(submitted);
         // The form doesn't say what's held: one from before a connect would let it all go. A name stays held without its
         // mapping too, so taking the mapping away and adding it again isn't a way around HeldMappings.
-        // Pointed at something else than the SHIP they were held for, a yes lets go of those its question named. Any other goes on waiting.
+        // Pointed at something else than the SHIP they were held for, a yes lets go of those its question named. Connecting lets none go.
         var preset = OidcPresets.Find(providerId)!;
         var shared = await store.GetAsync<OidcSettings>(OidcSettings.Section, cancellationToken);
-        var letGo = hold is null && agreed is not null ? OidcAdminRights.LetGo(preset, stored, submitted).Where(g => agreed.LetGo.Any(a => a.Is(providerId, g))).ToList() : [];
-        // At another address the question was about every mapping as it is there.
-        var heldToo = letGo.Count > 0 ? [] : OidcAdminRights.HeldToo(stored, shared, submitted, shared);
-        submitted.HeldGroups = [.. (stored.HeldGroups ?? []).Concat(hold ?? []).Concat(heldToo).Except(letGo).Distinct(StringComparer.OrdinalIgnoreCase)];
-        submitted.HeldFor = submitted.HeldGroups.Count == 0 ? null : hold is null ? stored.HeldFor : OidcAdminRights.AddressText(preset, submitted);
+        var after = OidcAdminRights.HoldAfter(preset, stored, submitted, shared, g => agreed?.LetGo.Any(a => a.Is(providerId, g)) == true);
+        var letGo = hold is null ? after.LetGo : [];
+        submitted.HeldGroups = [.. (hold is null ? after.Groups : [.. stored.HeldGroups ?? [], .. hold, .. after.Too]).Distinct(StringComparer.OrdinalIgnoreCase)];
+        submitted.HeldFor = submitted.HeldGroups.Count == 0 ? null : hold is null ? after.For : OidcAdminRights.AddressText(preset, submitted);
         // Nor does it say where the secret came from. Another client or address forgets it in ForgetTrust.
         submitted.SecretConnected = submitted.ClientSecretFile == stored.ClientSecretFile && submitted.IsPublicClient == stored.IsPublicClient ? stored.SecretConnected : null;
         var off = OidcAdminRights.ForgetTrust(OidcPresets.Find(providerId)!, stored, submitted,
@@ -322,7 +321,7 @@ internal static class OidcAdminActions
         AdminAudit.Add(call.Db, call.Caller, call.Time, ProviderAction, $"{providerId} settings saved" + (secretChanged ? ", with a new client secret" : string.Empty) +
             CredentialBindings.AuditWords(section, stored, submitted) +
             (off.Count > 0 ? "; switched off with it: " + OidcAdminRights.Listed(off) : string.Empty));
-        AuditHeldToo(call, providerId, heldToo);
+        AuditHeldToo(call, providerId, after.Too);
         if (letGo.Count > 0)
         {
             AdminAudit.Add(call.Db, call.Caller, call.Time, AdminGroupsAction, $"{providerId}: group mappings that waited count at the new address: {string.Join(", ", letGo.Select(g => $"{g} (level {agreed!.LetGo.First(a => a.Is(providerId, g)).Level})"))}");

@@ -566,7 +566,7 @@ public sealed partial class OidcAssuranceTests : IDisposable
         var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
         var now = _test.Time.GetUtcNow().UtcDateTime;
         // What a sign-in, a linked one or a re-check read before it was held.
-        var older = MappedLevel.Of([new MappedMatch("Crew", GroupLevels.Admin, false), new MappedMatch("Family", GroupLevels.PowerUser, false)], OidcSettings.ModeHighest);
+        var older = MappedLevel.Of([new MappedMatch(["Crew"], GroupLevels.Admin, false), new MappedMatch(["Family"], GroupLevels.PowerUser, false)], OidcSettings.ModeHighest);
         Assert.Equal(GroupLevels.Admin, older.Group);
 
         var (group, _) = await OidcAccounts.RefreshAsync(

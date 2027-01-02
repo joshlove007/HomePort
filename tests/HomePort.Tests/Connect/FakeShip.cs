@@ -81,6 +81,15 @@ internal sealed class FakeShip : HttpMessageHandler, IAsyncDisposable
         return back;
     }
 
+    /// <summary>Who answers for its sign-in (the discovery document).</summary>
+    public HttpMessageHandler? SignIn { get; set; }
+
+    /// <summary>Answers a read of the discovery document in its place; null lets it answer. Gets the path.</summary>
+    public Func<string, HttpResponseMessage?>? SignInDetails { get; set; }
+
+    /// <summary>The addresses its discovery document was read at, with Dock's rules for where HomePort connects.</summary>
+    public List<string> SignInReads { get; } = [];
+
     public static HttpResponseMessage Error(HttpStatusCode status, string error, int? retryAfter = null)
     {
         var response = new HttpResponseMessage(status) { Content = new StringContent(JsonSerializer.Serialize(new { error }), Encoding.UTF8, "application/json") };
@@ -94,6 +103,18 @@ internal sealed class FakeShip : HttpMessageHandler, IAsyncDisposable
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
+        if (SignIn is not null && request.RequestUri!.AbsolutePath.EndsWith("/.well-known/openid-configuration", StringComparison.Ordinal))
+        {
+            SignInReads.Add(request.RequestUri.AbsoluteUri);
+            if (SignInDetails?.Invoke(request.RequestUri.AbsolutePath) is { } details)
+            {
+                return details;
+            }
+
+            using var signIn = new HttpMessageInvoker(SignIn, disposeHandler: false);
+            return await signIn.SendAsync(request, cancellationToken);
+        }
+
         if (request.RequestUri!.AbsolutePath != ShipExchange.Path)
         {
             return await _app.SendAsync(request, cancellationToken);

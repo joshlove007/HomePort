@@ -125,7 +125,8 @@ internal static class ShipSignIn
                                         trimmed.StartsWith("SHIP ", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>Why SHIP at <paramref name="origin"/> can't be used for sign-in yet, or null when it can.</summary>
-    public static async Task<string?> CheckAsync(OidcHttp oidc, string origin, CancellationToken cancellationToken)
+    public static async Task<string?> CheckAsync(
+        OidcHttp oidc, string origin, CancellationToken cancellationToken, Func<string, CancellationToken, Task<OidcDiscovery?>>? read = null)
     {
         if (!OidcHttp.IsSecureUrl(origin))
         {
@@ -135,7 +136,7 @@ internal static class ShipSignIn
         OidcDiscovery discovery;
         try
         {
-            discovery = await oidc.GetDiscoveryAsync(DiscoveryUrl(origin), fresh: true, cancellationToken);
+            discovery = await oidc.GetDiscoveryAsync(DiscoveryUrl(origin), fresh: true, cancellationToken, read: read);
         }
         catch (HttpRequestException exception) when (exception.StatusCode == HttpStatusCode.NotFound)
         {

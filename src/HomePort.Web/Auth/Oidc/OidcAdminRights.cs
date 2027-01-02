@@ -360,10 +360,10 @@ internal static class OidcAdminRights
         var saved = FormSnapshot.Copy(form);
         // As the save does: User attributes is a page of its own.
         (saved.Attributes, saved.PinnedKeys) = (stored.Attributes, OidcKeyPins.Normalize(form.PinnedKeys));
+        var hold = HoldAfter(preset, stored, form, shared, _ => true);
+        saved.HeldGroups = stored.HeldGroups is null ? null : [.. hold.Groups];
+        saved.HeldFor = hold.For;
         saved.SecretConnected = stored.SecretConnected;
-        var letsGo = LetGo(preset, stored, form).Count > 0;
-        saved.HeldGroups = letsGo ? [] : stored.HeldGroups is { } held ? [.. held, .. HeldToo(stored, shared, form, shared)] : null;
-        saved.HeldFor = letsGo ? null : stored.HeldFor;
         ForgetTrust(preset, stored, saved, default, loaded);
         return saved;
     }
@@ -377,19 +377,35 @@ internal static class OidcAdminRights
         stored is { HeldGroups: { Count: > 0 } held, HeldFor: { } from } && from != AddressText(preset, next) ? held : [];
 
     /// <summary>
+    /// What's held back once <paramref name="form"/> is saved over <paramref name="stored"/>: the one place the pages, the API and
+    /// the writes have it from, so the question is always about what the save does. At another address the hold is over for the
+    /// mappings the Admin said yes to, and for names nobody maps any more: a question can't name those, and nothing lists them.
+    /// </summary>
+    /// <param name="named">Whether the question named this mapping; before the question, whether it will.</param>
+    public static HoldChange HoldAfter(OidcPreset preset, OidcProviderSettings stored, OidcProviderSettings form, OidcSettings shared, Func<string, bool> named)
+    {
+        var (held, over) = (stored.HeldGroups ?? [], LetGo(preset, stored, form));
+        var mapped = form.MappingTable(shared);
+        var letGo = over.Where(g => mapped.ContainsKey(g.Trim()) && named(g)).ToList();
+        var left = over.Count == 0 ? held : [.. held.Where(g => mapped.ContainsKey(g.Trim()) && !named(g))];
+        var too = HeldToo(stored, left, shared, form, shared);
+        return new([.. left.Concat(too).Distinct(StringComparer.OrdinalIgnoreCase)], left.Count == 0 ? null : stored.HeldFor, letGo, too);
+    }
+
+    /// <summary>
     /// The mappings in <paramref name="next"/> that wait as well, because they're new or give another group than before and find
     /// people that one which waits would find ("/Crew" besides "Crew"): another spelling isn't a way around the wait.
     /// </summary>
-    public static IReadOnlyList<string> HeldToo(OidcProviderSettings stored, OidcSettings sharedBefore, OidcProviderSettings next, OidcSettings sharedAfter)
+    private static IReadOnlyList<string> HeldToo(OidcProviderSettings stored, IReadOnlyCollection<string>? held, OidcSettings sharedBefore, OidcProviderSettings next, OidcSettings sharedAfter)
     {
-        if (stored.HeldGroups is not { Count: > 0 } held)
+        if (held is not { Count: > 0 })
         {
             return [];
         }
 
         var before = stored.MappingTable(sharedBefore);
         return [.. next.MappingTable(sharedAfter)
-            .Where(row => !(before.TryGetValue(row.Key, out var group) && group == row.Value) && !stored.Holds(row.Key) && held.Exists(name => GroupMapper.CanMatchTheSame(name, row.Key)))
+            .Where(row => !(before.TryGetValue(row.Key, out var group) && group == row.Value) && !held.Contains(row.Key, StringComparer.OrdinalIgnoreCase) && held.Any(name => GroupMapper.CanMatchTheSame(name, row.Key)))
             .Select(row => row.Key)];
     }
 
@@ -401,7 +417,7 @@ internal static class OidcAdminRights
     {
         foreach (var (id, stored) in before.Providers)
         {
-            if (HeldToo(stored, before.Global, after.GetProvider(id), after.Global) is { Count: > 0 } more)
+            if (HeldToo(stored, stored.HeldGroups, before.Global, after.GetProvider(id), after.Global) is { Count: > 0 } more)
             {
                 var provider = FormSnapshot.Copy(after.GetProvider(id));
                 provider.HeldGroups = [.. stored.HeldGroups!, .. more];
@@ -552,3 +568,10 @@ internal static class OidcAdminRights
     private static string Join(List<string> items, string last) =>
         items.Count == 1 ? items[0] : $"{string.Join(", ", items.Take(items.Count - 1))} {last} {items[^1]}";
 }
+
+/// <summary>What a save leaves held back (<see cref="OidcAdminRights.HoldAfter"/>).</summary>
+/// <param name="Groups">All of it.</param>
+/// <param name="For">The address it's held for.</param>
+/// <param name="LetGo">The mappings that count from now on.</param>
+/// <param name="Too">Those that wait from now on, as another way to write one that does.</param>
+internal sealed record HoldChange(IReadOnlyList<string> Groups, string? For, IReadOnlyList<string> LetGo, IReadOnlyList<string> Too);

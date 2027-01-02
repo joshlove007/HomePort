@@ -36,7 +36,7 @@ internal readonly record struct MappedLevel(int? Group, int? WithHeld = null)
     /// count for it. One that waited when it began goes on waiting for it.
     /// </summary>
     public MappedLevel Holding(Func<string, bool> holds) =>
-        Matches is null || Mode is null ? this : Of([.. Matches.Select(m => m with { Held = m.Held || holds(m.Key) })], Mode);
+        Matches is null || Mode is null ? this : Of([.. Matches.Select(m => m with { Held = m.Held || m.Keys.Any(holds) })], Mode);
 
     /// <summary>
     /// The group for an account that's in <paramref name="current"/> now, or null to leave it there. A waiting mapping changes
@@ -54,5 +54,8 @@ internal readonly record struct MappedLevel(int? Group, int? WithHeld = null)
     }
 }
 
-/// <summary>A mapping one of somebody's groups matches: its key, the group it gives, and whether it waited for an Admin.</summary>
-internal sealed record MappedMatch(string Key, int Group, bool Held);
+/// <summary>One of somebody's groups that a mapping finds.</summary>
+/// <param name="Keys">Every mapping that finds it, the one that counts first (<see cref="GroupMapper.Keys"/>).</param>
+/// <param name="Group">What that one gives.</param>
+/// <param name="Held">One of them waited for an Admin.</param>
+internal sealed record MappedMatch(IReadOnlyList<string> Keys, int Group, bool Held);

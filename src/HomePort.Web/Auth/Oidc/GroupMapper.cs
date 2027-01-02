@@ -37,18 +37,13 @@ internal static class GroupMapper
     }
 
     /// <summary>The mapping that counts for one group value, or null.</summary>
-    internal static (string Key, int Id)? Find(Dictionary<string, int> table, string group)
-    {
-        foreach (var variant in Variants(group))
-        {
-            if (table.TryGetValue(variant, out var id))
-            {
-                return (variant, id);
-            }
-        }
+    internal static (string Key, int Id)? Find(Dictionary<string, int> table, string group) => Keys(table, group) is [var key, ..] ? (key, table[key]) : null;
 
-        return null;
-    }
+    /// <summary>
+    /// Every mapping that finds this group value, the one that counts first. "Crew@example.test/Owners" is found by "Owners" and by
+    /// "Crew": when one of them waits for an Admin, sign-in lets the value wait, whichever is first (<see cref="MappedMatch"/>).
+    /// </summary>
+    internal static List<string> Keys(Dictionary<string, int> table, string group) => [.. Variants(group).Where(table.ContainsKey)];
 
     /// <summary>Which of somebody's mapped groups counts, in the order the provider lists them; null is one no mapping matches.</summary>
     internal static int? Pick(IEnumerable<int?> mapped, string mode)
@@ -74,7 +69,11 @@ internal static class GroupMapper
         return bases.Concat(afterDomain).Concat(beforeAt).Select(v => v.Trim()).Where(v => v.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase);
     }
 
-    /// <summary>Whether some group a provider may send is found by both mappings, as <see cref="Find"/> looks it up.</summary>
+    /// <summary>
+    /// Whether both can be ways to write the same group: one is a form of the other, or of the other with a path, a <c>DOMAIN\</c> or
+    /// an <c>@</c> and what follows. It doesn't say that no value is found by both when it's false: any two names have one that is
+    /// ("Crew@example.test/Owners"). "Owners" is another name than "Crew" all the same, and the question before its save names it.
+    /// </summary>
     internal static bool CanMatchTheSame(string a, string b)
     {
         // Either name itself, or one that both are a shorter form of: a DOMAIN\ or path before the one, an @ and more after the other.

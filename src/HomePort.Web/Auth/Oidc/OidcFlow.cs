@@ -661,8 +661,9 @@ internal static partial class OidcFlow
         var settings = config.Global;
         var table = provider.MappingTable(settings);
         // A group is looked up among all mappings first: a held one never falls through to a shorter form of its name.
-        var matches = groups.Select(group => GroupMapper.Find(table, group)).OfType<(string Key, int Id)>()
-            .Select(match => new MappedMatch(match.Key, match.Id, provider.Holds(match.Key))).ToList();
+        // One that a held mapping finds too waits with it, whichever counts first.
+        var matches = groups.Select(group => GroupMapper.Keys(table, group)).Where(keys => keys.Count > 0)
+            .Select(keys => new MappedMatch(keys, table[keys[0]], keys.Exists(provider.Holds))).ToList();
         var mapped = MappedLevel.Of(matches, settings.GroupMappingMode);
         return new Redeemed(discovery, tokens, idClaims, claims, identity, mapped);
     }
