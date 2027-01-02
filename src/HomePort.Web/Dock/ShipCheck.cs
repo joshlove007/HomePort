@@ -28,6 +28,14 @@ internal sealed class ShipCheck(Func<bool, Task<bool>> read, Func<string?> probl
     /// <summary>Why the list may be out of date, or null.</summary>
     public string? Problem { get; private set; }
 
+    /// <summary>
+    /// Somebody asked to see all of <see cref="Problem"/>. Another problem starts short again, so it doesn't move the list;
+    /// the same one again stays as it is, since they may be reading it.
+    /// </summary>
+    public bool IsWhole { get; private set; }
+
+    public void ToggleWhole() => IsWhole = !IsWhole;
+
     public async Task CameBackAsync()
     {
         if (_running)
@@ -130,6 +138,7 @@ internal sealed class ShipCheck(Func<bool, Task<bool>> read, Func<string?> probl
         closed.ThrowIfCancellationRequested();
         if ((IsSlow, Problem) != (slow, why))
         {
+            IsWhole = IsWhole && why == Problem;
             (IsSlow, Problem) = (slow, why);
             changed();
         }

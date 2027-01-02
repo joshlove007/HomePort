@@ -213,8 +213,17 @@ else
     /// <summary>The data as JSON text, secrets masked and cut for display.</summary>
     internal static string Data(byte[] body)
     {
-        var data = System.Text.Json.Nodes.JsonNode.Parse(body)!["data"];
-        var text = Masked(data)?.ToJsonString(ShownJson) ?? "null";
+        var root = System.Text.Json.Nodes.JsonNode.Parse(body)!;
+        var data = root["data"];
+        // The one name in a type HomePort knows (§8.3). In other types it can't tell which strings are names. An entry from
+        // before HomePort knew the type may hold anything there.
+        if (root["type"]?.GetValue<string>() == LogbookEvent.WeakenedType && data?["by"] is System.Text.Json.Nodes.JsonValue by &&
+            by.GetValueKind() == JsonValueKind.String && !LogbookText.IsPlain(by.GetValue<string>()))
+        {
+            data["by"] = LogbookText.Unusual;
+        }
+
+        var text = LogbookText.EscapeFormat(Masked(data)?.ToJsonString(ShownJson) ?? "null");
         return text.Length > ShownData ? text[..ShownData] + "\n…" : text;
     }
 

@@ -9,7 +9,7 @@
 @* A list with people or groups from SHIP: asks SHIP again when somebody comes back to it (ShipCheck), and loads again
    after any read of SHIP. Its line keeps its room when it's empty, so nothing moves or gets covered. Screen readers only
    hear a problem. Put it on the page only for somebody who sees SHIP's people there (ShipAccess). *@
-<div class="@(_whole && Problem is not null ? "hp-ship-checking hp-ship-whole" : "hp-ship-checking")">
+<div class="@(Whole && Problem is not null ? "hp-ship-checking hp-ship-whole" : "hp-ship-checking")">
     @if (_check?.IsSlow == true)
     {
         <MudProgressCircular Size="Size.Small" Indeterminate="true" aria-hidden="true" />
@@ -18,7 +18,7 @@
     <span role="status" class="hp-ship-problem" title="@Problem">@Problem</span>
     @if (Problem is not null)
     {
-        <button type="button" class="hp-ship-more" aria-expanded="@(_whole ? "true" : "false")" @onclick="() => _whole = !_whole">@(_whole ? "Less" : "More")</button>
+        <button type="button" class="hp-ship-more" aria-expanded="@(Whole ? "true" : "false")" @onclick="() => _check?.ToggleWhole()">@(Whole ? "Less" : "More")</button>
     }
 </div>
 
@@ -58,7 +58,7 @@
     private (string?, int?) _told;
     private Place? _place;
     private ShipCheck? _check;
-    private bool _whole;
+    private bool Whole => _check?.IsWhole == true;
 
     private string? Problem => _check is { IsSlow: false, Problem: { } problem } ? $"Couldn't check with SHIP: {problem}" : null;
 

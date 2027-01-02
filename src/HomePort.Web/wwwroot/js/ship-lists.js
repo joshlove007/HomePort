@@ -16,7 +16,8 @@ const read = name => {
 
 const rowOf = person => document.querySelector(`[data-hp-ship-row="${CSS.escape(person)}"]`)?.closest('tr, li');
 
-const focusIn = row => row.querySelector('a[data-hp-ship], button')?.focus({ preventScroll: true });
+// Its Edit or menu. The name comes first in a row of Admin > Users, and opens the person again.
+const focusIn = row => row.querySelector('a[data-hp-ship], button:not(.hp-access-open)')?.focus({ preventScroll: true });
 
 // A dialog leaves the page a moment after it says it's closed, and takes the focus with it.
 const CLOSING_MS = 2000;
@@ -99,7 +100,8 @@ export function start(name, page) {
         focusIn(row);
       }
     },
-    // After SHIP's card closes: back to the row it was about, unless somebody is typing somewhere already.
+    // After SHIP's card closes: back to the row it was about, unless the browser did that already (to what opened it) or
+    // somebody is typing somewhere.
     focus: person => {
       const until = Date.now() + CLOSING_MS;
       const look = () => {
@@ -110,7 +112,9 @@ export function start(name, page) {
         const row = rowOf(person);
         if (row && !document.activeElement?.matches('input, textarea, select')) {
           row.scrollIntoView({ block: 'nearest' });
-          focusIn(row);
+          if (!row.contains(document.activeElement)) {
+            focusIn(row);
+          }
         }
       };
       look();

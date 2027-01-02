@@ -272,6 +272,25 @@ public sealed class ShipDockedTests : IAsyncLifetime
         }
     }
 
+    /// <summary>The keyboard's way into a row: a button whose click the row hears.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Each_name_is_a_button_that_says_whether_a_window_opens(bool following)
+    {
+        await FollowAsync();
+        await DockAsync(AllPages);
+        using var client = await SignInAsync(["admin"], GroupLevels.CoAdmin);
+        await _test.AddUserAsync("boss", GroupLevels.Admin);
+        await SetAsync(following);
+
+        var users = await GetAsync(client, "/admin/users");
+
+        Assert.Contains("<button type=\"button\" class=\"hp-access-open\" aria-haspopup=\"dialog\">robin</button>", users, StringComparison.Ordinal);
+        // An Admin's row only leads to their sessions for a Co-Admin.
+        Assert.Contains("<button type=\"button\" class=\"hp-access-open\">boss</button>", users, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task A_click_on_somebody_opens_the_window_about_them()
     {

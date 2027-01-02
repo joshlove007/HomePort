@@ -86,7 +86,8 @@
                 @Picture(context.User)
                 <div class="hp-access-person-text">
                     <div class="hp-access-person-name">
-                        <span>@context.User.NameToShow</span>
+                        @* No handler of its own: its click reaches the row, which opens the person. *@
+                        <button type="button" class="hp-access-open" aria-haspopup="@(OpensWindow(context) ? "dialog" : null)">@context.User.NameToShow</button>
                         @if (context.Facts.IsSelf)
                         {
                             <span class="hp-access-pill">You</span>
@@ -677,10 +678,14 @@
     // A row opens its person: the edit dialog, or their sessions when the caller may only look.
     private protected Task OpenAsync(TableRowClickEventArgs<UserRow> click) => click.Item is { } row ? OpenAsync(row) : Task.CompletedTask;
 
+    private bool HasShipCard(UserRow row) => EditInShip(row) is not null && _ship?.UserCard is not null;
+
+    private bool OpensWindow(UserRow row) => HasShipCard(row) || row.Facts.CanManage;
+
     // Both windows check first that the caller's level is still the one this page was opened with.
     private async Task OpenAsync(UserRow row)
     {
-        if (EditInShip(row) is not null && _ship?.UserCard is not null)
+        if (HasShipCard(row))
         {
             await OpenShipAsync(row);
         }
