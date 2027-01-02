@@ -30,10 +30,12 @@ internal sealed class ShipTies
             .ToLookup(t => t.Person, t => t.UserId);
     }
 
-    public static async Task<ShipTies> LoadAsync(HomePortDb db, CancellationToken cancellationToken)
+    /// <param name="now">When it was read just before.</param>
+    public static async Task<ShipTies> LoadAsync(HomePortDb db, CancellationToken cancellationToken, ShipNow? now = null)
     {
-        var issuer = await ShipMode.AddressAsync(db, cancellationToken);
-        var providers = (await ShipMode.ProviderIdsAsync(db, cancellationToken)).Append(OidcPresets.Ship).Distinct().ToList();
+        now ??= await ShipMode.NowAsync(db, cancellationToken);
+        var issuer = now.Address;
+        var providers = now.Providers.Append(OidcPresets.Ship).Distinct().ToList();
         var links = (await db.ExternalLogins.AsNoTracking().Where(l => l.Issuer == issuer || providers.Contains(l.Provider)).ToListAsync(cancellationToken)).ToLookup(l => l.UserId);
         var followed = await db.ShipAccounts.AsNoTracking().Where(a => a.ShipId != null).ToDictionaryAsync(a => a.UserId, a => a.ShipId, cancellationToken);
         var people = await db.ShipPeople.AsNoTracking().Select(p => new { p.Id, p.Enabled, p.RemovedReason }).ToListAsync(cancellationToken);

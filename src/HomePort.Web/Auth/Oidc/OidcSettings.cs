@@ -363,16 +363,13 @@ internal sealed class OidcSignInPageSettings : ReadableWhenDamaged
 /// <summary>The global OIDC settings and every known provider's, read together.</summary>
 internal sealed record OidcConfig(OidcSettings Global, IReadOnlyDictionary<string, OidcProviderSettings> Providers)
 {
+    private static readonly string[] Sections = [OidcSettings.Section, .. OidcPresets.All.Select(preset => OidcProviderSettings.SectionFor(preset.Id))];
+
     public static async Task<OidcConfig> LoadAsync(SettingsStore store, CancellationToken cancellationToken)
     {
-        var global = await store.GetAsync<OidcSettings>(OidcSettings.Section, cancellationToken);
-        var providers = new Dictionary<string, OidcProviderSettings>();
-        foreach (var preset in OidcPresets.All)
-        {
-            providers[preset.Id] = await store.GetAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(preset.Id), cancellationToken);
-        }
-
-        return new OidcConfig(global, providers);
+        var read = await store.ReadTogetherAsync(Sections, cancellationToken);
+        return new OidcConfig(read.Get<OidcSettings>(OidcSettings.Section),
+            OidcPresets.All.ToDictionary(preset => preset.Id, preset => read.Get<OidcProviderSettings>(OidcProviderSettings.SectionFor(preset.Id))));
     }
 
     /// <summary>The same with one provider's settings replaced.</summary>

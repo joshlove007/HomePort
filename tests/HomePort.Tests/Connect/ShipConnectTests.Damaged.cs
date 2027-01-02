@@ -77,6 +77,7 @@ public sealed partial class ShipConnectTests
         Assert.Equal(problem is null ? 1 : 0, _ship.Exchanges.Count);
         Assert.Equal(problem is null, attempt[ConnectPart.Docking].State == ConnectState.Done);
         Assert.Equal(problem is null, attempt[ConnectPart.SignIn].State == ConnectState.Done);
+        Assert.Equal(problem is null, attempt[ConnectPart.People].State == ConnectState.Done);
         if (problem is not null)
         {
             Assert.Equal(problem, attempt[ConnectPart.Docking].Message);

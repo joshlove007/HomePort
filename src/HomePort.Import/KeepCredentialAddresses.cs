@@ -21,6 +21,13 @@ public delegate IReadOnlyList<KeptAddress> KeepCredentialAddresses(string sectio
 public delegate string? ForgetProviderTrust(string section, JsonObject saved, JsonObject merged, DateTime now);
 
 /// <summary>
+/// Called in the import's transaction before any setting changes. What it returns is called once they're all written: it holds back
+/// every group mapping that has to wait for an Admin, as a save in HomePort does, and returns the notes for the report.
+/// HomePort.Web knows which ones those are. An <see cref="ImportException"/> when it can't tell.
+/// </summary>
+public delegate Task<Func<CancellationToken, Task<IReadOnlyList<string>>>> HoldBackMappings(ImportOptions options, CancellationToken cancellationToken);
+
+/// <summary>
 /// One saved address the import kept: the note for the report, and every secret sent to that address. The import
 /// neither replaces nor removes those secrets, since Organizr's credentials belong to Organizr's address.
 /// </summary>

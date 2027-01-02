@@ -1,9 +1,12 @@
+using System.Text.Json;
 using HomePort.Data;
+using HomePort.Integrations.Ship;
 using HomePort.Web.Admin;
 using HomePort.Web.Auth.ShipDirectory;
 using HomePort.Web.Components.Admin;
 using HomePort.Web.Dock;
 using HomePort.Web.Homepage;
+using HomePort.Web.Homepage.Widgets.Ship;
 using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Auth.Oidc;
@@ -98,10 +101,44 @@ internal static class HeldMappings
     private static async Task<IReadOnlyList<HeldMapping>> ResolveAllAsync(
         IServiceScopeFactory scopes, CurrentUser caller, IEnumerable<HeldMapping> mappings, string? address, ShipClaimValues values, CancellationToken cancellationToken)
     {
-        var (snapshot, issuer, problem, _) = await ShipDirectoryAdmin.ReadShipAsync(scopes, caller, cancellationToken, address);
+        ShipSnapshot? snapshot = null;
+        string? issuer = null, problem;
+        try
+        {
+            (snapshot, issuer, problem, _) = await ShipDirectoryAdmin.ReadShipAsync(scopes, caller, cancellationToken, address);
+        }
+        catch (JsonException)
+        {
+            problem = await UnreadableAsync(scopes, cancellationToken);
+        }
+
         return [.. mappings.Select(h => h.Unknown is not null ? h : snapshot is not null && issuer == address
             ? Resolve(snapshot, h, values)
             : h with { Unknown = problem ?? "HomePort doesn't read this SHIP's people, so it can't say who is in the group. Connect SHIP again with “People and groups”." })];
+    }
+
+    // What says where SHIP is can't be read, so there's nobody to ask about the people.
+    private static async Task<string> UnreadableAsync(IServiceScopeFactory scopes, CancellationToken cancellationToken)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var store = scope.ServiceProvider.GetRequiredService<SettingsStore>();
+        var what = await ReadsAsync(() => store.GetAsync<ShipSettings>(ShipSettings.Section, cancellationToken)) is false ? "the settings of SHIP's homepage card"
+            : await ReadsAsync(() => ShipAdmin.DockedUrlAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), store, cancellationToken)) is false ? "which apps are docked"
+            : "the settings that say where SHIP is";
+        return $"HomePort can't read {what} right now, so it can't ask SHIP who is in the group. Restore a backup from before.";
+
+        static async Task<bool> ReadsAsync<T>(Func<Task<T>> read)
+        {
+            try
+            {
+                await read();
+                return true;
+            }
+            catch (JsonException)
+            {
+                return false;
+            }
+        }
     }
 
     /// <summary>

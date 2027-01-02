@@ -1,8 +1,10 @@
 using System.Data;
 using System.Text.Json;
 using HomePort.Data;
+using HomePort.Import;
 using HomePort.Web.Admin;
 using HomePort.Web.Components.Admin;
+using HomePort.Web.Dock;
 using HomePort.Web.Settings;
 using HomePort.Web.Users;
 using Microsoft.EntityFrameworkCore;
@@ -363,9 +365,54 @@ internal static class OidcAdminActions
     {
         if (names.ToList() is { Count: > 0 } held)
         {
-            AdminAudit.Add(call.Db, call.Caller, call.Time, AdminGroupsAction, $"{providerId}: held back, because they match what a held-back group mapping matches: {string.Join(", ", held)}");
+            AdminAudit.Add(call.Db, call.Caller, call.Time, AdminGroupsAction, HeldTooText(providerId, held));
         }
     }
+
+    /// <summary>
+    /// The import's side of it (<see cref="HoldBackMappings"/>): what it changes lets no mapping count that has to wait, whether single
+    /// sign-on is on or off now, and the report says where an Admin allows it.
+    /// </summary>
+    public static async Task<Func<CancellationToken, Task<IReadOnlyList<string>>>> HoldForImportAsync(IServiceProvider services, ImportOptions options, CancellationToken cancellationToken)
+    {
+        var store = services.GetRequiredService<SettingsStore>();
+        var before = await OidcConfig.LoadAsync(store, cancellationToken);
+        return async token =>
+        {
+            var saved = await OidcConfig.LoadAsync(store, token);
+            var notes = new List<string>();
+            foreach (var (id, provider) in OidcAdminRights.Holding(before, saved).Providers.Where(p => p.Value != saved.Providers[p.Key]))
+            {
+                var name = OidcPresets.Find(id)!.NameFor(provider);
+                if (saved.Providers[id].Damaged)
+                {
+                    // A copy no longer says that it only stands in.
+                    throw new ImportException($"HomePort can't read the sign-in settings of {name}, and a group mapping from Organizr may have to wait for an Admin there. Repair them under Admin > Single sign-on > {name}, then import again.");
+                }
+
+                await store.SaveAsync(OidcProviderSettings.SectionFor(id), provider, token);
+                var held = provider.HeldGroups.Except(saved.Providers[id].HeldGroups).ToList();
+                var detail = HeldTooText(id, held);
+                var db = services.GetRequiredService<HomePortDb>();
+                db.AuditLog.Add(new AuditEntry
+                {
+                    Time = Now(services),
+                    UserId = options.ActorUserId,
+                    Username = options.ActorUsername,
+                    Action = AdminGroupsAction,
+                    Detail = detail.Length > 2000 ? detail[..2000] : detail,
+                });
+                await db.SaveChangesAsync(token);
+                notes.Add($"oidc: held back for {name}: {string.Join(", ", held.Select(g => $"\"{DockRules.Text(g, 300) ?? "(a name that can't be shown)"}\""))}. " +
+                    $"It finds the same people as a group mapping that waits for an Admin, so it gives nobody its level until you allow it under Admin > Single sign-on > {name}.");
+            }
+
+            return notes;
+        };
+    }
+
+    private static string HeldTooText(string providerId, IEnumerable<string> held) =>
+        $"{providerId}: held back, because they match what a held-back group mapping matches: {string.Join(", ", held)}";
 
     public const string HeldChanged = "Settings that decide who gets admin rights changed meanwhile, so nothing was saved. Try again to see what this would do now.";
 
