@@ -11,16 +11,39 @@ internal static class DirectoryLinks
     /// DN), moves every directory link to <paramref name="newIssuer"/>: the admin vouches that it's the same directory.
     /// Links under <paramref name="oldIssuer"/> (the directory in use until now) go first; a name already linked in the
     /// new directory keeps that link and the older one stays where it was. Saves; returns how many moved.
-    /// <paramref name="oldIssuer"/> is null when what was stored couldn't be read: nobody can tell then whether the address is
-    /// still the same, so every link goes to the one the Admin saves now.
     /// </summary>
-    public static async Task<int> MoveToIssuerAsync(HomePortDb db, string? oldIssuer, string newIssuer, DateTime now, CancellationToken cancellationToken)
-    {
-        if (oldIssuer == newIssuer)
-        {
-            return 0;
-        }
+    public static async Task<int> MoveToIssuerAsync(HomePortDb db, string oldIssuer, string newIssuer, DateTime now, CancellationToken cancellationToken) =>
+        oldIssuer == newIssuer ? 0 : (await MoveAsync(db, oldIssuer, newIssuer, _ => true, now, cancellationToken)).Moved;
 
+    /// <summary>
+    /// The same after a repair, when what was stored couldn't be read, so nobody vouched for a change of directory. Each link still
+    /// says which directory made it: only those of the same one move (<see cref="IsSameDirectory"/>). Returns how many were left too.
+    /// </summary>
+    public static Task<(int Moved, int Left)> MoveToRepairedAsync(HomePortDb db, string newIssuer, DateTime now, CancellationToken cancellationToken) =>
+        MoveAsync(db, newIssuer, newIssuer, issuer => IsSameDirectory(issuer, newIssuer), now, cancellationToken);
+
+    /// <summary>
+    /// Whether <paramref name="newIssuer"/> is the directory of <paramref name="oldIssuer"/> under another port, with other TLS or with
+    /// fewer of its servers. Another server or base DN may be another directory, where the same names are other people.
+    /// </summary>
+    internal static bool IsSameDirectory(string oldIssuer, string newIssuer)
+    {
+        var (before, after) = (Parts(oldIssuer), Parts(newIssuer));
+        return after.Hosts.Length > 0 && after.Hosts.All(host => before.Hosts.Contains(host, StringComparer.Ordinal)) && before.BaseDn == after.BaseDn;
+
+        // As DirectoryIdentity.Issuer writes it: ldaps://dc1.example.com,dc2.example.com:636/dc=example,dc=com
+        static (string[] Hosts, string BaseDn) Parts(string issuer)
+        {
+            var address = issuer[(issuer.IndexOf("://", StringComparison.Ordinal) is var scheme and >= 0 ? scheme + 3 : 0)..];
+            var slash = address.IndexOf('/', StringComparison.Ordinal);
+            var port = slash < 0 ? -1 : address.LastIndexOf(':', slash);
+            return port < 0 ? ([], string.Empty) : (address[..port].Split(',', StringSplitOptions.RemoveEmptyEntries), address[(slash + 1)..]);
+        }
+    }
+
+    private static async Task<(int Moved, int Left)> MoveAsync(
+        HomePortDb db, string oldIssuer, string newIssuer, Func<string, bool> moves, DateTime now, CancellationToken cancellationToken)
+    {
         var taken = (await db.ExternalLogins
                 .Where(l => l.Provider == DirectoryIdentity.Provider && l.Issuer == newIssuer)
                 .Select(l => l.Subject)
@@ -31,7 +54,7 @@ internal static class DirectoryLinks
             .ToListAsync(cancellationToken);
 
         var moved = 0;
-        foreach (var link in moving.OrderBy(l => l.Issuer == oldIssuer ? 0 : 1).ThenByDescending(l => l.Linked))
+        foreach (var link in moving.Where(l => moves(l.Issuer)).OrderBy(l => l.Issuer == oldIssuer ? 0 : 1).ThenByDescending(l => l.Linked))
         {
             if (taken.Add(link.Subject))
             {
@@ -42,7 +65,7 @@ internal static class DirectoryLinks
         }
 
         await db.SaveChangesAsync(cancellationToken);
-        return moved;
+        return (moved, moving.Count(l => !taken.Contains(l.Subject)));
     }
 
     /// <summary>

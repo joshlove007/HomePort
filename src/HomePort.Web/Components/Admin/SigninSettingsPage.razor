@@ -175,7 +175,19 @@
                     }
                     @* The directory's fields only matter while it's on, so they fold away until then (what's saved stays saved). *@
                     <MudCollapse Expanded="_ldap.Enabled">
-                    @if (_hasDirectoryLinks && _savedIssuer is not null && IssuerOf(_hosts, _ldap) != _savedIssuer)
+                    @if (_storedLdap is { Damaged: true })
+                    {
+                        @* Nobody can tell what the address was, but the accounts' links do. *@
+                        if (!string.IsNullOrWhiteSpace(_hosts) && _linkedTo.Find(issuer => !DirectoryLinks.IsSameDirectory(issuer, IssuerOf(_hosts, _ldap))) is { } other)
+                        {
+                            <MudAlert Severity="Severity.Warning" Class="my-3" id="hp-signin-other-directory">
+                                Accounts are linked to the directory at <code>@other</code>. With other servers or another base
+                                DN they stay linked to that one, and its Admins and Co-Admins can't sign in with this one. If
+                                the directory has moved, save it with the address it had first, and change it after that.
+                            </MudAlert>
+                        }
+                    }
+                    else if (_hasDirectoryLinks && _savedIssuer is not null && IssuerOf(_hosts, _ldap) != _savedIssuer)
                     {
                         <MudAlert Severity="Severity.Warning" Class="my-3">
                             You changed the servers or base DN. When you save, every account linked to the directory (admins
@@ -339,6 +351,8 @@
     private string? _savedIssuer;
     // Accounts a change of servers or base DN would move; none in a first setup.
     private bool _hasDirectoryLinks;
+    // The addresses the accounts are linked to, the newest first.
+    private List<string> _linkedTo = [];
     private CurrentUser _caller = CurrentUser.Guest;
     private string? _suggestedCookieDomain;
 
@@ -416,7 +430,9 @@
         _returnHosts = string.Join(", ", _signin.ReturnHosts);
         _hosts = string.Join(", ", _ldap.Hosts);
         _savedIssuer = PasswordSignIn.DirectoryIssuer(_ldap);
-        _hasDirectoryLinks = await Db.ExternalLogins.AnyAsync(l => l.Provider == DirectoryIdentity.Provider);
+        _linkedTo = await Db.ExternalLogins.Where(l => l.Provider == DirectoryIdentity.Provider)
+            .GroupBy(l => l.Issuer).OrderByDescending(same => same.Max(l => l.Linked)).Select(same => same.Key).ToListAsync();
+        _hasDirectoryLinks = _linkedTo.Count > 0;
         // Saving turns a mode HomePort doesn't know into the one it stood for.
         _ldap.Mode = _ldap.ModeInUse;
         _damaged = _signin.Damaged || _ldap.Damaged;

@@ -617,6 +617,86 @@ public sealed class RepairSettingsTests : IDisposable
         }
     }
 
+    /// <summary>
+    /// The same names may be other people in another directory. So a repair moves no account there, and an ordinary change, which says
+    /// what it does, comes after it.
+    /// </summary>
+    [Theory]
+    [InlineData("useSsl", "other.example.com", "DC=example,DC=com")]
+    [InlineData("hosts", "other.example.com", "DC=example,DC=com")]
+    [InlineData("hosts", "dc.example.com, other.example.com", "DC=example,DC=com")]
+    [InlineData("baseDn", "dc.example.com", "DC=other,DC=test")]
+    public async Task A_repair_hands_no_account_to_another_directory(string lost, string hosts, string baseDn)
+    {
+        _fixture.Ldap.Accounts["ada"] = "Dir-pass-1";
+        _fixture.Ldap.People["ada"] = new LdapPerson("ada@example.com", "Ada", null);
+        var whole = new LdapSettings { Enabled = true, Mode = LdapSettings.External, Hosts = ["ldaps://dc.example.com"], UseSsl = true, BaseDn = "DC=example,DC=com" };
+        await _fixture.SaveAsync(LdapSettings.Section, whole);
+        await StoreAsync(StepUpSettings.Section, """{"required":false,"ask":true}""");
+        Assert.True(await SignedInAsync());
+        await _fixture.Factory.UpdateAsync(db => db.Users.Where(u => u.Username == "ada").ExecuteUpdateAsync(u => u.SetProperty(x => x.GroupId, GroupLevels.Admin), Ct));
+        var ada = await _fixture.WithScopeAsync(services => services.GetRequiredService<HomePortDb>().Users.AsNoTracking().SingleAsync(u => u.Username == "ada", Ct));
+        var caller = await SessionAsync(ada);
+        var damaged = JsonSerializer.SerializeToNode(whole, JsonSerializerOptions.Web)!;
+        damaged[lost] = new JsonArray(new JsonArray());
+        await StoreAsync(LdapSettings.Section, damaged.ToJsonString());
+
+        // Nobody else could sign in, so it isn't saved at all.
+        Assert.Equal(SigninSettingsAdmin.AnotherDirectory, (await RepairAsync(hosts, baseDn))?.Message);
+        Assert.True((await ReadAsync<LdapSettings>(LdapSettings.Section)).Damaged);
+
+        var local = await _fixture.AddUserAsync("emergency", "Correct-horse-1", GroupLevels.Admin, change: u => (u.IsLocalAccount, u.DirectorySignInDisabled) = (true, true));
+        await _fixture.WithScopeAsync(async services =>
+        {
+            await services.GetRequiredService<SecretStore>().SetAsync(PasswordSignIn.TotpSecretName(local.Id), Secret, Ct);
+            return true;
+        });
+        Assert.Null(await RepairAsync(hosts, baseDn));
+        Assert.False((await ReadAsync<LdapSettings>(LdapSettings.Section)).Damaged);
+        Assert.False(await SignedInAsync());
+        Assert.Equal(PasswordSignIn.DirectoryIssuer(whole), await IssuerAsync());
+
+        // With the address it had it's the same one again, and an ordinary change moves them.
+        await StoreAsync(LdapSettings.Section, damaged.ToJsonString());
+        Assert.Null(await RepairAsync("ldaps://dc.example.com:3269", "DC=example,DC=com"));
+        Assert.True(await SignedInAsync());
+        Assert.Null(await RepairAsync(hosts, baseDn));
+        Assert.True(await SignedInAsync());
+        Assert.Equal(PasswordSignIn.DirectoryIssuer(await ReadAsync<LdapSettings>(LdapSettings.Section)), await IssuerAsync());
+
+        Task<string> IssuerAsync() => _fixture.WithScopeAsync(services => services.GetRequiredService<HomePortDb>().ExternalLogins.Where(l => l.UserId == ada.Id).Select(l => l.Issuer).SingleAsync(Ct));
+
+        async Task<AdminError?> RepairAsync(string servers, string dn)
+        {
+            var (signin, ldap) = (FormSnapshot.Copy(await ToRepairAsync<SigninSettings>(SigninSettings.Section)), FormSnapshot.Copy(await ToRepairAsync<LdapSettings>(LdapSettings.Section)));
+            (ldap.Hosts, ldap.BaseDn) = ([.. servers.Split(", ")], dn);
+            return await AdminPage.RunAsCallerAsync(Scopes, caller, TimeProvider.System, (services, current) =>
+            {
+                Confirmed.WithPassword(services, caller.SessionId!, ada.SecurityStamp);
+                return SigninSettingsAdmin.SaveAsync(AdminCall.ForPage(services, current), signin, ldap, SecretStore.Masked, null, "again", _ => { }, Ct);
+            });
+        }
+
+        async Task<bool> SignedInAsync()
+        {
+            using var client = _fixture.Factory.AnonymousClient();
+            using var response = await SigninFixture.PostSignInPageAsync(client, SigninFixture.NewIp(), "", "signin", ("Username", "ada"), ("Password", "Dir-pass-1"));
+            return SigninFixture.FindCookie(response, AuthSetup.CookieName) is not null;
+        }
+    }
+
+    [Theory]
+    [InlineData("ldap://dc.example.com:389/dc=example,dc=com", "ldaps://dc.example.com:636/dc=example,dc=com", true)]
+    [InlineData("ldaps://dc1.example.com,dc2.example.com:636/dc=x", "ldaps://dc2.example.com:636/dc=x", true)]
+    [InlineData("ldaps://dc1.example.com:636/dc=x", "ldaps://dc1.example.com,dc2.example.com:636/dc=x", false)]
+    [InlineData("ldaps://[2001:db8::1]:636/dc=x", "ldap://[2001:db8::1]:389/dc=x", true)]
+    [InlineData("ldaps://[2001:db8::1]:636/dc=x", "ldaps://[2001:db8::2]:636/dc=x", false)]
+    [InlineData("ldaps://dc.example.com:636/dc=a", "ldaps://dc.example.com:636/dc=b", false)]
+    [InlineData("ldap://:389/", "ldap://:389/", false)]
+    [InlineData("", "ldaps://dc.example.com:636/", false)]
+    public void Only_a_port_or_tls_makes_it_the_same_directory(string before, string after, bool same) =>
+        Assert.Equal(same, DirectoryLinks.IsSameDirectory(before, after));
+
     /// <summary>The email password and a client secret are typed again after a repair, when nobody can tell where they went.</summary>
     [Fact]
     public async Task A_stored_password_or_client_secret_isnt_sent_by_guesswork()
