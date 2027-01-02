@@ -232,7 +232,8 @@ nothing else. Existing examples: `Hosting/HostingSetup.cs`, `Auth/AuthSetup.cs`,
   are told to change it in the directory; accounts without a HomePort password (single sign-on) are told how they sign
   in. Both see the sign-in page's "forgot password" link when one is set. A wrong current password counts towards the
   sign-in lockout (`SignInThrottle`, same account and address keys). A change ends every other session and keeps the
-  current one, and is audited as `user.password_change` (`user.password_change.failed` for a wrong current password).
+  current one, and is audited as `user.password_change`, or `user.local-account-password` for the Local account, which
+  also sends a security alert (`user.password_change.failed` for a wrong current password).
 
 ### Group labels
 
@@ -875,7 +876,9 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   300ms (logo, "Opening <app>…", a 2px bar), `loaded`, or `failed` with `data-reason`. `js/portal-start.js` runs before
   the markup so an app that loads before `portal.js` still counts. The failure panel offers Open in a new window, Edit
   tab (Co-Admin and up) and, when the app isn't answering (`down`, `local`), Try again and Show the page anyway; an app
-  known not to show here (`blocked`, `insecure`) gets no Try again, since that can't change. A
+  that refuses to be shown (`blocked`) gets Try again too, which for a Co-Admin has HomePort check the app first. That check
+  can be wrong, so their card also has Show the page anyway: it loads the app this once, with the "Not loading?" bar, and
+  keeps the mark. An `insecure` one gets neither, since that can't change. A
   browser can't see into another site's frame (an app refusing to be framed, and Chromium's own error page for an app
   that is down, fire `load` like any other), so the detectable reasons are: `down` (the server says the app isn't
   answering, below), `insecure` (http:// app in an https:// portal, except loopback hosts browsers trust:

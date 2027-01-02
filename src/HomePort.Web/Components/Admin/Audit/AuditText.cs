@@ -62,6 +62,7 @@ internal static partial class AuditText
         [Auth.LocalAccount.WrongCodeAction] = "Right Local account password, wrong code",
         [Auth.LocalAccount.DeletedAction] = "Deleted the Local account",
         [Auth.LocalAccount.RenewedAction] = "Set up the Local account again",
+        [Auth.LocalAccount.PasswordAction] = "Changed the Local account's password",
         ["signin.blocked"] = "Sign-in locked out after failures",
         ["signin.oidc"] = "Signed in with single sign-on",
         ["signin.recovery-code"] = "Signed in with a recovery code",

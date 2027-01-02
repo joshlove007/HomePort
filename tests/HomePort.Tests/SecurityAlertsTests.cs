@@ -224,6 +224,55 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
     }
 
     [Fact]
+    public async Task A_new_password_for_the_local_account_on_its_security_page_raises_an_alert_without_the_password()
+    {
+        const string Old = "Correct-horse-1", New = "Another-horse-2";
+        await UseSettingsAsync(s => s.ProtectionOff = false);
+        var user = await Factory.AddUserAsync("alerts-rescue", GroupLevels.Admin);
+        var other = await Factory.AddUserAsync("alerts-not-rescue", GroupLevels.Admin);
+        await Factory.UpdateAsync(async db =>
+        {
+            foreach (var id in new[] { user.Id, other.Id })
+            {
+                var row = await db.Users.SingleAsync(u => u.Id == id, Ct);
+                row.PasswordHash = HomePort.Web.Users.UserRules.HashPassword(row, Old);
+                row.IsLocalAccount = row.DirectorySignInDisabled = id == user.Id;
+            }
+
+            await db.SaveChangesAsync(Ct);
+        });
+        try
+        {
+            await ScanAsync();
+            await ChangePasswordAsync(other, Old, New);
+            await ChangePasswordAsync(user, "wrong-horse-3", New);
+            Assert.Empty(await ScanAsync());
+
+            await ChangePasswordAsync(user, Old, New);
+            var alert = Assert.Single(await ScanAsync());
+
+            Assert.Equal((SecurityEvent.ProtectionOff, true), (alert.Event, alert.Always));
+            Assert.Equal("The Local account got a new password", alert.Title);
+            Assert.Contains("alerts-rescue", alert.Text, StringComparison.Ordinal);
+            Assert.DoesNotContain(Old, alert.Title + alert.Text, StringComparison.Ordinal);
+            Assert.DoesNotContain(New, alert.Title + alert.Text, StringComparison.Ordinal);
+        }
+        finally
+        {
+            await Factory.UpdateAsync(db => db.Users.Where(u => u.Id == user.Id || u.Id == other.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.IsLocalAccount, false), Ct));
+        }
+    }
+
+    private async Task ChangePasswordAsync(User user, string current, string next)
+    {
+        var page = new Uri("/account/security", UriKind.Relative);
+        using var client = await Factory.SignedInClientAsync(user);
+        using var response = await SigninFixture.PostFormAsync(client, SigninFixture.NewIp(), page, await client.GetStringAsync(page, Ct), "password-change",
+            ("CurrentPassword", current), ("NewPassword", next), ("ConfirmPassword", next));
+        Assert.True(response.StatusCode is HttpStatusCode.OK or HttpStatusCode.Redirect, response.StatusCode.ToString());
+    }
+
+    [Fact]
     public async Task An_admin_signing_in_from_a_new_browser_and_network_raises_one_alert()
     {
         await UseSettingsAsync();

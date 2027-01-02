@@ -274,6 +274,10 @@
     }
     const again = fresh.has(pane);
     fresh.delete(pane);
+    // Someone asked to see it whatever HomePort thinks, and the server can't reach all that a browser can.
+    if (navigations.get(pane)?.anyway) {
+      return Promise.resolve('unknown');
+    }
     return fetch(`/api/tabs/${encodeURIComponent(id)}/reachable${again ? '?fresh=1' : ''}`, {
       credentials: 'same-origin',
       headers: { Accept: 'application/json' },
@@ -298,7 +302,7 @@
   };
   const coverLocal = (pane, frame) => {
     try {
-      return loopback(new URL(frame.dataset.src, location.href).hostname) && !localShown(pane);
+      return loopback(new URL(frame.dataset.src, location.href).hostname) && !localShown(pane) && !navigations.get(pane)?.anyway;
     } catch {
       return false;
     }
@@ -320,6 +324,9 @@
     hints.delete(pane);
     delete pane.dataset.hint;
   };
+  // Try again loads an app that is known to refuse being shown here; the browser then leaves the frame empty, which looks
+  // like any other page from here. So nothing calls it fine while that is still known, and the bar comes at once.
+  const blockedStill = pane => window.HomePortDock?.refusal(pane) === 'blocked';
   // Never after a docked app's hello: that proves it's working (protocol §7.6).
   const offerHint = pane => {
     const navigation = navigations.get(pane);
@@ -331,7 +338,7 @@
       if (navigations.get(pane) === navigation && !navigation.touched && !navigation.hello && pane.dataset.state === 'loaded') {
         pane.dataset.hint = 'unknown';
       }
-    }, Math.max(0, navigation.started + loadTimeout - Date.now())));
+    }, blockedStill(pane) ? 0 : Math.max(0, navigation.started + loadTimeout - Date.now())));
   };
   // A click into an app takes focus away from this page: it's working, so no bar for this load.
   window.addEventListener('blur', () => {
@@ -374,7 +381,7 @@
       navigation.answer = state;
       if (state === 'down' && current()) {
         fail(pane, 'down');
-      } else if (state === 'up' && navigation.loadSeen && current()) {
+      } else if (state === 'up' && navigation.loadSeen && !blockedStill(pane) && current()) {
         clearHint(pane);
       } else {
         showSoFar();
@@ -424,6 +431,30 @@
       navigate(pane, false);
     }
   };
+  // "allowed" (the hint is gone then), "blocked", "unknown", or null without an answer.
+  const checkFraming = pane => fetch('/api/tabs/frame-check', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url: frameOf(pane).dataset.src, tabId: Number(pane.dataset.tabId) }),
+  })
+    .then(response => (response.ok ? response.json() : null))
+    .then(body => {
+      if (body?.verdict === 'allowed' && blockedStill(pane)) {
+        window.HomePortDock.clearRefusal(pane);
+      }
+      return body?.verdict ?? null;
+    })
+    .catch(() => null);
+  // Try again on a blocked app, for co-admins: does it still refuse? Then the card comes back.
+  const checkAgain = pane => {
+    const navigation = navigations.get(pane);
+    navigation.check = checkFraming(pane).then(verdict => {
+      if (verdict === 'blocked' && blockedStill(pane) && navigations.get(pane) === navigation && !navigation.hello) {
+        fail(pane, 'blocked');
+      }
+    });
+  };
   const recheckHint = pane => {
     if (window.HomePortDock?.refusal(pane) === 'forgotten') {
       if (!rechecked.has(pane)) {
@@ -436,21 +467,11 @@
       return;
     }
     rechecked.add(pane);
-    fetch('/api/tabs/frame-check', {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url: frameOf(pane).dataset.src, tabId: Number(pane.dataset.tabId) }),
-    })
-      .then(response => (response.ok ? response.json() : null))
-      .then(body => {
-        if (body?.verdict !== 'allowed') {
-          return;
-        }
-        window.HomePortDock.clearRefusal(pane);
+    checkFraming(pane).then(verdict => {
+      if (verdict === 'allowed') {
         loadAllowed(pane);
-      })
-      .catch(() => { });
+      }
+    });
   };
 
   // Only a page from this site can be looked into; one left blank didn't load.
@@ -549,7 +570,7 @@
     // Later loads are the app's own navigation; a page from this site has already been looked into. A slow app the
     // server has called up and that got there in the end no longer needs the "Not loading?" bar.
     if (pane.dataset.state === 'loaded' || !pane.dataset.tabId || !crossOrigin(frame)) {
-      if (navigation?.timedOut && (navigation.answer === 'up' || !crossOrigin(frame))) {
+      if (navigation?.timedOut && ((navigation.answer === 'up' && !blockedStill(pane)) || !crossOrigin(frame))) {
         clearHint(pane);
       }
       pane.dataset.state = 'loaded';
@@ -560,7 +581,7 @@
     // Without a usable answer of its own, it goes by what the timeout's question found.
     const doubtful = state => {
       const known = state ?? navigation?.answer;
-      return known === 'unknown' || (coverLocal(pane, frame) && !known) || (navigation?.timedOut && known !== 'up');
+      return known === 'unknown' || (coverLocal(pane, frame) && !known) || (navigation?.timedOut && known !== 'up') || blockedStill(pane);
     };
     const stillAsking = () => navigations.get(pane) === navigation && pane.dataset.state !== 'failed';
     watches.set(pane, [
@@ -584,7 +605,7 @@
         }
       }, askGrace),
     ]);
-    askServer(pane).then(state => {
+    Promise.all([askServer(pane), navigation?.check]).then(([state]) => {
       if (!stillAsking()) {
         return;
       }
@@ -603,8 +624,8 @@
   };
 
   // Loads (or reloads) a pane's app. "force" is Try again: it loads even what is known to fail, and asks the server
-  // afresh.
-  const navigate = (pane, force) => {
+  // afresh. "anyway" shows the app whatever HomePort's own checks would say (still refusing, or down): they can be wrong.
+  const navigate = (pane, force, anyway = false) => {
     const frame = frameOf(pane);
     if (pane.dataset.dockPause) {
       fail(pane, 'paused');
@@ -625,6 +646,10 @@
       fresh.add(pane);
     }
     watch(pane);
+    navigations.get(pane).anyway = anyway;
+    if (failure === 'blocked' && !anyway && pane.dataset.frameRecheck === 'true') {
+      checkAgain(pane);
+    }
     if (frame.getAttribute('src') && frame.dataset.src.includes('#') && window.HomePortDock) {
       // The same address again would only jump to its # part.
       window.HomePortDock.loadAgain(frame, frame.dataset.src);
@@ -698,6 +723,9 @@
     }
     if (target.closest('[data-hp-retry]')) {
       navigate(pane, true);
+    } else if (target.closest('[data-hp-show-anyway]') && pane.dataset.reason === 'blocked') {
+      // For this time only, and with the "Not loading?" bar: what HomePort knows about the app stays as it is.
+      navigate(pane, true, true);
     } else if (target.closest('[data-hp-show-anyway]')) {
       if (pane.dataset.reason === 'local') {
         try {
@@ -911,8 +939,8 @@
       if (navigation) {
         navigation.hello = true;
       }
-      // The server may have called it down (it can't always reach what the browser can): the hello says otherwise.
-      if (navigation && pane.dataset.state === 'failed' && (pane.dataset.reason === 'down' || pane.dataset.reason === 'forgotten')) {
+      // The server may have called it down or blocked (it doesn't always see what the browser does): the hello says otherwise.
+      if (navigation && pane.dataset.state === 'failed' && ['down', 'blocked', 'forgotten'].includes(pane.dataset.reason)) {
         delete pane.dataset.reason;
         pane.dataset.state = 'loading';
       }

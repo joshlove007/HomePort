@@ -286,10 +286,12 @@
 
 .hp-gate-table .ow-status::before {
   display: inline-block;
-  margin-right: 6px;
+  margin-inline-end: 6px;
 }
 
-.hp-gate-table code {
+.hp-gate-table code,
+.hp-gate-table .mud-table-cell[data-label="Web address"],
+.hp-gate-note :is(code, .mud-alert-message) {
   overflow-wrap: anywhere;
 }
 
@@ -299,12 +301,21 @@
     padding-inline: 8px;
   }
 
+  .hp-gate-table .mud-table-cell[data-label="Web address"] {
+    min-width: 10rem;
+  }
+
   .hp-gate-table .mud-table-cell[data-label="Sign-in"] {
     min-width: 10rem;
   }
 
   .hp-gate-table .mud-table-cell[data-label="Where the app listens"] {
     min-width: 9rem;
+  }
+
+  /* Room for its longest usual word, so only a long name breaks inside one. */
+  .hp-gate-table .mud-table-cell[data-label="Who gets in"] {
+    min-width: 5rem;
   }
 
   .hp-gate-table .mud-table-cell[data-label="Who gets in"] .mud-chip {
@@ -316,7 +327,6 @@
 @media (min-width: 960.02px) and (max-width: 1279.98px) {
   .hp-gate-table .mud-table-cell[data-label="Web address"] {
     min-width: 8rem;
-    overflow-wrap: anywhere;
   }
 
   .hp-gate-table .mud-table-cell[data-label="Where the app listens"],
@@ -335,10 +345,6 @@
   .hp-gate-table .mud-table-cell[data-label="Status"]::before,
   .hp-gate-table .mud-table-cell[data-label="Who gets in"]::before {
     flex-shrink: 0;
-  }
-
-  .hp-gate-table .mud-table-cell[data-label="Web address"] {
-    overflow-wrap: anywhere;
   }
 
   .hp-gate-table .mud-table-cell:is([data-label="Web address"], [data-label="Where the app listens"])::before {
