@@ -22,6 +22,12 @@ public sealed class DockApp
     /// <summary>Granted surfaces (<c>account.security admin.user</c>, protocol §8.3), space-separated; only with the <c>surfaces</c> capability.</summary>
     public string Surfaces { get; set; } = string.Empty;
 
+    /// <summary>
+    /// Cards (<c>admin.user admin.group</c>) whose manage link waits until they're allowed (<see cref="DockHeldLinks"/>),
+    /// space-separated. Empty for apps docked before HomePort kept this, so they keep every link they show.
+    /// </summary>
+    public string HeldLinks { get; set; } = string.Empty;
+
     /// <summary>Granted extra sandbox tokens (<c>allow-downloads allow-modals</c>), space-separated.</summary>
     public string Sandbox { get; set; } = string.Empty;
 

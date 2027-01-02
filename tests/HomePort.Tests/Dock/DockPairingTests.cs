@@ -242,6 +242,54 @@ public sealed class DockPairingTests : IClassFixture<DockPairingTests.Fixture>
         Assert.Null((await SavedAsync("Twice")).Tab);
     }
 
+    /// <summary>Saved by both ways a newer manifest comes in: "Approve again" and "Use the new manifest" (protocol 1.8.1 §11.5).</summary>
+    [Fact]
+    public async Task A_link_waits_for_its_card_through_every_way_a_manifest_is_taken()
+    {
+        var admin = await SignInAsync();
+        var original = await ManifestAsync(admin);
+        _fixture.App.FrameAncestors.Add("https://homepage.example.test");
+        DockManifest With(string group, string version)
+        {
+            var json = System.Text.Json.Nodes.JsonNode.Parse(original.Json)!.AsObject();
+            json["version"] = version;
+            json["capabilities"]!.AsArray().Add("surfaces");
+            json["manage"] = new System.Text.Json.Nodes.JsonObject { ["user"] = "/people/{id}", ["group"] = group };
+            json["surfaces"] = System.Text.Json.Nodes.JsonNode.Parse("""{"admin.user":{"path":"/dock/surface/user"},"admin.group":{"path":"/dock/surface/group"}}""");
+            return DockManifest.Parse(json.ToJsonString(), FakeDockApp.Origin, out var errors) ?? throw new InvalidOperationException(string.Join(" ", errors));
+        }
+
+        var tabId = 0;
+        async Task ApproveAsync(DockManifest manifest, params string[] cards)
+        {
+            var draft = Draft("Held links");
+            draft.Id = tabId;
+            var outcome = await InScopeAsync(services => DockConnect.ConnectManuallyAsync(services, admin, Host, manifest, Everything(manifest) with { Surfaces = cards }, draft, Confirmed.Passed, Ct));
+            Assert.True(outcome.Succeeded, outcome.Message);
+            tabId = outcome.TabId!.Value;
+        }
+
+        async Task<(string, string?, string?)> SavedLinksAsync()
+        {
+            var dock = (await SavedAsync("Held links")).Dock!;
+            var shown = DockHeldLinks.Shown(dock, DockManifest.FromSnapshot(dock.Manifest, dock.Origin)!);
+            return (dock.HeldLinks, shown.User, shown.Group);
+        }
+
+        await ApproveAsync(original);
+        await ApproveAsync(With("/groups/{id}", "2"), "admin.user");
+        Assert.Equal(("admin.group", "/people/{id}", null), await SavedLinksAsync());
+
+        Assert.Null(await InScopeAsync(services => DockConnect.UseManifestAsync(services, admin, tabId, With("/moved/{id}", "3"), Host, Confirmed.Passed, Ct)));
+        Assert.Equal(("admin.group", "/people/{id}", null), await SavedLinksAsync());
+
+        await ApproveAsync(With("/moved/{id}", "3"), "admin.user", "admin.group");
+        Assert.Equal(("", "/people/{id}", "/moved/{id}"), await SavedLinksAsync());
+
+        await ApproveAsync(With("/moved/{id}", "3"), "admin.user");
+        Assert.Equal(("", "/people/{id}", "/moved/{id}"), await SavedLinksAsync());
+    }
+
     [Fact]
     public async Task Docking_an_app_in_a_new_tab_retires_a_dormant_pairing_for_it()
     {

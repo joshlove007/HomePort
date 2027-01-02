@@ -351,6 +351,27 @@ public sealed class ShipDockedTests : IAsyncLifetime
     private const string WithConnect = """{"user":"/admin/users/{id}","group":"/admin/objects/{id}","apps/connect":"/admin/apps/connect"}""";
 
     [Fact]
+    public async Task A_link_that_waits_for_its_card_shows_nowhere()
+    {
+        await FollowAsync();
+        using var client = await ShipAdminAsync();
+
+        await DockAsync(AllPages, held: "admin.group");
+        Assert.DoesNotContain("Edit and members", await GetAsync(client, "/admin/groups"), StringComparison.Ordinal);
+        Assert.Contains($"%2Fadmin%2Fusers%2F{_robin}", await GetAsync(client, "/admin/users"), StringComparison.Ordinal);
+
+        await DockAsync(AllPages, held: "admin.user");
+        Assert.Contains("Edit and members", await GetAsync(client, "/admin/groups"), StringComparison.Ordinal);
+        var users = await GetAsync(client, "/admin/users");
+        Assert.DoesNotContain($"%2Fadmin%2Fusers%2F{_robin}", users, StringComparison.Ordinal);
+        Assert.Contains("%2Fadmin%2Fnew%2Fuser", users, StringComparison.Ordinal);
+
+        await DockAsync(AllPages, origin: "https://other.example.test", held: "admin.user");
+        await using var scope = _test.App.Services.CreateAsyncScope();
+        Assert.Empty(await DockManageLinks.FindAsync(scope.ServiceProvider, new CurrentUser(1, "caller", GroupLevels.Admin, null), (links, origin) => DockManage.Path(links.User, _robin, origin), null, Ct));
+    }
+
+    [Fact]
     public async Task A_group_opens_its_card_only_when_the_card_is_allowed()
     {
         await FollowAsync();
@@ -403,7 +424,7 @@ public sealed class ShipDockedTests : IAsyncLifetime
         await using var scope = _test.App.Services.CreateAsyncScope();
         var caller = new CurrentUser(1, "caller", level, null);
 
-        var links = await DockManageLinks.FindAsync(scope.ServiceProvider, caller, app => DockManage.Path(app.Manage.User, _robin, app.Origin), null, Ct);
+        var links = await DockManageLinks.FindAsync(scope.ServiceProvider, caller, (links, origin) => DockManage.Path(links.User, _robin, origin), null, Ct);
 
         Assert.Equal(offered ? [new DockManageLink("SHIP", new ShipLink($"/tab/SHIP?at=%2Fadmin%2Fusers%2F{_robin}", false))] : [], links);
     }
@@ -958,14 +979,14 @@ public sealed class ShipDockedTests : IAsyncLifetime
     private Task<bool> DockAsync(string? manage, Docking docking) =>
         docking == Docking.None ? Task.FromResult(false) : DockAsync(manage, "account.profile account.security admin.user", FakeIdp.Issuer, docking);
 
-    private Task<bool> DockAsync(string? manage, string surfaces = "account.profile account.security admin.user", string origin = FakeIdp.Issuer, Docking docking = Docking.Granted) => _test.WithDbAsync(async db =>
+    private Task<bool> DockAsync(string? manage, string surfaces = "account.profile account.security admin.user", string origin = FakeIdp.Issuer, Docking docking = Docking.Granted, string held = "") => _test.WithDbAsync(async db =>
     {
         db.Tabs.RemoveRange(db.Tabs.Where(t => t.Name == "SHIP"));
         var tab = new Tab { Name = "SHIP", Url = origin + "/", Image = "dashboard-icons::ship", Enabled = docking != Docking.Off, GroupId = docking == Docking.AdminsOnly ? GroupLevels.Admin : GroupLevels.User, Type = TabType.Iframe };
         db.Tabs.Add(tab);
         await db.SaveChangesAsync(Ct);
         var apps = new DockApps();
-        apps.Apps[tab.Id] = new DockApp { Origin = origin, Manifest = Manifest(manage), Grants = "theme navigate surfaces" + (docking == Docking.WithoutChanges ? null : " changes"), Surfaces = surfaces, GatedChanged = docking == Docking.Paused };
+        apps.Apps[tab.Id] = new DockApp { Origin = origin, Manifest = Manifest(manage), Grants = "theme navigate surfaces" + (docking == Docking.WithoutChanges ? null : " changes"), Surfaces = surfaces, HeldLinks = held, GatedChanged = docking == Docking.Paused };
         await new SettingsStore(db, TimeProvider.System).SaveAsync(DockApps.Section, apps, Ct);
         return true;
     });

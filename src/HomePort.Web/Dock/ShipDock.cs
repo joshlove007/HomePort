@@ -42,6 +42,11 @@ public sealed record ShipDock
 
     public DockManifest? Manifest { get; init; }
 
+    /// <summary>Its links that wait for a card (<see cref="DockHeldLinks"/>) left out; null for one that isn't docked, which shows them all.</summary>
+    public DockManage? DockedLinks { get; init; }
+
+    private DockManage? Manage => DockedLinks ?? Manifest?.Manage;
+
     /// <summary>SHIP's card for one person (<c>admin.user</c>).</summary>
     public DockSurfaceView? UserCard { get; init; }
 
@@ -54,13 +59,13 @@ public sealed record ShipDock
     /// <summary>An Admin lets the docked SHIP say that something changed there (<c>changes</c>).</summary>
     public bool TellsChanges { get; init; }
 
-    public ShipLink? User(Guid? id, string back) => id is { } person ? Page(DockManage.Path(Manifest?.Manage.User, person, Origin), back) : null;
+    public ShipLink? User(Guid? id, string back) => id is { } person ? Page(DockManage.Path(Manage?.User, person, Origin), back) : null;
 
-    public ShipLink? Group(Guid id, string back) => Page(DockManage.Path(Manifest?.Manage.Group, id, Origin), back);
+    public ShipLink? Group(Guid id, string back) => Page(DockManage.Path(Manage?.Group, id, Origin), back);
 
-    public ShipLink? NewUser(string back) => Page(Manifest?.Manage.NewUser, back);
+    public ShipLink? NewUser(string back) => Page(Manage?.NewUser, back);
 
-    public ShipLink? NewGroup(string back) => Page(Manifest?.Manage.NewGroup, back);
+    public ShipLink? NewGroup(string back) => Page(Manage?.NewGroup, back);
 
     /// <summary>Somebody's own profile there. The path is in SHIP's contract, so it holds without a manifest.</summary>
     public ShipLink Profile => Page(Link("account") ?? "/me", null)!;
@@ -104,6 +109,7 @@ public sealed record ShipDock
                     Origin = origin,
                     TabName = tab.Name,
                     Manifest = snapshot,
+                    DockedLinks = DockHeldLinks.Shown(apps[tab.Id], snapshot),
                     UserCard = await DockSurfaces.FindAsync(db, settings, group, "admin.user", cancellationToken, services, origin),
                     GroupCard = await DockSurfaces.FindAsync(db, settings, group, "admin.group", cancellationToken, services, origin),
                     NeedsUpdate = snapshot.Manage == new DockManage(),

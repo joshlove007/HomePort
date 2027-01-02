@@ -457,6 +457,7 @@ internal static class DockConnect
                     return false;
                 }
 
+                var before = new DockApp { Origin = dock.Origin, Manifest = dock.Manifest, HeldLinks = dock.HeldLinks };
                 dock.Manifest = fresh.Json;
                 dock.SectionIcons = icons;
                 dock.ManifestBase = fresh.Base ?? dock.ManifestBase;
@@ -465,6 +466,7 @@ internal static class DockConnect
                 dock.Permissions = DockRules.Join(DockGrants.Known(DockRules.Tokens(dock.Permissions), DockGrants.Permissions).Where(fresh.Permissions.Contains));
                 dock.Sandbox = DockRules.Join(DockRules.Tokens(dock.Sandbox).Where(fresh.Sandbox.Contains));
                 dock.Surfaces = DockRules.Join(DockRules.Tokens(dock.Surfaces).Where(fresh.Surfaces.Select(s => s.Name).Contains));
+                dock.HeldLinks = DockHeldLinks.After(before, dock, fresh);
                 tab.Url = fresh.EmbedUrl;
                 if (moved)
                 {
@@ -696,6 +698,7 @@ internal static class DockConnect
                     apps.Apps.Remove(other);
                 }
 
+                dock.HeldLinks = DockHeldLinks.After(apps.Apps.GetValueOrDefault(tab.Id) is { } before && before.Origin == dock.Origin ? before : null, dock, manifest);
                 apps.Apps[tab.Id] = dock;
                 return Task.FromResult(true);
             }, cancellationToken);
