@@ -576,7 +576,8 @@ token needs **`signin:write`** instead of `config:apply`.
   summary that names the fields, those that may be weaker first, and whose token it was. Each new value of a secret counts as another change; one sent back masked is none. After seven alerts in that time only one more comes at once for each kind of setting (the directory, its groups,
   single sign-on providers, guessing passwords, secrets and so on) that may be weaker or changes who signs in, whatever the token changed before. The alert says so, and the rest waits for the summary.
   A restart or a crash keeps the count: what alerted already may alert once more after it, still within those places. Only a crash while HomePort is sending alerts can repeat those it was sending. Changes of words and the like (the sign-in page's texts, a
-  provider's name, when its client secret expires) are counted apart and always share one alert.
+  provider's name, when its client secret expires) are counted apart, with seven places of their own, and share one alert except
+  while the directory or single sign-on is in use: then one of them can also bring out a change of who signs in that hasn't alerted yet. So one token brings at most 33 alerts and two summaries in ten minutes.
 
 ```bash
 url=https://homeport.example.com/api/admin/v1/settings/sign-in
