@@ -180,16 +180,17 @@
         _linked = await LinkedSignIns.OfAsync(Db, Settings, userId, aborted);
         // The Local account never gets another way to sign in (LocalAccount.NoOtherSignIn).
         var isLocal = await Db.Users.AnyAsync(u => u.Id == userId && u.IsLocalAccount, aborted);
-        _available = isLocal ? [] : [.. (await OidcConfig.LoadAsync(Settings, aborted)).UsableProviders()
+        var config = await OidcConfig.LoadAsync(Settings, aborted);
+        _available = isLocal ? [] : [.. config.UsableProviders()
             .Where(p => _linked.TrueForAll(l => l.Id != p.Preset.Id))
             .Select(p => new StepUpProvider(p.Preset.Id, p.Preset.NameFor(p.Settings)))];
 
         // While HomePort follows SHIP, that's the only one that signs people in, so the only one to link.
-        _following = !isLocal && await ShipMode.IsOnAsync(Db, aborted);
+        var followed = await ShipMode.NowAsync(Db, aborted, config);
+        _following = !isLocal && followed.On;
         if (_following)
         {
-            var ship = await ShipMode.ProviderIdAsync(Db, aborted);
-            _available.RemoveAll(p => p.Id != ship);
+            _available.RemoveAll(p => p.Id != followed.ProviderId);
         }
 
         var query = HttpContext.Request.Query;
@@ -198,7 +199,7 @@
         _admin = AccountLinkEndpoints.AdminPageOf(query[AccountLinkEndpoints.AdminParameter]) is null ? null : query[AccountLinkEndpoints.AdminParameter].ToString();
         var linked = _linked.Find(l => l.Id == providerId);
         var name = linked?.Name;
-        _comesBack = _following && (await ShipMode.ProviderIdsAsync(Db, aborted)).Contains(providerId);
+        _comesBack = _following && followed.Providers.Contains(providerId);
         switch (result)
         {
             case AccountLinkEndpoints.AskLink:

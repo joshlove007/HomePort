@@ -518,6 +518,15 @@ refused; old tickets are never renewed as they are and expire within the 7-day i
     `[AdminNavSection("Categories", "/admin/categories")]` (a second route of the page, or `"/admin/profiles#pictures"`);
     `AdminsOnly = true` hides it from Co-Admins. Categories is a view of the Tabs page (`/admin/tabs` and
     `/admin/categories`, a tab strip between them); *Profiles* holds Profile pictures and User attributes.
+  - **Settings**: Ctrl K also finds every card heading and field label on these pages, from
+    `Components/Admin/admin-settings.txt`. That list is made from the pages' source: after changing a heading or a label, run
+    `node tests/HomePort.Tests/Settings/admin-settings.mjs` and commit it (`AdminSettingsTests` fails until then, and says
+    what differs). It's one sorted line per setting. After a merge, just run it again. Anything behind a condition the
+    script can't read is for Admins only; parts of a form that several pages share are named in its `onlyOn`, and what an
+    Admin sees when a page opens in `atFirst`. For a setting that isn't on the page then, the script works out from the page's
+    code which button, panel or other setting brings it up, and puts that in the list too. When it can't tell, the setting is
+    left out, as are labels put together in code; `--left` lists the ones left out. Other words people look for (2FA, SMTP,
+    dark mode) go in `alsoCalled` in the script.
   - **Old addresses keep working**: a page that moves adds its old route to `Components/Admin/AdminMoved.razor` (a
     redirect while prerendering, a client-side move once live), or keeps it as a second route.
   - **Folding**: every group but the open page's folds from its heading; the browser remembers which in the
@@ -973,8 +982,15 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   Co-Admin and up, the admin pages from `AdminNav` (`QuickSwitcherEntries.For`). Once two letters are typed, Co-Admins
   and up also find people (`Components/Portal/PeopleSearch.cs`, asked by palette.js after a 200 ms pause, only from
   HomePort's own database); a hit is `/admin/users?person=<id>`, which opens them over the Users
-  list. Order: pages that start with it, people whose name does, pages that only contain it, other people, loose
-  matches; nothing is added above a row that was chosen or has the mouse on it. No single-key shortcut such as `/`
+  list. They find settings too (`Components/Portal/SettingsSearch.cs`): palette.js gets the names once, when somebody
+  first types, by their level and the portal's mode, and looks through them itself; never a value, or whether one is set. A
+  result is `/admin/email#find=<label>&in=<card>`: `js/setting-jump.js` waits for it, up to five seconds from when the page is
+  live (`data-hp-live`), scrolls its card below the header, outlines it for two seconds and puts the focus on the card's
+  heading. A setting that isn't there at first (`&how=press&by=Add app`) says so in its row (Gate › in “Add app”) and leads to
+  that button, panel or setting, with a line at the bottom on what to open. Only names that are on the page get into that line.
+  Order: pages that start with it, people whose name does, pages that only contain it, other people, settings, loose matches.
+  Settings go by exact name, then card headings, then other names and words, HomePort's own pages before the widgets' and
+  plugins'; eight of them, and a row that shows the rest. Nothing is added above a row that was chosen or has the mouse on it. No single-key shortcut such as `/`
   (WCAG 2.1.4). Rows are links; tab rows carry `data-hp-tab`, so Enter opens them the way the sidebar does. Tab moves
   between the search box and whichever close button shows (`data-hp-palette-close`); keys are ignored while an IME is composing.
   Closing puts focus back on what opened it, or on the Apps button or account menu when it was opened from inside
@@ -1569,6 +1585,11 @@ var ldap = await settings.GetAsync<LdapSettings>("ldap", ct);   // new LdapSetti
 await settings.SaveAsync("ldap", ldap, ct);
 ```
 
+Settings that are always needed together come in one query with `ReadTogetherAsync`, as `OidcConfig.LoadAsync` does for all
+sign-in providers. Whoever needs more than one answer about following SHIP asks `ShipMode.NowAsync` once. Use what they return
+in the same piece of work and never keep it: whether somebody may do something is always read again. `PageReadsTests` limits how
+often the account pages and Users read the database.
+
 Give properties sensible defaults; a missing section returns `new T()`. **Secrets never go in settings classes**; see
 the naming rule under [Secrets](#secrets).
 
@@ -1596,7 +1617,7 @@ Record who did what in `AuditLog` (`AuditEntry`), in the same `SaveChanges` (and
   secrets, but that is only a safety net.
 
 The audit log is at `/admin/audit` (Admin and Co-Admin; only admins export CSV or change retention). The `audit`
-settings section holds `retentionDays` (default 365, 0 keeps everything); a background job deletes older entries daily
+settings section holds `retentionDays` (default 365, 0 keeps everything; alerts about a new Admin look back 30 days, as far as the log goes); a background job deletes older entries daily
 in small batches and leaves an `audit.prune` entry. It and the other jobs that delete by age (the Logbook,
 the chat, HealthChecks results, the list of sent alerts) first ask `Hosting/CleanUpGuard.cs`, so
 a server whose clock is wrong doesn't take new entries for old: nothing is deleted in the first hour after a start, and
@@ -1663,14 +1684,14 @@ trailing slash aside) and query exactly: `SecurityAlertNetwork.SameServer`).
   only dropped once the backlog is read; at a start, every one before the cursor still within the window is counted
   again (read in pages), so failures either side of a restart add up. While it works through a backlog (batches of 500), the
   throttle's windows end by the time of the entries read so far, and by the clock once caught up.
-- **Events**: a new Admin or Co-Admin (naming a new email address, a linked sign-in or a deleted account of the same name from the last 30 days: `AdminHistory`); N failed sign-ins (`signin.failed`) for one account or from one address within
+- **Events**: a new Admin or Co-Admin (naming a new email address, a linked sign-in, a password or second-step reset, a second step they turned off themselves, or a deleted account of the same name from the last 30 days: `AdminHistory`; the resets it names don't alert again when their entries are read later); N failed sign-ins (`signin.failed`) for one account or from one address within
   a window, and every lockout (`signin.blocked`, written by the sign-in for the key the failure locked: an account's
   entry names it and says `locked=account`, an address's names no account and says `locked=address`, and is alerted
   and throttled by the address); an Admin's sign-in (`signin.ok`, `signin.oidc`, whose entry names the session it
   started in `AuditEntry.SessionId`) with that session's browser family and network (IPv4 /24, IPv6 /64) not in
   `KnownDevices` for them (the first check seeds it from their sessions started before that one, and an admin with
   nothing to go on learns the first one quietly; a sign-in whose session can't be read, from before entries named it
-  or deleted since, is skipped: no alert and nothing learned, since its browser is unknown); two-factor sign-in removed from an Admin (`user.2fa.off`, `user.2fa.reset`), their new recovery codes (`user.2fa.codes`), a new email address of an
+  or deleted since, is skipped: no alert and nothing learned, since its browser is unknown); two-factor sign-in removed from an Admin (`user.2fa.off`, `user.2fa.reset`), their new recovery codes (`user.2fa.codes`), the password of an Admin or Co-Admin reset by somebody else, a script, an import or an emailed link (`user.password-reset`, `user.password_reset`, or `password` in the list of a `user.update` that isn't their own), a new email address of an
   Admin or Co-Admin, also one from the last 30 days (`user.admin-email`, which `HomePortDb` writes with any save that changes one; those of one sync are one alert), the built-in gate switched
   from on to off, a new API key (`config.apikey`, or `organizrAPI` through the config API); an Organizr
   import (`import.organizr`); an app made public (`gate.app.public`, written next to a gated app's create or update entry

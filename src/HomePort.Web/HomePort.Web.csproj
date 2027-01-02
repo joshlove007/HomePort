@@ -41,6 +41,8 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Components\UiText-*.json" LogicalName="%(Filename)%(Extension)" />
+    <!-- The admin pages' settings Ctrl K finds (Components/Admin/AdminSettings.cs). -->
+    <EmbeddedResource Include="Components\Admin\admin-settings.txt" LogicalName="AdminSettings.txt" />
     <!-- Icon-font name lists (Icons/IconFonts.cs) and the notices that ship with the bundled fonts. -->
     <EmbeddedResource Include="Icons\Fonts\*.txt" LogicalName="IconFonts.%(Filename).txt" />
     <EmbeddedResource Include="Icons\Fonts\glyphs\*.txt.gz" LogicalName="IconGlyphs.%(Filename)%(Extension)" />
