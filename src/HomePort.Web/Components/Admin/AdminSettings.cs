@@ -8,7 +8,8 @@ internal sealed record AdminSetting(string Route, string Card, string Label, boo
 {
     /// <summary>
     /// How to get to it when it isn't on the page at first: <c>press</c> (or <c>press or edit</c> one in the list),
-    /// <c>unfold</c>, <c>turn on</c> or <c>choose</c>, with <see cref="Through"/>. <c>at</c> is a card outside the admin pages, by its id.
+    /// <c>use</c> (a button that does something by itself, so it never gets the focus), <c>unfold</c>,
+    /// <c>turn on</c> or <c>choose</c>, with <see cref="Through"/>. <c>at</c> is a card outside the admin pages, by its id.
     /// </summary>
     public string? How { get; init; }
 
@@ -27,7 +28,7 @@ internal sealed record AdminSetting(string Route, string Card, string Label, boo
 /// </summary>
 internal static class AdminSettings
 {
-    internal static readonly IReadOnlyList<string> Ways = ["press", "press or edit", "unfold", "turn on", "choose", "at"];
+    internal static readonly IReadOnlyList<string> Ways = ["press", "press or edit", "use", "unfold", "turn on", "choose", "at"];
 
     public static IReadOnlyList<AdminSetting> All { get; } = Read();
 

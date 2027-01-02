@@ -293,12 +293,12 @@
     document.dispatchEvent(new CustomEvent('hp:paletterows'));
   };
 
-  // Where it is, for what the page doesn't show at first: in what a button opens, or with another setting.
+  // Where it is, for what the page doesn't show at first: in what a button opens, after using one, or with another setting.
   const placeOf = (page, { card, label, how, through }) =>
-    [page.name, label && card, how && how !== 'at' && `${/^(?:press|unfold)/.test(how) ? 'in' : 'with'} \u201c${through}\u201d`].filter(Boolean).join(' \u203a ');
+    [page.name, label && card, how && how !== 'at' && `${/^(?:press|unfold)/.test(how) ? 'in' : how === 'use' ? 'after' : 'with'} \u201c${through}\u201d`].filter(Boolean).join(' \u203a ');
 
   const linkTo = (page, { card, label, how, through }) => (how === 'at' ? `${page.href}#${through}`
-    : `${page.href}#find=${encodeURIComponent(label)}&in=${encodeURIComponent(card)}${how ? `&how=${encodeURIComponent(how)}&by=${encodeURIComponent(through)}` : ''}`);
+    : `${page.href}#find=${encodeURIComponent(label)}&in=${encodeURIComponent(card)}`);
 
   const loadSettings = () => {
     if (!settingTemplate || asked || input.value.trim().length < 2) {

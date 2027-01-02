@@ -215,7 +215,7 @@ test('a setting that is not there at first says what it is in, and one outside t
     { name: 'Your preferences', href: '/account/preferences', settings: [{ card: 'Theme', label: '', words: 'dark mode', how: 'at', through: 'prefs-theme' }] }] }) }]);
   await type('upload');
   assert.deepEqual(shown(), [['Upload limit', 'Gate \u203a in \u201cAdd app\u201d']]);
-  assert.equal(list.children.at(-1).children[0].href ?? list.children.find(item => item.children[0].href).children[0].href, '/admin/gate#find=Upload%20limit&in=&how=press%20or%20edit&by=Add%20app');
+  assert.equal(list.children.at(-1).children[0].href ?? list.children.find(item => item.children[0].href).children[0].href, '/admin/gate#find=Upload%20limit&in=');
   await type('dark mode');
   assert.deepEqual(shown(), [['Theme', 'Your preferences']]);
   assert.equal(list.children.find(item => item.children[0].href).children[0].href, '/account/preferences#prefs-theme');

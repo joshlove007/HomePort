@@ -628,6 +628,9 @@ const sets = (name, code, filled) => new RegExp(`(?<![\\w.])${escaped(name)}\\.(
   [...code.matchAll(/(?<![\w)])\(([^()]*)\)\s*=(?![=>])/g)].some(([, names]) => names.split(',').some(one => one.trim() === name)));
 const namesIn = code => [...new Set(code.replace(/"[^"]*"/g, '').match(/(?<![\w.])[A-Za-z_]\w*(?:\??\.[A-Za-z_]\w*)*/g) ?? [])].map(name => name.replaceAll('?', ''));
 
+// Does something by itself, where others only open a part of the page or add an empty row to it (and say so to the page).
+const runs = code => /\bawait\b|Async\(|\bNavigat|\bJS\b/.test(code.replace(/\w+Changed\.InvokeAsync\(/g, ''));
+
 const openerOf = ([first, ...deeper], properties) => {
   const { unit } = first;
   if (first.word === 'panel') {
@@ -658,7 +661,7 @@ const openerOf = ([first, ...deeper], properties) => {
     return name && new RegExp(`\\b${name}\\s*=\\s*true\\b`).test(one.code) ? sum + (not ? -2 : 2) : sum;
   }, 0) + (one.main ? 1 : 0);
   const best = ways.filter(one => one.label).sort((a, b) => fit(b) - fit(a))[0];
-  return best ? { label: best.label, how: best.how === 'press' && ways.some(one => one.edits) ? 'press or edit' : best.how } : null;
+  return best ? { label: best.label, how: best.how !== 'press' ? best.how : runs(best.code) ? 'use' : ways.some(one => one.edits) ? 'press or edit' : 'press' } : null;
 };
 
 // --- The list -------------------------------------------------------------------------------------------------------

@@ -982,8 +982,10 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   first types, by their level and the portal's mode, and looks through them itself; never a value, or whether one is set. A
   result is `/admin/email#find=<label>&in=<card>`: `js/setting-jump.js` waits for it, up to five seconds from when the page is
   live (`data-hp-live`), scrolls its card below the header, outlines it for two seconds and puts the focus on the card's
-  heading. A setting that isn't there at first (`&how=press&by=Add app`) says so in its row (Gate › in “Add app”) and leads to
-  that button, panel or setting, with a line at the bottom on what to open. Only names that are on the page get into that line.
+  heading. A setting that isn't there at first says so in its row (Gate › in “Add app”) and leads to that button, panel or setting,
+  with a line at the bottom on what to open. What that is only comes from HomePort's own list, and only a
+  button that just opens something gets the focus (`use` in the list is one that does something by itself). Buttons on admin
+  pages have no `id`.
   Order: pages that start with it, people whose name does, pages that only contain it, other people, settings, loose matches.
   Settings go by exact name, then card headings, then other names and words, HomePort's own pages before the widgets' and
   plugins'; eight of them, and a row that shows the rest. Nothing is added above a row that was chosen or has the mouse on it. No single-key shortcut such as `/`

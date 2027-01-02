@@ -86,14 +86,41 @@ public sealed partial class AdminSettingsTests(HomePortFactory factory) : IClass
 
     /// <summary>js/palette.js with the real names: what people see first for a word that's in many of them.</summary>
     [Fact]
-    public async Task The_best_ones_come_first()
+    public Task The_best_ones_come_first() => WithNamesAsync("PALETTE_JS", "palette.js", "palette.test.mjs");
+
+    /// <summary>js/setting-jump.js with the real names: the line on what to open, and what gets the focus.</summary>
+    [Fact]
+    public Task The_line_on_where_a_setting_is_comes_from_the_list() => WithNamesAsync("SETTING_JUMP_JS", "setting-jump.js", "setting-jump.test.mjs");
+
+    /// <summary>The buttons that get the focus: each one only opens something. Look at what a new one does before adding it here.</summary>
+    [Fact]
+    public void Only_buttons_that_open_something_get_the_focus()
+    {
+        Assert.Equal("Add a feed, Add a service, Add app, Add block, Add certificate, Add mapping, Import gate rules, New announcement, New invite, New token",
+            string.Join(", ", AdminSettings.All.Where(s => s.How is "press" or "press or edit").Select(s => s.Through!).Distinct().Order(StringComparer.Ordinal)));
+        Assert.Equal("Check now, Try it", string.Join(", ", AdminSettings.All.Where(s => s.How == "use").Select(s => s.Through!).Distinct().Order(StringComparer.Ordinal)));
+    }
+
+    [Fact]
+    public void Buttons_on_admin_pages_have_no_id()
+    {
+        var web = Path.Combine(Source(), "..", "..", "..", "src", "HomePort.Web");
+        string[] folders = ["Components/Admin", "Components/Layout", "Components/Shared", "Homepage", "Plugins"];
+        var found = folders.SelectMany(folder => Directory.EnumerateFiles(Path.Combine(web, folder), "*.razor", SearchOption.AllDirectories))
+            // Its button only copies what's next to it.
+            .Where(file => Path.GetFileName(file) != "CopyButton.razor")
+            .SelectMany(file => ButtonId().Matches(File.ReadAllText(file)).Select(match => $"{Path.GetFileName(file)}: {match.Value}"));
+        Assert.Empty(found);
+    }
+
+    private static async Task WithNamesAsync(string variable, string script, string tests)
     {
         var file = Path.GetTempFileName();
         try
         {
             await File.WriteAllTextAsync(file, JsonSerializer.Serialize(new { pages = SettingsSearch.For(Caller(GroupLevels.Admin), frontDoor: false) }, JsonSerializerOptions.Web), Ct);
-            await NodeAsync(start => (start.Environment["PALETTE_JS"], start.Environment["SETTING_NAMES"]) = (Path.Combine(Source(), "..", "..", "..", "src", "HomePort.Web", "wwwroot", "js", "palette.js"), file),
-                "--test", Path.Combine(Source(), "..", "Dock", "palette.test.mjs"));
+            await NodeAsync(start => (start.Environment[variable], start.Environment["SETTING_NAMES"]) = (Path.Combine(Source(), "..", "..", "..", "src", "HomePort.Web", "wwwroot", "js", script), file),
+                "--test", Path.Combine(Source(), "..", "Dock", tests));
         }
         finally
         {
@@ -212,4 +239,7 @@ public sealed partial class AdminSettingsTests(HomePortFactory factory) : IClass
 
     [GeneratedRegex(@"\s+")]
     private static partial Regex Spaces();
+
+    [GeneratedRegex("""<(?:MudButton|MudIconButton|MudFab|MudLink|button|a|summary)\b(?:"[^"]*"|[^>"])*?\s[iI]d="[^"]*""")]
+    private static partial Regex ButtonId();
 }

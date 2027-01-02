@@ -59,14 +59,14 @@
                         <form method="post" action="@AddressEndpoints.ConfirmPath" data-enhance="false" @ref="_keepForm" @onsubmit="@OnKeep(pending)">
                             <AntiforgeryToken />
                             <input type="hidden" name="@AddressEndpoints.IdField" value="@pending.Id" />
-                            <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" id="hp-address-confirm">Keep the new settings</MudButton>
+                            <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary">Keep the new settings</MudButton>
                             <MudButton Variant="Variant.Outlined" Class="ml-2" Disabled="_busy" OnClick="() => UndoAsync(pending.Id)">Undo now</MudButton>
                         </form>
                     }
                     else
                     {
                         <MudText Class="mb-3">Open HomePort at its new address, sign in there and confirm. @(pending.Extended ? "It was reached, so you have five minutes in all." : "Once it's reached you have five minutes in all instead of two.") If that doesn't work, wait or press Undo.</MudText>
-                        <MudButton Variant="Variant.Filled" Color="Color.Primary" Href="@NewAddressPage" Target="_blank" rel="noopener" id="hp-address-open">Open @Options.PublicUrl</MudButton>
+                        <MudButton Variant="Variant.Filled" Color="Color.Primary" Href="@NewAddressPage" Target="_blank" rel="noopener">Open @Options.PublicUrl</MudButton>
                         <MudButton Variant="Variant.Outlined" Class="ml-2" Disabled="_busy" OnClick="() => UndoAsync(pending.Id)">Undo now</MudButton>
                     }
                 </MudPaper>
@@ -117,7 +117,7 @@
                     <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">Try the changes</MudText>
                     @if (_check is null)
                     {
-                        <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy" OnClick="ReviewAsync" id="hp-address-review">Check the changes</MudButton>
+                        <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy" OnClick="ReviewAsync">Check the changes</MudButton>
                     }
                     else if (_check.Errors.Count > 0)
                     {
@@ -147,7 +147,7 @@
                         {
                             <MudCheckBox T="bool" @bind-Value="_accepted" Color="Color.Primary" Label="I understand, change it anyway" />
                         }
-                        <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mt-3" OnClick="SaveAsync" id="hp-address-save"
+                        <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mt-3" OnClick="SaveAsync"
                                    Disabled="@(!CanSave)">Try for two minutes</MudButton>
                     }
                     <MudButton Variant="Variant.Text" Class="@(_check is null ? "ml-2" : "ml-2 mt-3")" Disabled="_busy" OnClick="LoadAsync">Discard</MudButton>
