@@ -330,7 +330,7 @@
             { d => d.LockDefault, category?.IsDefault ?? false },
             { d => d.Save, async (name, isDefault) => await SaveCategoryAsync(category?.Id, name, isDefault) is null },
         };
-        await Dialogs.ShowAsync<BookmarkCategoryDialog>(category is null ? "Add category" : "Edit category", parameters, new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true });
+        await Dialogs.ShowAsync<BookmarkCategoryDialog>(category is null ? "Add category" : $"Edit {category.Name}", parameters, new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true });
     }
 
     private Task<AdminError?> SaveCategoryAsync(int? id, string name, bool isDefault) => TryChangeAsync(async (db, caller) =>
@@ -440,7 +440,7 @@
             { d => d.Groups, _groups },
             { d => d.Save, async () => await SaveBookmarkAsync(bookmark, isNew) is null },
         };
-        await Dialogs.ShowAsync<BookmarkDialog>(isNew ? "Add bookmark" : "Edit bookmark", parameters, new DialogOptions { MaxWidth = MaxWidth.Medium, FullWidth = true });
+        await Dialogs.ShowAsync<BookmarkDialog>(isNew ? "Add bookmark" : $"Edit {bookmark.Name}", parameters, new DialogOptions { MaxWidth = MaxWidth.Medium, FullWidth = true });
     }
 
     private Task<AdminError?> SaveBookmarkAsync(Bookmark bookmark, bool isNew) => TryChangeAsync(async (db, caller) =>

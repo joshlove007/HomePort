@@ -1,3 +1,5 @@
+using HomePort.Web.Admin;
+using HomePort.Web.Auth;
 using HomePort.Web.Components.Admin;
 using OwnWaters.UI.Theme;
 using Microsoft.AspNetCore.Components;
@@ -200,6 +202,121 @@ public sealed class UnsavedDialogsTests
         Assert.All(options, line => Assert.Contains("CloseOnNavigation = true", line, StringComparison.Ordinal));
     }
 
+    /// <summary>A double-click or a held Enter: the clicks come one after the other, each before the window covers the button.</summary>
+    [Fact]
+    public async Task The_same_editor_opens_once_however_often_its_asked_for()
+    {
+        var lab = new Lab();
+        var first = await lab.ShowAsync<UserDialog>("Edit robin");
+        for (var i = 0; i < 7; i++)
+        {
+            Assert.True((await (await lab.ShowAsync<UserDialog>("Edit robin")).Result)!.Canceled);
+        }
+
+        Assert.Same(first, Assert.Single(lab.Questions));
+        Assert.False(first.Result.IsCompleted);
+
+        // Once it's closed, the next click opens it again.
+        first.Close();
+        await lab.ShowAsync<UserDialog>("Edit robin");
+        Assert.Equal(2, lab.Questions.Count);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Of_two_people_the_last_one_clicked_stays_unless_the_first_has_edits(bool edited)
+    {
+        var lab = new Lab();
+        var robin = await lab.ShowAsync<UserDialog>("Edit robin");
+        robin.InjectDialog(new Editor { HasUnsavedEdits = edited });
+
+        var alex = await lab.ShowAsync<UserDialog>("Edit alex");
+
+        Assert.Equal(!edited, robin.Result.IsCompleted);
+        Assert.Equal(edited, alex.Result.IsCompleted);
+        Assert.Equal(edited ? 1 : 2, lab.Questions.Count);
+    }
+
+    /// <summary>Otherwise a yes would count for each time it was asked.</summary>
+    [Fact]
+    public async Task A_question_asked_again_counts_as_cancelled_and_the_first_still_gets_its_answer()
+    {
+        var lab = new Lab();
+        var first = UserConfirmDialog.AskAsync(lab.Dialogs, new("Delete robin", "Delete robin?", "Delete"));
+
+        Assert.False(await UserConfirmDialog.AskAsync(lab.Dialogs, new("Delete robin", "Delete robin?", "Delete")));
+        Assert.False(await UserConfirmDialog.AskAsync(lab.Dialogs, new("Delete alex", "Delete alex?", "Delete")));
+        Assert.False(first.IsCompleted);
+
+        Assert.Single(lab.Questions).Close(DialogResult.Ok(true));
+        Assert.True(await first);
+    }
+
+    [Fact]
+    public async Task The_same_message_box_opens_once_and_another_question_still_comes()
+    {
+        var lab = new Lab();
+        var first = lab.Dialogs.ShowMessageBoxAsync("Discard changes", "Close without saving?", yesText: "Discard");
+
+        Assert.Null(await lab.Dialogs.ShowMessageBoxAsync("Discard changes", "Close without saving?", yesText: "Discard"));
+        Assert.Single(lab.Questions);
+        _ = lab.Dialogs.ShowMessageBoxAsync("Install the plugin?", "It restarts.", yesText: "Install");
+        Assert.Equal(2, lab.Questions.Count);
+
+        lab.Questions[0].Close(DialogResult.Ok(true));
+        Assert.True(await first);
+    }
+
+    [Fact]
+    public async Task A_question_over_an_editor_still_opens()
+    {
+        var lab = new Lab();
+        var editor = await lab.ShowAsync<UserDialog>("Edit robin");
+
+        var answer = UserConfirmDialog.AskAsync(lab.Dialogs, new("Give admin rights?", "Sure?", "Confirm"));
+
+        Assert.Equal(2, lab.Questions.Count);
+        Assert.False(answer.IsCompleted);
+        Assert.False(editor.Result.IsCompleted);
+    }
+
+    [Fact]
+    public async Task What_was_open_on_another_page_keeps_nothing_closed()
+    {
+        var lab = new Lab();
+        await lab.ShowAsync<NameIconDialog>("Add category");
+
+        lab.Navigation.NavigateTo("/admin/groups");
+        await lab.ShowAsync<NameIconDialog>("Add category");
+
+        Assert.Equal(2, lab.Questions.Count);
+    }
+
+    /// <summary>Two switches flipped in a row: one box, and each change then goes on by itself.</summary>
+    [Fact]
+    public async Task Two_changes_that_ask_who_you_are_share_one_box()
+    {
+        var lab = new Lab();
+        var confirmed = false;
+        var tries = 0;
+        Task<AdminError?> Change() => ConfirmBox.RunAsync(lab.Dialogs, () =>
+        {
+            tries++;
+            return Task.FromResult(confirmed ? null : new AdminError(401, "Confirm it's you.") { Ask = new(ConfirmGroup.SignIn, ConfirmNeed.Any) });
+        });
+
+        var (one, two) = (Change(), Change());
+        var box = Assert.Single(lab.Questions);
+        confirmed = true;
+        box.Close(DialogResult.Ok(true));
+
+        Assert.Null(await one);
+        Assert.Null(await two);
+        Assert.Equal(4, tries);
+        Assert.Single(lab.Questions);
+    }
+
     private sealed class NoBrowser : IJSRuntime
     {
         public ValueTask<TValue> InvokeAsync<TValue>(string identifier, object?[]? args) => default;
@@ -264,6 +381,9 @@ public sealed class UnsavedDialogsTests
         public IDialogService Dialogs => _dialogs;
 
         public List<IDialogReference> Questions { get; } = [];
+
+        public Task<IDialogReference> ShowAsync<T>(string title)
+            where T : IComponent => Dialogs.ShowAsync<T>(title, new DialogParameters(), new DialogOptions());
 
         public IDialogReference Open(object dialog)
         {
