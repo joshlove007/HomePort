@@ -97,14 +97,39 @@ public sealed partial class OrganizrImport
         }
     }
 
+    /// <summary>Without the record a second import could make everything twice, and a new one would forget what other installs brought.</summary>
+    private const string DamagedRecord =
+        "HomePort's record of earlier imports (the settings section import.organizr) is damaged, so it can't tell which tabs, categories, bookmarks and groups " +
+        "are already there. Nothing was imported or changed. Restore a backup from before the damage, then import again.";
+
+    /// <exception cref="ImportException">The record can't be read. It's read before anything is written.</exception>
     private async Task<Made> ReadMadeAsync(Run run, CancellationToken cancellationToken)
     {
         var saved = await db.Settings.AsNoTracking().Where(s => s.Name == MadeSection).Select(s => new { s.Json, s.Updated }).FirstOrDefaultAsync(cancellationToken);
-        if (saved is not null && ParseObject(saved.Json)[run.SourceUuid] is JsonObject install)
+        if (saved is not null)
         {
-            var names = install[MadeGroupNames]?.Deserialize<Dictionary<int, string>>() ?? [];
-            install.Remove(MadeGroupNames);
-            return new Made(install.Deserialize<Dictionary<string, Dictionary<int, int>>>() ?? [], beforeRecord: false) { GroupNames = names, Recorded = saved.Updated };
+            if (SettingsJson.ParseObject(saved.Json) is not { } all)
+            {
+                throw new ImportException(DamagedRecord);
+            }
+
+            if (all.TryGetPropertyValue(run.SourceUuid, out var entry))
+            {
+                try
+                {
+                    var install = entry as JsonObject ?? throw new JsonException("The record of an install has no fields.");
+                    var names = install[MadeGroupNames]?.Deserialize<Dictionary<int, string>>() ?? [];
+                    install.Remove(MadeGroupNames);
+                    var kinds = install.Deserialize<Dictionary<string, Dictionary<int, int>>>()!;
+                    return kinds.ContainsValue(null!) || names.ContainsValue(null!)
+                        ? throw new JsonException("The record of an install has a null in it.")
+                        : new Made(kinds, beforeRecord: false) { GroupNames = names, Recorded = saved.Updated };
+                }
+                catch (JsonException exception)
+                {
+                    throw new ImportException(DamagedRecord, exception);
+                }
+            }
         }
 
         var compat = await db.Settings.AsNoTracking().Where(s => s.Name == "compat").Select(s => s.Json).FirstOrDefaultAsync(cancellationToken);
@@ -116,7 +141,7 @@ public sealed partial class OrganizrImport
     private async Task SaveMadeAsync(Run run, CancellationToken cancellationToken)
     {
         var row = await db.Settings.FindAsync([MadeSection], cancellationToken);
-        var all = row is null ? [] : ParseObject(row.Json);
+        var all = row is null ? [] : SettingsJson.ParseObject(row.Json)!;
         var install = JsonSerializer.SerializeToNode(run.Made.Kinds)!.AsObject();
         install[MadeGroupNames] = JsonSerializer.SerializeToNode(run.Made.GroupNames);
         all[run.SourceUuid] = install;

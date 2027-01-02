@@ -150,8 +150,26 @@ public sealed partial class OrganizrImport
         }
     }
 
-    private static void WarnUnreadable(Run run, string section) =>
-        run.Report.Warn($"{section}: not imported. HomePort can't read the settings saved for it, so they stay as they are. Repair them on their page or restore a backup, and import again.");
+    private static void WarnUnreadable(Run run, string section)
+    {
+        if (run.UnreadableNamed.Add(section))
+        {
+            run.Report.Warn($"{section}: not imported. HomePort can't read the settings saved for it, so they stay as they are. Repair them on their page or restore a backup, and import again.");
+        }
+    }
+
+    /// <summary>The settings HomePort can't read that nothing above has named: the import has nothing for them, and leaves them too.</summary>
+    private static void ReportUnreadable(Run run)
+    {
+        foreach (var name in run.Unreadable.Where(run.UnreadableNamed.Add).Order(StringComparer.Ordinal).ToList())
+        {
+            run.Report.Warn(name switch
+            {
+                DockSection => $"{name}: HomePort can't read which tabs are docked, so this stays as it is and no tab that was already there was changed. Repair it or restore a backup, and import again.",
+                _ => $"{name}: HomePort can't read what's saved there. The import changes nothing there, so it stays as it is. Repair it on its page or restore a backup.",
+            });
+        }
+    }
 
     private static void MapLdapBackend(Run run, JsonObject ldap)
     {

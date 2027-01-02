@@ -81,6 +81,7 @@ public sealed partial class OrganizrImport(
             await LinkDirectoryAccountsAsync(run, cancellationToken);
             await ImportSecretsAsync(run, cancellationToken);
             await ImportUnmappedAsync(run, cancellationToken);
+            ReportUnreadable(run);
             ReportReplaced(run);
             await SaveMadeAsync(run, cancellationToken);
             images.ReportBundledImages();
@@ -286,5 +287,8 @@ public sealed partial class OrganizrImport(
 
         /// <summary>Saved settings sections HomePort can't read.</summary>
         public HashSet<string> Unreadable { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>Those of them the report has named.</summary>
+        public HashSet<string> UnreadableNamed { get; } = new(StringComparer.Ordinal);
     }
 }

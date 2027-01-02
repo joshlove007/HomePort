@@ -1752,6 +1752,89 @@ public sealed class OrganizrImportTests
         });
     }
 
+    [Theory]
+    [InlineData("{not json")]
+    [InlineData("[]")]
+    [InlineData("""{"another-install":{"tabs":{"7":70}},"\ud800":1}""")]
+    [InlineData("""{"another-install":{"tabs":{"7":70}},"UUID":5}""")]
+    [InlineData("""{"another-install":{"tabs":{"7":70}},"UUID":null}""")]
+    [InlineData("""{"another-install":{"tabs":{"7":70}},"UUID":{"tabs":"x"}}""")]
+    [InlineData("""{"another-install":{"tabs":{"7":70}},"UUID":{"tabs":null}}""")]
+    public async Task A_damaged_record_stops_the_import_before_it_changes_anything(string damaged)
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await RunAsync(factory, organizr, apply: true);
+        var uuid = Assert.Single(await SectionAsync(factory, OrganizrImport.MadeSection)).Key;
+        damaged = damaged.Replace("UUID", uuid, StringComparison.Ordinal);
+        await factory.UpdateAsync(async db =>
+        {
+            (await db.Settings.SingleAsync(s => s.Name == OrganizrImport.MadeSection, Cancel)).Json = damaged;
+            // Would be made again.
+            db.Tabs.Remove(await db.Tabs.SingleAsync(t => t.Id == 2, Cancel));
+            await db.SaveChangesAsync(Cancel);
+        });
+        var before = await StateAsync();
+
+        foreach (var apply in new[] { false, true })
+        {
+            var stopped = await Assert.ThrowsAsync<ImportException>(() => RunAsync(factory, organizr, apply));
+            Assert.Contains("record of earlier imports", stopped.Message, StringComparison.Ordinal);
+            Assert.Contains("Restore a backup", stopped.Message, StringComparison.Ordinal);
+            Assert.Equal(before, await StateAsync());
+        }
+
+        Task<string> StateAsync() => factory.QueryAsync(async db => string.Join('\n',
+            (await db.Settings.AsNoTracking().OrderBy(s => s.Name).ToListAsync(Cancel)).Select(s => $"{s.Name} {s.Json} {s.Updated:O}")
+                .Concat((await db.Tabs.AsNoTracking().OrderBy(t => t.Id).ToListAsync(Cancel)).Select(t => $"{t.Id} {t.Name} {t.Url}"))
+                .Append($"{await db.Users.CountAsync(Cancel)} {await db.Categories.CountAsync(Cancel)} {await db.Bookmarks.CountAsync(Cancel)} {await db.AuditLog.CountAsync(Cancel)}")));
+    }
+
+    [Fact]
+    public async Task The_report_names_every_damaged_section_once_and_changes_none()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await RunAsync(factory, organizr, apply: true);
+        // What the import brings, what it only looks at, and what it has nothing for.
+        string[] sections = ["compat", "gate", "homepage.plex", "ldap", "mail", "nobodys", "oidc", "portal", "signin", "tabs.dock", "unmapped"];
+        const string Damaged = """{"\ud800":1}""";
+        await factory.UpdateAsync(async db =>
+        {
+            await db.Settings.Where(s => sections.Contains(s.Name)).ExecuteDeleteAsync(Cancel);
+            db.Settings.AddRange(sections.Select(name => new SettingsSection { Name = name, Json = Damaged, Updated = DateTime.UtcNow }));
+            await db.SaveChangesAsync(Cancel);
+        });
+
+        var report = await RunAsync(factory, organizr, apply: true);
+
+        Assert.All(sections, name => Assert.Single(report.Warnings, w => w.Message.StartsWith(name + ": ", StringComparison.Ordinal) && w.Message.Contains("HomePort can't read", StringComparison.Ordinal)));
+        Assert.DoesNotContain(report.Warnings, w => w.Message.Contains("ud800", StringComparison.Ordinal));
+        await factory.UpdateAsync(async db => Assert.Equal(sections, await db.Settings.Where(s => s.Json == Damaged).Select(s => s.Name).OrderBy(name => name).ToListAsync(Cancel)));
+    }
+
+    [Theory]
+    [InlineData("{not json")]
+    [InlineData("""{"apps":{"3":{}},"other":"\ud800"}""")]
+    public async Task While_nobody_can_tell_which_tabs_are_docked_no_tab_is_changed(string docks)
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await RunAsync(factory, organizr, apply: true);
+        await factory.UpdateAsync(async db =>
+        {
+            (await db.Tabs.SingleAsync(t => t.Id == 3, Cancel)).Url = "https://app.portal.example.test";
+            db.Settings.Add(new SettingsSection { Name = "tabs.dock", Json = docks, Updated = DateTime.UtcNow });
+            await db.SaveChangesAsync(Cancel);
+        });
+
+        var report = await RunAsync(factory, organizr, apply: true);
+
+        Assert.Equal((0, 0), (report.Count("Tabs").Created, report.Count("Tabs").Updated));
+        Assert.Single(report.Warnings, w => w.Message.StartsWith("tabs.dock: HomePort can't read which tabs are docked", StringComparison.Ordinal));
+        await factory.UpdateAsync(async db => Assert.Equal("https://app.portal.example.test", (await db.Tabs.SingleAsync(t => t.Id == 3, Cancel)).Url));
+    }
+
     [Fact]
     public async Task An_imported_tab_the_gate_or_dock_uses_now_stays_as_it_is()
     {

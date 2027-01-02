@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using HomePort.Data;
 using HomePort.Web.Admin;
+using HomePort.Web.AdminApi;
 
 namespace HomePort.Web.Compat;
 
@@ -23,24 +24,19 @@ internal sealed class CompatBody
     /// <summary>The parsed JSON body, when there was one (reorder requests send an array).</summary>
     public JsonElement? Json { get; }
 
+    private static AdminError Unreadable { get; } = new(StatusCodes.Status400BadRequest, UnreadableMessage);
+
+    public const string UnreadableMessage = "The request body can't be read as JSON, so nothing was done.";
+
     public bool IsEmpty => _values.Count == 0;
 
+    /// <summary>Reads it. JSON that can't be read is refused (<see cref="ReadJsonAsync"/>).</summary>
     public static async Task<CompatBody> ReadAsync(HttpRequest request)
     {
         var values = new Dictionary<string, string?>(StringComparer.Ordinal);
         if (IsJson(request))
         {
-            JsonElement root;
-            try
-            {
-                using var document = await JsonDocument.ParseAsync(request.Body, cancellationToken: request.HttpContext.RequestAborted);
-                root = document.RootElement.Clone();
-                if (SettingsJson.HasBrokenText(root))
-                {
-                    return new CompatBody(values, null);
-                }
-            }
-            catch (JsonException)
+            if (await ReadJsonAsync(request) is not { } root)
             {
                 return new CompatBody(values, null);
             }
@@ -66,6 +62,35 @@ internal sealed class CompatBody
         }
 
         return new CompatBody(values, null);
+    }
+
+    /// <summary>The JSON sent, or null when nothing was, which has no fields, as Organizr reads it. JSON that can't be read is a 400.</summary>
+    public static async Task<JsonElement?> ReadJsonAsync(HttpRequest request)
+    {
+        using var sent = new MemoryStream();
+        await request.Body.CopyToAsync(sent, request.HttpContext.RequestAborted);
+        return await ParseJsonAsync(request, sent);
+    }
+
+    /// <summary>The same for a body already read into <paramref name="sent"/>.</summary>
+    public static async Task<JsonElement?> ParseJsonAsync(HttpRequest request, MemoryStream sent)
+    {
+        if (!sent.GetBuffer().AsSpan(0, (int)sent.Length).ContainsAnyExcept(" \t\r\n"u8))
+        {
+            return null;
+        }
+
+        sent.Position = 0;
+        try
+        {
+            // From the stream, which may start with a byte order mark.
+            using var document = await JsonDocument.ParseAsync(sent, cancellationToken: request.HttpContext.RequestAborted);
+            return SettingsJson.HasBrokenText(document.RootElement) ? throw RequestBody.Refuse(request, Unreadable) : document.RootElement.Clone();
+        }
+        catch (JsonException)
+        {
+            throw RequestBody.Refuse(request, Unreadable);
+        }
     }
 
     public bool Has(string key) => _values.ContainsKey(key);

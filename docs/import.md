@@ -136,7 +136,10 @@ Internal tab URLs become HomePort pages: `api/v2/page/homepage` -> `/homepage`, 
 
 The import never changes a tab, category, bookmark or group it didn't make. The settings section `import.organizr`
 records what it made: per Organizr install (`uuid`) and kind, Organizr's id to HomePort's row id. Rows imported before
-HomePort kept that record are recognised by the same id and the same name (or, for tabs and bookmarks, address).
+HomePort kept that record are recognised by the same id and the same name (or, for tabs and bookmarks, address). If
+HomePort can't read the record, the import stops before it changes anything, also as a dry run: restore a backup from
+before the damage. Other settings HomePort can't read are never changed by an import: the report names each of them once,
+also those the import has nothing for. While it can't read which tabs are docked, no tab that's already there is changed.
 
 - **Same id**, or one a deleted row may have had (any up to the highest HomePort has used): Organizr's row gets a new one. Tabs and bookmarks follow their category's new id.
 - **Same name:** both stay, and Organizr's is called `Plex (2)`. Two exceptions, where Organizr's tabs or bookmarks go

@@ -65,13 +65,7 @@ internal static class ConfigCompatEndpoints
             return OrganizrResponse.Error($"Not authorized for current Route: {http.Request.PathBase}{http.Request.Path}", StatusCodes.Status401Unauthorized);
         }
 
-        var (body, broken) = await ReadBodyAsync(http.Request, cancellationToken);
-        if (broken)
-        {
-            return OrganizrResponse.Error("A name or a text in the request has half a character in it (a lone surrogate)", StatusCodes.Status422UnprocessableEntity);
-        }
-
-        if (body is null)
+        if (await ReadBodyAsync(http.Request, cancellationToken) is not { } body)
         {
             return OrganizrResponse.Error("Request body is too large", StatusCodes.Status413PayloadTooLarge);
         }
@@ -81,16 +75,15 @@ internal static class ConfigCompatEndpoints
     }
 
     /// <summary>
-    /// The JSON object sent, key by key (the last of duplicate keys wins). Anything that isn't a JSON object is empty, as
-    /// Organizr reads it; null when the body is over <see cref="MaxBodyBytes"/>. Broken when
-    /// a text in it can't be read (<see cref="SettingsJson.HasBrokenText"/>).
+    /// The JSON object sent, key by key (the last of duplicate keys wins). Other JSON, or none, is empty, as Organizr reads it;
+    /// null when the body is over <see cref="MaxBodyBytes"/>. JSON that can't be read is refused (<see cref="CompatBody.ParseJsonAsync"/>).
     /// </summary>
-    private static async Task<(Dictionary<string, JsonNode?>? Values, bool Broken)> ReadBodyAsync(HttpRequest request, CancellationToken cancellationToken)
+    private static async Task<Dictionary<string, JsonNode?>?> ReadBodyAsync(HttpRequest request, CancellationToken cancellationToken)
     {
         var values = new Dictionary<string, JsonNode?>(StringComparer.Ordinal);
         if (request.ContentType?.Contains("application/json", StringComparison.OrdinalIgnoreCase) != true)
         {
-            return (values, false);
+            return values;
         }
 
         using var buffer = new MemoryStream();
@@ -100,33 +93,20 @@ internal static class ConfigCompatEndpoints
         {
             if (buffer.Length + read > MaxBodyBytes)
             {
-                return (null, false);
+                return null;
             }
 
             buffer.Write(chunk, 0, read);
         }
 
-        try
+        if (await CompatBody.ParseJsonAsync(request, buffer) is { ValueKind: JsonValueKind.Object } sent)
         {
-            using var document = JsonDocument.Parse(buffer.ToArray());
-            if (SettingsJson.HasBrokenText(document.RootElement))
+            foreach (var property in sent.EnumerateObject())
             {
-                return (values, true);
-            }
-
-            if (document.RootElement.ValueKind == JsonValueKind.Object)
-            {
-                foreach (var property in document.RootElement.EnumerateObject())
-                {
-                    values[property.Name] = JsonNode.Parse(property.Value.GetRawText());
-                }
+                values[property.Name] = JsonNode.Parse(property.Value.GetRawText());
             }
         }
-        catch (JsonException)
-        {
-            values.Clear();
-        }
 
-        return (values, false);
+        return values;
     }
 }

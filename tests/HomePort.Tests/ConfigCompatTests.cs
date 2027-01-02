@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using HomePort.Data;
 using HomePort.Import;
+using HomePort.Web.Compat;
 using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Settings;
@@ -202,7 +203,7 @@ public sealed class ConfigCompatTests : IClassFixture<HomePortFactory>
         using var client = await Confirmed.ClientAsync(factory, await factory.AddUserAsync(Unique("admin"), GroupLevels.Admin));
         using var content = new StringContent(broken, System.Text.Encoding.UTF8, "application/json");
         var sent = await CompatCalls.SendAsync(client, new HttpRequestMessage(HttpMethod.Put, new Uri("/api/v2/config", UriKind.Relative)) { Content = content });
-        sent.AssertError(HttpStatusCode.UnprocessableEntity, "A name or a text in the request has half a character in it (a lone surrogate)");
+        sent.AssertError(HttpStatusCode.BadRequest, CompatBody.UnreadableMessage);
 
         await factory.UpdateAsync(async db =>
         {
