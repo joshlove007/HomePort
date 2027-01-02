@@ -1580,10 +1580,10 @@ settings section holds `retentionDays` (default 365, 0 keeps everything); a back
 in small batches and leaves an `audit.prune` entry. It and the other jobs that delete by age (the Logbook,
 the chat, HealthChecks results, the list of sent alerts) first ask `Hosting/CleanUpGuard.cs`, so
 a server whose clock is wrong doesn't take new entries for old: nothing is deleted in the first hour after a start, and
-when the clock is more than two days away from the last look (settings section `cleanup.clock`), or there was none yet,
-nothing for another 24 hours, with a line in the log. A server that's off for days again before those are over (on for an
+when the clock went more than two days further or less than HomePort was running since (settings section `cleanup.clock`), all
+gaps together, or nothing was known yet, nothing until HomePort has run for another 24 hours, with a line in the log. A server that's off for days again before those are over (on for an
 evening a week, say) cleans up at its next start, with ages counted from the start before. That only happens
-at the first look after a start: when the clock jumps by more than two days while HomePort runs, or the server slept, it waits
+at the first look after a start: when the clock jumps by more than two days in all while HomePort runs, or the server slept, it waits
 again. Two starts with a clock that's far ahead, also days apart, can still delete too early. A new job that deletes by age asks it too.
 
 The page shows each entry in words (`Components/Admin/Audit/AuditText.cs`): the action as a phrase ("Changed homepage

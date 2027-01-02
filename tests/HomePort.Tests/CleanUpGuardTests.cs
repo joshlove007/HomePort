@@ -39,7 +39,7 @@ public sealed class CleanUpGuardTests : IDisposable
         await AddAsync("old", Start.AddDays(-400));
         await AddAsync("new", Start.AddDays(-300));
 
-        _clock.Now = Start.AddDays(2);
+        _clock.Run(TimeSpan.FromDays(2));
         await CleanUpAsync();
 
         Assert.Equal(["new"], await LeftAsync());
@@ -55,14 +55,14 @@ public sealed class CleanUpGuardTests : IDisposable
         _clock.Now = Start.AddDays(8);
         await CleanUpAsync();
         // The Logbook and the chat ask right after, and a restart asks early: still no.
-        _clock.Now = Start.AddDays(8).AddMinutes(1);
+        _clock.Run(TimeSpan.FromMinutes(1));
         await CleanUpAsync();
-        _clock.Now = Start.AddDays(8).AddHours(20);
+        _clock.Run(TimeSpan.FromHours(20));
         await CleanUpAsync();
         Assert.Equal(["old"], await LeftAsync());
         Assert.Contains("stay for another day", Assert.Single(_log.Written), StringComparison.Ordinal);
 
-        _clock.Now = Start.AddDays(9);
+        _clock.Run(TimeSpan.FromHours(4));
         await CleanUpAsync();
         Assert.Empty(await LeftAsync());
     }
@@ -84,7 +84,7 @@ public sealed class CleanUpGuardTests : IDisposable
         Assert.Equal(["new", "old"], await LeftAsync());
         Assert.Equal(2, _log.Written.Count);
 
-        _clock.Now = Start.AddDays(3);
+        _clock.Run(TimeSpan.FromDays(1));
         await CleanUpAsync();
         Assert.Equal(["new"], await LeftAsync());
     }
@@ -93,7 +93,7 @@ public sealed class CleanUpGuardTests : IDisposable
     public async Task The_first_look_ever_waits_a_day_without_a_word()
     {
         Assert.Null(await _guard.CountFromAsync(Ct));
-        _clock.Now = Start.AddDays(1);
+        _clock.Run(TimeSpan.FromDays(1));
         Assert.Equal(Start.AddDays(1), await _guard.CountFromAsync(Ct));
 
         Assert.Empty(_log.Written);
@@ -122,7 +122,8 @@ public sealed class CleanUpGuardTests : IDisposable
         Assert.Single(_log.Written);
 
         // On for a day again: everything as usual.
-        Assert.Equal(Start.AddDays(14), await LookAsync(14));
+        _clock.Run(TimeSpan.FromDays(1));
+        Assert.Equal(Start.AddDays(14), await CleanUpAsync());
     }
 
     [Fact]
@@ -180,7 +181,8 @@ public sealed class CleanUpGuardTests : IDisposable
         Assert.Equal(["old"], await LeftAsync());
 
         // On for a day, or started again after that: it goes.
-        Assert.Equal(Start.AddDays(13), await LookAsync(13));
+        _clock.Run(TimeSpan.FromDays(1));
+        Assert.Equal(Start.AddDays(13), await CleanUpAsync());
         Assert.Empty(await LeftAsync());
     }
 
@@ -257,8 +259,94 @@ public sealed class CleanUpGuardTests : IDisposable
     {
         await SavedAsync(new { Looked = Start, WaitingSince = Start });
 
-        Assert.Null(await LookAsync(0.5, started: true));
-        Assert.Equal(Start.AddDays(1), await LookAsync(1, started: true));
+        await LookAsync(0, started: true);
+        _clock.Run(TimeSpan.FromHours(12));
+        Assert.Null(await CleanUpAsync());
+        _clock.Run(TimeSpan.FromHours(12));
+        Assert.Equal(Start.AddDays(1), await CleanUpAsync());
+    }
+
+    [Fact]
+    public async Task Several_jumps_that_are_each_short_enough_count_together()
+    {
+        await TrustedAsync();
+        await AddAsync("new", Start.AddDays(-355));
+
+        // A day and a half at a time, with a normal day between them.
+        Assert.NotNull(await LookAsync(1.5));
+        _clock.Run(TimeSpan.FromDays(1));
+        Assert.NotNull(await CleanUpAsync());
+        foreach (var day in (int[])[4, 8, 12])
+        {
+            Assert.Null(await LookAsync(day));
+        }
+
+        Assert.Equal(["new"], await LeftAsync());
+
+        // There and back is no jump at all.
+        _clock.Run(TimeSpan.FromDays(1));
+        Assert.NotNull(await CleanUpAsync());
+        Assert.NotNull(await LookAsync(14.5));
+        Assert.NotNull(await LookAsync(13));
+        Assert.NotNull(await LookAsync(14.5));
+    }
+
+    [Fact]
+    public async Task What_was_missing_before_a_wait_was_over_still_counts_after_it()
+    {
+        await TrustedAsync();
+        Assert.Null(await LookAsync(3));
+        Assert.Null(await LookAsync(4.5));
+        _clock.Run(TimeSpan.FromDays(1));
+        Assert.NotNull(await CleanUpAsync());
+
+        Assert.Null(await LookAsync(7));
+    }
+
+    [Fact]
+    public async Task The_wait_goes_by_the_time_it_ran_and_not_by_the_clock()
+    {
+        await TrustedAsync();
+        Assert.Null(await LookAsync(3));
+
+        // The clock says it's over.
+        Assert.Null(await LookAsync(4.5));
+        _clock.Run(TimeSpan.FromHours(23));
+        Assert.Null(await CleanUpAsync());
+        _clock.Run(TimeSpan.FromHours(1));
+        Assert.NotNull(await CleanUpAsync());
+    }
+
+    [Fact]
+    public async Task Days_that_it_really_ran_without_a_look_are_no_jump()
+    {
+        await TrustedAsync();
+
+        _clock.Run(TimeSpan.FromDays(5));
+
+        Assert.Equal(Start.AddDays(5), await CleanUpAsync());
+        Assert.Empty(_log.Written);
+    }
+
+    [Fact]
+    public async Task A_server_that_is_on_for_an_hour_a_day_cleans_up_as_of_a_start_some_days_before()
+    {
+        await TrustedAsync();
+        await AddAsync("old", Start.AddDays(-400));
+        List<double?> from = [];
+        for (var day = 1; day <= 9; day++)
+        {
+            _guard.Dispose();
+            _clock.Now = Start.AddDays(day).AddHours(-1);
+            _guard = Started();
+            _clock.Run(TimeSpan.FromHours(1));
+            from.Add((await CleanUpAsync() - Start)?.TotalDays);
+        }
+
+        // Three nights are more than two days off in all.
+        Assert.Equal([1, 2, null, null, null, 3, 3, 3, 6], from);
+        Assert.Empty(await LeftAsync());
+        Assert.Single(_log.Written);
     }
 
     [Fact]
@@ -291,15 +379,15 @@ public sealed class CleanUpGuardTests : IDisposable
             db.HealthCheckResults.Add(new() { Time = Start.AddDays(-60), Uuid = "uuid-old", Name = "Service", Detail = "HTTP 200" });
             await db.SaveChangesAsync(Ct);
         });
+        await TrustedAsync();
         using var scheduler = new PluginScheduler(_factory.Services.GetRequiredService<IServiceScopeFactory>(), _guard, _clock, new SchedulerHeartbeat(), NullLogger<PluginScheduler>.Instance);
         async Task<int> LeftAfterAsync(TimeSpan passed)
         {
-            _clock.Now = Start + passed;
+            _clock.Run(Start + passed - _clock.Now);
             await scheduler.TickAsync(Ct);
             return await _factory.QueryAsync(async db => await db.ChatMessages.CountAsync(Ct) + await db.HealthCheckResults.CountAsync(Ct));
         }
 
-        await TrustedAsync();
         Assert.Equal(2, await LeftAfterAsync(TimeSpan.FromMinutes(59)));
         Assert.Equal(0, await LeftAfterAsync(TimeSpan.FromMinutes(60)));
     }
@@ -307,9 +395,11 @@ public sealed class CleanUpGuardTests : IDisposable
     // The guard has been asked daily for a while.
     private async Task TrustedAsync()
     {
-        foreach (var days in (int[])[-2, -1, 0])
+        _clock.Now = Start.AddDays(-2);
+        await _guard.CountFromAsync(Ct);
+        foreach (var _ in (int[])[-1, 0])
         {
-            _clock.Now = Start.AddDays(days);
+            _clock.Run(TimeSpan.FromDays(1));
             await _guard.CountFromAsync(Ct);
         }
     }
@@ -355,13 +445,19 @@ public sealed class CleanUpGuardTests : IDisposable
 
     private sealed class Clock(DateTime now) : TimeProvider
     {
+        private TimeSpan _ran;
+
         public DateTime Now { get; set; } = now;
 
         public override long TimestampFrequency => TimeSpan.TicksPerSecond;
 
         public override DateTimeOffset GetUtcNow() => new(Now);
 
-        public override long GetTimestamp() => Now.Ticks;
+        // Setting the clock doesn't move it.
+        public override long GetTimestamp() => _ran.Ticks;
+
+        /// <summary>Time that really passes.</summary>
+        public void Run(TimeSpan time) => (Now, _ran) = (Now + time, _ran + time);
     }
 
     private sealed class Lines : ILogger<CleanUpGuard>
