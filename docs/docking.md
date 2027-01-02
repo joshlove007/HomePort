@@ -160,8 +160,9 @@ updates**. New links alone come with **Use the new manifest**. When the app also
 group editor card, it's **Approve again**, and both admins confirm. If nothing changed in the app but there's something
 you haven't allowed, HomePort lists it there; **Change what it may do** lets you allow it.
 
-A new link to a person's or a group's page belongs to the user or group editor card. If you don't allow that card, the new
-link stays hidden until you do, or until the app no longer has that card. Links you already had stay, whatever you allow.
+When an update brings a link to a person's or a group's page together with the user or group editor card it belongs to, and
+you don't allow that card, the link stays hidden until you do, or until the app no longer has that card. Any other link shows
+right away, and links you already had stay, whatever you allow.
 
 ## Account status
 

@@ -600,6 +600,7 @@ internal static class DockConnect
         var now = services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
         var tabId = 0;
         var gateChanged = false;
+        var heldLinks = string.Empty;
         var error = await AdminWrite.RunAsync(db, async () =>
         {
             if (await AdminPage.ResolveCallerAsync(db, admin, now, cancellationToken) is not { GroupId: GroupLevels.Admin } current)
@@ -699,6 +700,7 @@ internal static class DockConnect
                 }
 
                 DockHeldLinks.Note(apps.Apps.GetValueOrDefault(tab.Id) is { } before && before.Origin == dock.Origin ? before : null, dock, manifest);
+                heldLinks = dock.HeldLinks;
                 apps.Apps[tab.Id] = dock;
                 return Task.FromResult(true);
             }, cancellationToken);
@@ -717,7 +719,7 @@ internal static class DockConnect
 
         return error is null
             ? DockOutcome.Done(tabId, Allowed(manifest.Name, framing) + (refusedSurfaces.Count > 0
-                ? $" It doesn't allow HomePort to show these cards yet, so they're left out: {SurfaceLabels(refusedSurfaces)}."
+                ? $" It doesn't allow HomePort to show these cards yet, so they're left out: {SurfaceLabels(refusedSurfaces)}.{DockHeldLinks.WaitingToo(heldLinks, refusedSurfaces)}"
                 : null))
             : DockOutcome.Failed(error.Message);
     }

@@ -286,13 +286,14 @@ public sealed class DockPairingTests : IClassFixture<DockPairingTests.Fixture>
         }
 
         var tabId = 0;
-        async Task ApproveAsync(DockManifest manifest, params string[] cards)
+        async Task<string> ApproveAsync(DockManifest manifest, params string[] cards)
         {
             var draft = Draft("Held links");
             draft.Id = tabId;
             var outcome = await InScopeAsync(services => DockConnect.ConnectManuallyAsync(services, admin, Host, manifest, Everything(manifest) with { Surfaces = cards }, draft, Confirmed.Passed, Ct));
             Assert.True(outcome.Succeeded, outcome.Message);
             tabId = outcome.TabId!.Value;
+            return outcome.Message;
         }
 
         async Task<(string, string?, string?)> SavedLinksAsync()
@@ -309,6 +310,12 @@ public sealed class DockPairingTests : IClassFixture<DockPairingTests.Fixture>
         Assert.Null(await InScopeAsync(services => DockConnect.UseManifestAsync(services, admin, tabId, With("/moved/{id}", "3"), Host, Confirmed.Passed, Ct)));
         Assert.Equal(("admin.group", "/people/{id}", null), await SavedLinksAsync());
 
+        // Ticked, but its page doesn't let HomePort show it.
+        _fixture.App.RefusedPaths.Add("/dock/surface/group");
+        Assert.EndsWith("left out: Group editor card. The new link to a group's page waits with its card.", await ApproveAsync(With("/moved/{id}", "3"), "admin.user", "admin.group"), StringComparison.Ordinal);
+        Assert.Equal(("admin.group", "/people/{id}", null), await SavedLinksAsync());
+
+        _fixture.App.RefusedPaths.Clear();
         await ApproveAsync(With("/moved/{id}", "3"), "admin.user", "admin.group");
         Assert.Equal(("", "/people/{id}", "/moved/{id}"), await SavedLinksAsync());
 
@@ -316,6 +323,8 @@ public sealed class DockPairingTests : IClassFixture<DockPairingTests.Fixture>
         Assert.Equal(("", "/people/{id}", "/moved/{id}"), await SavedLinksAsync());
 
         // Back to the version without links, and forward again with the cards left out.
+        // Another admin: one may only check so many pages a minute.
+        admin = await SignInAsync();
         Assert.Null(await InScopeAsync(services => DockConnect.UseManifestAsync(services, admin, tabId, original, Host, Confirmed.Passed, Ct)));
         Assert.Equal(("", null, null), await SavedLinksAsync());
         await ApproveAsync(With("/groups/{id}", "4"));
