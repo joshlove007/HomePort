@@ -86,6 +86,12 @@ internal sealed class ShipConnectAttempt
 
     public required bool AsksPeople { get; init; }
 
+    /// <summary>SHIP sign-in was looked at when this began and is on, so this leaves it as it is.</summary>
+    public bool KeepsSignIn { get; init; }
+
+    /// <summary>The same for reading SHIP's people, when that was wished for.</summary>
+    public bool KeepsPeople { get; init; }
+
     /// <summary>The admin wished for everything inside HomePort.</summary>
     public required bool AsksFullApp { get; init; }
 
@@ -120,7 +126,7 @@ internal sealed class ShipConnectAttempt
     public ConnectReturn? Return { get; private set; }
 
     /// <summary>The return was looked at, so a second look (Try again) doesn't read it again.</summary>
-    public bool Sorted { get; set; }
+    public bool Sorted { get; private set; }
 
     public string? Code { get; set; }
 
@@ -223,16 +229,28 @@ internal sealed class ShipConnectAttempt
     public bool Open => Ended is null && (Return is null || Code is not null || Verifier is not null || Registration is not null ||
         Enum.GetValues<ConnectPart>().Any(p => this[p] is { State: ConnectState.Waiting or ConnectState.Working } or { Next: ConnectNext.TryAgain or ConnectNext.Confirm }));
 
+    /// <summary>The return was looked at. Its code is in <see cref="Code"/> now, when it's one to use, and nowhere else.</summary>
+    public void SortedOut()
+    {
+        DropReturnedCode();
+        Sorted = true;
+    }
+
+    private void DropReturnedCode()
+    {
+        lock (_lock)
+        {
+            Return = Return is null ? null : Return with { Code = [] };
+        }
+    }
+
     /// <summary>Drops what could still be used: the code, the verifier and a secret that wasn't saved.</summary>
     public void Forget()
     {
         Code = null;
         Verifier = null;
         Registration = null;
-        lock (_lock)
-        {
-            Return = Return is null ? null : Return with { Code = [] };
-        }
+        DropReturnedCode();
     }
 
     /// <param name="superseded">A newer attempt took over, and that one says how sign-in is.</param>
@@ -335,6 +353,8 @@ internal sealed class ShipConnectAttempts(TimeProvider time)
         {
             attempt.End(why);
         }
+
+        attempt.Forget();
     }
 
     private ShipConnectAttempt? Find(Func<ShipConnectAttempt, bool> which, CurrentUser caller)

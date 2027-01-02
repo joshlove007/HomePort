@@ -365,4 +365,70 @@ public sealed partial class ShipConnectTests
         Assert.Equal(ConnectState.Done, (await FinishAsync(admin, _ship.Allow(await StartAsync(admin))))[ConnectPart.SignIn].State);
         Assert.Equal(_ship.Secrets.Single(), await SecretAsync());
     }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task What_works_already_is_shown_when_only_docking_was_missing(bool people)
+    {
+        var admin = await SignInAsync();
+        await FinishAsync(admin, _ship.Allow(await StartAsync(admin)));
+        var secret = await SecretAsync();
+        await using (var scope = _app.App.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+            await db.Tabs.ExecuteDeleteAsync(Ct);
+        }
+
+        var url = await StartAsync(admin, people: people);
+        Assert.DoesNotContain("connect_", url, StringComparison.Ordinal);
+        var attempt = await FinishAsync(admin, _ship.Allow(url));
+
+        Assert.Equal((ConnectState.Done, ConnectState.Done, people ? ConnectState.Done : ConnectState.NotAsked),
+            (attempt[ConnectPart.Docking].State, attempt[ConnectPart.SignIn].State, attempt[ConnectPart.People].State));
+        Assert.Contains("left it as it is", attempt[ConnectPart.SignIn].Message, StringComparison.Ordinal);
+        Assert.Single(_ship.Exchanges);
+        Assert.Equal(secret, await SecretAsync());
+    }
+
+    [Theory]
+    [InlineData("works")]
+    [InlineData("refused")]
+    [InlineData("declined")]
+    [InlineData("docks")]
+    [InlineData("unasked")]
+    public async Task No_copy_of_the_code_or_the_secret_outlives_its_use(string how)
+    {
+        var admin = await SignInAsync();
+        _ship.Instead = how == "refused" ? _ => FakeShip.Error(HttpStatusCode.BadRequest, "invalid_grant") : null;
+        var request = new ConnectRequest(FakeShip.Origin, true, true, CookiesAccepted: true, DockOnly: how == "unasked");
+        var back = _ship.Allow((await Connect.StartAsync(admin.User, Current, request, Confirmed.Passed, Ct)).Url!, how == "declined" ? "declined" : "allowed");
+        if (how == "unasked")
+        {
+            back["connect_code"] = new string('a', 43);
+        }
+
+        if (how == "docks")
+        {
+            // Sign-in works, and docking doesn't.
+            _ship.App.FrameAncestors.Clear();
+        }
+
+        var attempt = await FinishAsync(admin, back);
+
+        Assert.Empty(attempt.Return!.Code);
+        Assert.Equal((null, null, null), (attempt.Code, attempt.Verifier, attempt.Registration));
+    }
+
+    [Fact]
+    public async Task A_secret_that_wasnt_saved_goes_after_an_hour()
+    {
+        var attempt = await WaitingAsync(await SignInAsync());
+        Assert.Empty(attempt.Return!.Code);
+        _app.Time.Offset += TimeSpan.FromMinutes(61);
+
+        Assert.True(_app.App.Services.GetRequiredService<ShipConnectAttempts>().Expire(attempt));
+
+        Assert.Equal((null, null, null), (attempt.Code, attempt.Verifier, attempt.Registration));
+    }
 }
