@@ -1645,8 +1645,8 @@ public sealed class ShipFollowerTests : IDisposable
         Item(users[0].Id)["username"] = "someone.new";
         await ReadAsync();
 
-        // The security alerts read what comes before the last "; was '", so the old name can't hold a quote.
-        Assert.Contains(await AuditAsync("user.attributes"), a => a.Detail == $"User {users[0].User.Id} 'someone.new': username from SHIP; was 'o\u2019brien'");
+        // The security alerts read what comes before the last "; was \u2018", so the old name can't hold that quote.
+        Assert.Contains(await AuditAsync("user.attributes"), a => a.Detail == $"User {users[0].User.Id} 'someone.new': username from SHIP; was \u2018o\u2019brien\u2019");
     }
 
     [Fact]

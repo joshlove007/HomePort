@@ -757,7 +757,7 @@ public sealed partial class OrganizrImport
             "Link them to the directory, or choose Make local for them, on the Users page.");
     }
 
-    // The security alerts go by what the audit log says about an account: a new address, another password, and leaving the Admins or Co-Admins.
+    // The security alerts go by what the audit log says about an account: a new address, another password, and joining or leaving the Admins or Co-Admins.
     private void NoteForAlerts(Run run, User user)
     {
         var entry = db.Entry(user);
@@ -779,7 +779,7 @@ public sealed partial class OrganizrImport
             changed.Add("password");
         }
 
-        if (from <= GroupLevels.CoAdmin && user.GroupId > GroupLevels.CoAdmin)
+        if (from != user.GroupId && (from <= GroupLevels.CoAdmin || user.GroupId <= GroupLevels.CoAdmin))
         {
             changed.Add(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"group {from} to {user.GroupId}"));
         }

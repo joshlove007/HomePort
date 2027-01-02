@@ -30,7 +30,7 @@ internal static partial class AdminHistory
             .Where(a => (a.Action == "user.update" || a.Action == "user.attributes" || a.Action == AdminEmailChanges.Action) &&
                         a.Detail != null && a.Detail.StartsWith(named) && a.Detail.Contains("email"))
             .OrderByDescending(a => a.Id).Select(a => new { a.Id, a.Time, a.Action, Detail = a.Detail! }).ToListAsync(cancellationToken);
-        var email = changes.Find(a => Lists(EmailChange(), a.Action, a.Detail));
+        var email = changes.Find(a => a.Action == "user.attributes" ? SyncedEmail(a.Detail) : Lists(EmailChange(), a.Detail));
         var hasEmail = email is null || await db.Users.AnyAsync(u => u.Id == id && u.Email != null && u.Email != string.Empty, cancellationToken);
 
         // SHIP's own link by its user id says who the person is, as in the alert about a link.
@@ -84,7 +84,7 @@ internal static partial class AdminHistory
     /// an emailed link. An account's own <c>user.update</c> (<c>PUT /api/v2/users/{id}</c>) took its current password.
     /// </summary>
     public static bool IsPasswordReset(string action, int? by, string detail, int id) =>
-        action is "user.password-reset" or PasswordRecovery.ResetAction || (action == "user.update" && by != id && Lists(PasswordSet(), action, detail));
+        action is "user.password-reset" or PasswordRecovery.ResetAction || (action == "user.update" && by != id && Lists(PasswordSet(), detail));
 
     // The ids of the accounts the log knows by this name, for one that was renamed before it was deleted.
     private static async Task<HashSet<string>> HadNameAsync(IQueryable<AuditEntry> log, string username, CancellationToken cancellationToken)
@@ -103,9 +103,7 @@ internal static partial class AdminHistory
                 ids.Add(id.ToString(CultureInfo.InvariantCulture));
             }
 
-            // The whole name: another's can start with this one and a quote.
-            if (entry.Detail is { } detail && Head().Match(detail) is { Success: true } head && NameEnd(entry.Action, detail) is var end && end >= head.Length &&
-                detail.AsSpan(head.Length, end - head.Length).Equals(username, StringComparison.OrdinalIgnoreCase))
+            if (entry.Detail is { } detail && Head().Match(detail) is { Success: true } head && IsNamed(entry.Action, detail[head.Length..], username))
             {
                 ids.Add(head.Groups[1].Value);
             }
@@ -114,29 +112,50 @@ internal static partial class AdminHistory
         return ids;
     }
 
-    /// <summary>
-    /// Where the name in "User 5 'bob': email" ends. A name can hold anything, also text like this one's, but what HomePort
-    /// writes after it holds no quote: so at the last one. Only a new name from SHIP goes on with the old one
-    /// ("; was 'bob'"), which has no quote either (<c>ShipFollower</c>).
-    /// </summary>
-    private static int NameEnd(string action, string detail)
+    // The whole name: another's can start with this one and a quote.
+    private static bool IsNamed(string action, string named, string username)
     {
-        var end = detail.Length - 1;
-        if (action == "user.attributes" && detail.EndsWith('\'') && detail.LastIndexOf("; was '", StringComparison.Ordinal) is > 0 and var was)
+        if (action == "user.attributes")
         {
-            end = was;
+            if (ClearSync(named) is not { } clear)
+            {
+                return named.StartsWith(username + "': ", StringComparison.OrdinalIgnoreCase);
+            }
+
+            named = clear;
         }
 
-        return detail.LastIndexOf('\'', end);
+        return named.LastIndexOf('\'') is >= 0 and var end && named.AsSpan(0, end).Equals(username, StringComparison.OrdinalIgnoreCase);
     }
 
-    private static bool Lists(Regex change, string action, string detail) => change.IsMatch(detail[(NameEnd(action, detail) + 1)..]);
+    /// <summary>
+    /// Whether the list of changes in "User 5 'bob': email" has <paramref name="change"/>. A name can hold anything, also text like
+    /// this one's, but what HomePort writes after it holds no quote: so the list starts after the last one.
+    /// </summary>
+    private static bool Lists(Regex change, string detail) => change.IsMatch(detail[(detail.LastIndexOf('\'') + 1)..]);
+
+    /// <summary>Whether SHIP or another sync gave the account another address. Where an entry can be read two ways, one that says so counts.</summary>
+    private static bool SyncedEmail(string detail) => ClearSync(detail) is { } clear ? Lists(EmailChange(), clear) : SyncedEmailSomewhere().IsMatch(detail);
+
+    /// <summary>
+    /// A <c>user.attributes</c> entry up to the old name that SHIP's end with ("; was \u2018bob\u2019", <c>ShipFollower</c>), so the last
+    /// quote in it is the new name's. Null when nobody can tell: entries from before that had the old name in the same quotes as
+    /// the new one, and a source's name could hold one too.
+    /// </summary>
+    private static string? ClearSync(string detail) =>
+        detail.EndsWith('\u2019') && detail.LastIndexOf("; was \u2018", StringComparison.Ordinal) is > 0 and var was ? detail[..was]
+        : detail.EndsWith(" from SHIP", StringComparison.Ordinal) || detail.EndsWith(", as before SHIP", StringComparison.Ordinal) ? detail
+        : null;
 
     private static string Day(DateTime time) => time.ToString("d MMMM yyyy", CultureInfo.InvariantCulture) + " (UTC)";
 
     // In the list of what changed.
     [GeneratedRegex(@"^: (?:.*, )?email(?: removed)?(?:,|;| from |$)")]
     private static partial Regex EmailChange();
+
+    // The same list after any quote, with nothing in it but names of fields.
+    [GeneratedRegex(@"': (?:[^':;,]+, )*email(?: removed)?(?:, [^':;,]+)* from ")]
+    private static partial Regex SyncedEmailSomewhere();
 
     [GeneratedRegex(@"^: (?:.*, )?password(?:,|;|$)")]
     private static partial Regex PasswordSet();

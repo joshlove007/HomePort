@@ -143,14 +143,17 @@ public sealed class ImportCliConsoleTests
         string[] apply = ["import", "--db", organizr.DatabasePath, "--config", organizr.ConfigPath, "--apply"];
         var (previousDataPath, previousTimeout) = (Environment.GetEnvironmentVariable("HomePort__DataPath"), Mailer.Timeout);
         using var output = new StringWriter();
-        var alice = 0;
+        var (alice, admin, adminName) = (0, 0, string.Empty);
         try
         {
             Environment.SetEnvironmentVariable("HomePort__DataPath", data.Path);
             Assert.Equal(0, await ImportCli.TryRunAsync(apply, TextWriter.Null));
             await ChangeAsync(data.Path, async db =>
             {
-                (await db.Users.FirstAsync(u => u.GroupId == GroupLevels.Admin && u.Email != null)).Email = "admin-before@example.test";
+                // The import makes this one an Admin again, with Organizr's password.
+                var first = await db.Users.FirstAsync(u => u.GroupId == GroupLevels.Admin && u.Email != null);
+                (admin, adminName, first.GroupId, first.Email) = (first.Id, first.Username, GroupLevels.CoAdmin, "admin-before@example.test");
+                first.PasswordHash = "$2y$10$" + new string('b', 53);
                 // The import makes this one an ordinary account again.
                 var other = await db.Users.SingleAsync(u => u.Username == "alice");
                 (alice, other.GroupId, other.Email) = (other.Id, GroupLevels.CoAdmin, "alice-before@example.test");
@@ -176,6 +179,8 @@ public sealed class ImportCliConsoleTests
         {
             Assert.Equal(2, await db.AuditLog.CountAsync(a => a.Action == AdminEmailChanges.Action && a.Username == "command line"));
             // What later looks at the log go by.
+            var promoted = $"User {admin} '{adminName}'";
+            Assert.Equal($"{promoted}: email, password, group 1 to 0, from Organizr", (await db.AuditLog.SingleAsync(a => a.Action == "user.update" && a.Detail!.StartsWith(promoted))).Detail);
             Assert.Equal($"User {alice} 'alice': email, password, group 1 to 4, from Organizr", (await db.AuditLog.SingleAsync(a => a.Action == "user.update" && a.Detail!.Contains("'alice'"))).Detail);
         });
     }

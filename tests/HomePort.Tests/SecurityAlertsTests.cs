@@ -1895,8 +1895,21 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
     [InlineData("user.update", "User {0} 'x': username, email, group 3 to 4", true)]
     [InlineData("user.attributes", "User {0} 'x': email, other emails from Keycloak", true)]
     [InlineData("user.attributes", "User {0} 'x': username, email from SHIP; was 'y'", true)]
-    [InlineData("user.attributes", "User {0} 'x': username, email from SHIP; was 'y': username from SHIP; was \u2019z'", true)]
-    [InlineData("user.attributes", "User {0} 'y': email from SHIP; was 'z': username from SHIP; was 'x'", false)]
+    // From before the old name had quotes of its own: whatever it can mean is named.
+    [InlineData("user.attributes", "User {0} 'x': username, email from SHIP; was 'y; was 'z'", true)]
+    [InlineData("user.attributes", "User {0} 'x': username, email from SHIP; was 'o'brien'", true)]
+    [InlineData("user.attributes", "User {0} 'x': username, email from SHIP; was 'y': username from SHIP; was 'z'", true)]
+    [InlineData("user.attributes", "User {0} 'y': email from SHIP; was 'z': username from SHIP; was 'x'", true)]
+    [InlineData("user.attributes", "User {0} 'x': email from Sam's sign-in", true)]
+    [InlineData("user.attributes", "User {0} 'x': username from SHIP; was 'a, email, b'", false)]
+    [InlineData("user.attributes", "User {0} 'x': username, email from SHIP; was \u2018y\u2019", true)]
+    [InlineData("user.attributes", "User {0} 'x': username, email from SHIP; was \u2018y; was \u2019z\u2019", true)]
+    [InlineData("user.attributes", "User {0} 'y': email from SHIP; was \u2018z\u2019': username from SHIP; was \u2018x\u2019", false)]
+    [InlineData("user.attributes", "User {0} 'y': email from SHIP; was 'z': username from SHIP; was \u2018x\u2019", false)]
+    [InlineData("user.attributes", "User {0} 'x': username from SHIP; was \u2018a, email, b\u2019", false)]
+    [InlineData("user.attributes", "User {0} 'y': email from SHIP': display name from SHIP", false)]
+    [InlineData("user.attributes", "User {0} 'x': email, as before SHIP", true)]
+    [InlineData("user.attributes", "User {0} 'x': email (same address) from SHIP", false)]
     [InlineData("user.update", "User {0} 'bob': email; was 'alice'", false)]
     [InlineData("user.update", "User {0} 'bob': email; was 'alice': email", true)]
     [InlineData("user.attributes", "User {0} 'x; was 'y': email from SHIP; was 'z'", true)]
@@ -2048,24 +2061,25 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         var first = await Factory.AddUserAsync("alerts-told-a", GroupLevels.User);
         var same = await Factory.AddUserAsync("alerts-told-b", GroupLevels.User);
         var higher = await Factory.AddUserAsync("alerts-told-c", GroupLevels.CoAdmin);
+        var imported = await Factory.AddUserAsync("alerts-told-d", GroupLevels.CoAdmin);
         await ScanAsync();
 
         await SetGroupAsync(first, GroupLevels.Admin, "alerts-actor");
         await AuditAsync("user.password-reset", $"User {first.Id} 'alerts-told-a'", null);
-        foreach (var (user, from) in new[] { (same, GroupLevels.User), (higher, GroupLevels.CoAdmin) })
+        foreach (var (user, changed) in new[] { (same, "group 4 to 0, password"), (higher, "group 1 to 0, password"), (imported, "password, group 1 to 0, from Organizr") })
         {
             await Factory.UpdateAsync(async db =>
             {
                 (await db.Users.SingleAsync(u => u.Id == user.Id, Ct)).GroupId = GroupLevels.Admin;
                 await db.SaveChangesAsync(Ct);
             });
-            await AuditAsync("user.update", $"User {user.Id} '{user.Username}': group {from} to 0, password", null);
+            await AuditAsync("user.update", $"User {user.Id} '{user.Username}': {changed}", null);
         }
 
         var raised = await ScanAsync();
         Assert.Single(raised, a => a.Title == "Password reset for admin alerts-told-a");
         Assert.DoesNotContain(PasswordReset, Assert.Single(raised, a => a.Title == "alerts-told-a is now an Admin").Text, StringComparison.Ordinal);
-        foreach (var name in new[] { "alerts-told-b", "alerts-told-c" })
+        foreach (var name in new[] { "alerts-told-b", "alerts-told-c", "alerts-told-d" })
         {
             Assert.Contains(PasswordReset, Assert.Single(raised, a => a.Account == name).Text, StringComparison.Ordinal);
         }
@@ -2120,18 +2134,24 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         Assert.DoesNotContain("was deleted", Assert.Single(await ScanAsync(), a => a.Title == "alerts-same-start is now an Admin").Text, StringComparison.Ordinal);
     }
 
-    [Fact]
-    public async Task A_deleted_account_counts_by_the_name_it_had_before()
+    [Theory]
+    [InlineData("user.update", "User {0} 'Alerts-Old-{0}': password")]
+    [InlineData("user.attributes", "User {0} 'Alerts-Old-{0}': username from SHIP; was \u2018x\u2019")]
+    [InlineData("user.attributes", "User {0} 'Alerts-Old-{0}': username from SHIP; was 'y; was 'z'")]
+    [InlineData("user.attributes", "User {0} 'Alerts-Old-{0}': email from Sam's sign-in")]
+    public async Task A_deleted_account_counts_by_the_name_it_had_before(string action, string detail)
     {
         await UseSettingsAsync();
-        var user = await Factory.AddUserAsync("alerts-old-name", GroupLevels.User);
+        // Of its own, as the log stays for the next case.
+        var gone = Random.Shared.Next(1_000_000, int.MaxValue);
+        var user = await Factory.AddUserAsync($"alerts-old-{gone}", GroupLevels.User);
         await ScanAsync();
-        await AuditAsync("user.update", "User 99998 'Alerts-Old-Name': password", null);
-        await AuditAsync("user.update", "User 99998 'alerts-renamed': username", null);
-        await AuditAsync("user.delete", "User 99998 'alerts-renamed'", null);
+        await AuditAsync(action, string.Format(System.Globalization.CultureInfo.InvariantCulture, detail, gone), null);
+        await AuditAsync("user.update", $"User {gone} 'alerts-renamed': username", null);
+        await AuditAsync("user.delete", $"User {gone} 'alerts-renamed'", null);
         await SetGroupAsync(user, GroupLevels.Admin, "alerts-actor");
 
-        var alert = Assert.Single(await ScanAsync(), a => a.Title == "alerts-old-name is now an Admin");
+        var alert = Assert.Single(await ScanAsync(), a => a.Title == $"alerts-old-{gone} is now an Admin");
         Assert.Contains("Another account with this user name was deleted on ", alert.Text, StringComparison.Ordinal);
     }
 
