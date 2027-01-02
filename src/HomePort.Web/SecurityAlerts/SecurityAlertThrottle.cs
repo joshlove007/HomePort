@@ -149,7 +149,7 @@ internal sealed class SecurityAlertThrottle
         {
             Id = Guid.NewGuid(),
             Title = $"{count} more: {first.Title}",
-            Text = $"{count} more alert(s) like \"{first.Title}\" were held back in the {minutes} minutes after it.{named} The audit log has each one.",
+            Text = $"{count} more alert(s) like \"{first.Title}\"{(first.How is null ? string.Empty : $", {first.How},")} were held back in the {minutes} minutes after it.{named} The audit log has each one.",
             Time = now,
             Count = slot.HeldBack,
             Subjects = slot.Names,
