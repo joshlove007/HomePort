@@ -1549,7 +1549,7 @@ public sealed partial class ShipConnectTests : IAsyncDisposable
         Assert.True(attempt[ConnectPart.SignIn].State == ConnectState.Done, attempt[ConnectPart.SignIn].Message);
         Assert.Equal((false, false), (provider.LinkAdmins, provider.TrustUsernames));
         Assert.Contains("groups", provider.Scopes);
-        Assert.Equal(["Crew"], provider.HeldGroups!);
+        Assert.Equal(["Crew"], provider.HeldGroups);
 
         var held = Assert.Single(await HeldMappings.ReadAsync(_app.Scopes, admin.User, OidcPresets.Ship, Ct));
         Assert.Equal((GroupLevels.Admin, "anna, ben"), (held.Level, string.Join(", ", held.People!.Values.Order(StringComparer.Ordinal))));
@@ -1559,10 +1559,10 @@ public sealed partial class ShipConnectTests : IAsyncDisposable
         Assert.NotNull((await HeldMappings.AllowAsync(_app.Scopes, admin.User, held, new Confirmation(null), Ct))?.Ask);
         var fewer = held with { People = held.People!.Take(1).ToDictionary() };
         Assert.Equal(HeldMappings.Changed, (await HeldMappings.AllowAsync(_app.Scopes, admin.User, fewer, Confirmed.Passed, Ct))?.Message);
-        Assert.Equal(["Crew"], (await ConfigAsync()).GetProvider(OidcPresets.Ship).HeldGroups!);
+        Assert.Equal(["Crew"], (await ConfigAsync()).GetProvider(OidcPresets.Ship).HeldGroups);
 
         Assert.Null(await HeldMappings.AllowAsync(_app.Scopes, admin.User, held, Confirmed.Passed, Ct));
-        Assert.Empty((await ConfigAsync()).GetProvider(OidcPresets.Ship).HeldGroups!);
+        Assert.Empty((await ConfigAsync()).GetProvider(OidcPresets.Ship).HeldGroups);
         Assert.True(await _app.WithDbAsync(db => db.AuditLog.AnyAsync(a => a.Action == OidcAdminActions.AdminGroupsAction && a.Detail!.Contains("Crew"), Ct)));
     }
 
@@ -1753,7 +1753,7 @@ public sealed partial class ShipConnectTests : IAsyncDisposable
 
         Assert.Null(held.People);
         Assert.NotNull(await HeldMappings.AllowAsync(_app.Scopes, admin.User, held, Confirmed.Passed, Ct));
-        Assert.Equal(["Secret admins"], (await ConfigAsync()).GetProvider(OidcPresets.Ship).HeldGroups!);
+        Assert.Equal(["Secret admins"], (await ConfigAsync()).GetProvider(OidcPresets.Ship).HeldGroups);
     }
 
     [Fact]
@@ -1768,7 +1768,7 @@ public sealed partial class ShipConnectTests : IAsyncDisposable
         Assert.Null(await OidcAdminActions.SaveProviderAsync(_app.Scopes, admin.User, OidcPresets.Ship, form, SecretStore.Masked, Confirmed.Passed, Ct));
 
         var saved = (await ConfigAsync()).GetProvider(OidcPresets.Ship);
-        Assert.Equal(("Our SHIP", "Crew"), (saved.Name, Assert.Single(saved.HeldGroups!)));
+        Assert.Equal(("Our SHIP", "Crew"), (saved.Name, Assert.Single(saved.HeldGroups)));
     }
 
     [Fact]

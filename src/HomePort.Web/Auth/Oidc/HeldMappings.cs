@@ -154,7 +154,7 @@ internal static class HeldMappings
 
             // Inside the lock, and the same address and client as the list's: that list was SHIP's own.
             var provider = FormSnapshot.Copy(config.GetProvider(providerId));
-            provider.HeldGroups = [.. (provider.HeldGroups ?? []).Where(g => !g.Equals(now.Group, StringComparison.OrdinalIgnoreCase))];
+            provider.HeldGroups = [.. provider.HeldGroups.Where(g => !g.Equals(now.Group, StringComparison.OrdinalIgnoreCase))];
             provider.HeldFor = provider.HeldGroups.Count == 0 ? null : provider.HeldFor;
             await store.SaveAsync(OidcProviderSettings.SectionFor(providerId), provider, cancellationToken);
             AdminAudit.Add(db, caller, call.Time, OidcAdminActions.AdminGroupsAction,
@@ -250,7 +250,7 @@ internal static class HeldMappings
     private static async Task<IReadOnlyList<HeldMapping>> HeldAsync(HomePortDb db, OidcConfig config, string providerId, CancellationToken cancellationToken)
     {
         var provider = config.GetProvider(providerId);
-        if (provider.HeldGroups is not { Count: > 0 })
+        if (provider.HeldGroups.Count == 0)
         {
             return [];
         }

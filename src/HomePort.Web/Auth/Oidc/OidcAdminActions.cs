@@ -155,7 +155,7 @@ internal static class OidcAdminActions
             }
 
             await store.SaveAsync(OidcProviderSettings.SectionFor(id), provider, cancellationToken);
-            AuditHeldToo(call, id, provider.HeldGroups!.Except(before.Providers[id].HeldGroups!));
+            AuditHeldToo(call, id, provider.HeldGroups.Except(before.Providers[id].HeldGroups));
         }
 
         SettingsRepair.Audit(call.Db, call.Caller, call.Time, OidcSettings.Section, stored);
@@ -284,7 +284,7 @@ internal static class OidcAdminActions
         var shared = await store.GetAsync<OidcSettings>(OidcSettings.Section, cancellationToken);
         var after = OidcAdminRights.HoldAfter(preset, stored, submitted, shared, g => agreed?.LetGo.Any(a => a.Is(providerId, g)) == true);
         var letGo = hold is null ? after.LetGo : [];
-        submitted.HeldGroups = [.. (hold is null ? after.Groups : [.. stored.HeldGroups ?? [], .. hold, .. after.Too]).Distinct(StringComparer.OrdinalIgnoreCase)];
+        submitted.HeldGroups = [.. (hold is null ? after.Groups : [.. stored.HeldGroups, .. hold, .. after.Too]).Distinct(StringComparer.OrdinalIgnoreCase)];
         submitted.HeldFor = submitted.HeldGroups.Count == 0 ? null : hold is null ? after.For : OidcAdminRights.AddressText(preset, submitted);
         // Only Connect gives what to hold, and there it's SHIP. A form can't say so.
         submitted.ConnectedShip = hold is null ? stored.ConnectedShip : ShipSignIn.Origin(submitted.DiscoveryUrl);

@@ -657,7 +657,7 @@ public sealed class ConfigCompatTests : IClassFixture<HomePortFactory>
         await using (var scope = factory.Services.CreateAsyncScope())
         {
             var provider = await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetAsync<OidcProviderSettings>("oidc.entra", Cancel);
-            Assert.Equal(["Crew", "/Crew"], provider.HeldGroups!);
+            Assert.Equal(["Crew", "/Crew"], provider.HeldGroups);
         }
 
         var mappings = """{"family":3,"/Crew":0,"Bosses":0}""";
