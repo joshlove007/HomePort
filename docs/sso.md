@@ -188,7 +188,7 @@ HomePort open at its public address. HomePort connects to one SHIP at a time. No
 connecting: group mappings that would do that are held back. HomePort shows each one with the people in the group, on the
 result page, under Groups and on the SHIP and single sign-on pages, and it counts only once you tick it and choose **Allow**.
 Changing the mapping or saving the provider doesn't let it go, and a new mapping for the same group written another way
-(`/Crew` next to `Crew`) is held back too. Someone whose group both the held-back mapping and another one find gets nothing
+(`/Crew` next to `Crew`) is held back too, also when an import from Organizr brings it: its report names it. Someone whose group both the held-back mapping and another one find gets nothing
 through the other one either until you allow it. Until then it gives nobody its level, and whoever is an
 Admin or Co-Admin already stays what they are. HomePort needs SHIP's people for that list, so connect with **People and
 groups**. Your other ways to sign in stay as they are.
@@ -233,6 +233,20 @@ it when HomePort can tell. A mapping that was held back stays held back.
 If HomePort's public address changes in between, SHIP's admin has to allow it again. When signing in with SHIP works
 already, HomePort keeps it as it is, unless you ask for a new one. A new one means a new secret in SHIP, so the old one stops. If that goes wrong halfway, signing in with SHIP may
 stop until you connect again; the Local account keeps working.
+
+**To undo it,** there's no single button yet. The result page lists these steps too, under **How to undo this**, and only the ones
+there's something to undo for:
+
+1. Make sure an Admin can sign in without SHIP, for example with the
+   Local account (**Admin → Sign-in → Single sign-on → Local account**). HomePort refuses to turn SHIP's sign-in off when no Admin
+   could sign in any more.
+2. If HomePort follows SHIP's people, choose **Turn off** under **Users and groups from SHIP**. **Put back as before** also
+   undoes what following changed about people.
+3. On SHIP's page under **Single sign-on**, switch off **Show this provider on the sign-in page** and save. Whoever only has SHIP
+   to sign in with can't get in any more.
+4. Under **Tabs**, choose **Delete…** in the menu of SHIP's tab.
+
+SHIP keeps its side until an admin removes HomePort there.
 
 ### Set it up by hand
 

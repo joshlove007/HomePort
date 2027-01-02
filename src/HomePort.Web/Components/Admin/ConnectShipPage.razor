@@ -134,6 +134,31 @@
                     }
                 }
             }
+            @if (_undo is { Any: true } undo && !attempt.Running && (attempt.Return is not null || attempt.Ended is not null))
+            {
+                <details class="hp-ship-rest mt-3" data-hp-connect-undo>
+                    <summary>How to undo this</summary>
+                    @if (undo.Provider is not null || undo.People)
+                    {
+                        <p class="mt-2 mb-1">First make sure an Admin can sign in without SHIP, for example with the <a href="/admin/oidc/ship/local-account">Local account</a>. Otherwise HomePort refuses to turn SHIP's sign-in off.</p>
+                    }
+                    <ol class="hp-ship-changes">
+                        @if (undo.People)
+                        {
+                            <li>Stop following SHIP: under <a href="@ShipDirectoryPage.Path">Users and groups from SHIP</a>, choose <strong>Turn off</strong>. “Put back as before” also undoes what it changed about people.</li>
+                        }
+                        @if (undo.Provider is { } provider)
+                        {
+                            <li>Turn SHIP's sign-in off: under <a href="@($"/admin/oidc/{attempt.ProviderId}")">Single sign-on, @provider</a>, switch off <strong>Show this provider on the sign-in page</strong> and save. Whoever only has SHIP to sign in with can't get in any more.</li>
+                        }
+                        @if (undo.Tab is { } tab)
+                        {
+                            <li>Remove SHIP's tab: under <a href="/admin/tabs">Tabs</a>, choose <strong>Delete…</strong> in the menu of “@tab”.</li>
+                        }
+                    </ol>
+                    <p class="mb-0">SHIP keeps its side until an admin removes HomePort there.</p>
+                </details>
+            }
         }
     }
     else
@@ -263,6 +288,7 @@
     private bool _linked = true;
     private bool _framed;
     private bool _canRemove;
+    private ConnectUndo? _undo;
     private string? _message;
 
     private Uri Current => new(Navigation.BaseUri);
@@ -470,7 +496,11 @@
         StateHasChanged();
     });
 
-    private async Task LoadRemovableAsync() => _canRemove = _attempt is { Ended: not null } attempt && await Connect.CanRemoveTabAsync(attempt);
+    private async Task LoadRemovableAsync()
+    {
+        _canRemove = _attempt is { Ended: not null } attempt && await Connect.CanRemoveTabAsync(attempt);
+        _undo = _attempt is { Running: false } done ? await Connect.UndoAsync(done) : null;
+    }
 
     internal async Task RemoveTabAsync(ShipConnectAttempt attempt)
     {

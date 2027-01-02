@@ -120,6 +120,7 @@ public sealed partial class OrganizrImport
         IReadOnlySet<string> storedSecrets = run.Options.SkipSecrets
             ? await db.Secrets.Select(s => s.Name).ToHashSetAsync(StringComparer.Ordinal, cancellationToken)
             : new HashSet<string>();
+        var holdBack = await holdBackMappings(run.Options, cancellationToken);
         foreach (var (name, values) in sections)
         {
             count.Read++;
@@ -131,6 +132,12 @@ public sealed partial class OrganizrImport
             {
                 count.Updated++;
             }
+        }
+
+        // Once all of them are written: a provider without mappings of its own goes by the shared ones.
+        foreach (var note in await holdBack(cancellationToken))
+        {
+            run.Report.Warn(note);
         }
     }
 

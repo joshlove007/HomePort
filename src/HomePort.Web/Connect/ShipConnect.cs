@@ -24,6 +24,12 @@ namespace HomePort.Web.Connect;
 /// <param name="DockOnly">Just the tab, for a SHIP that docks but can't be connected in one go.</param>
 internal sealed record ConnectRequest(string? Address, bool People, bool FullApp, bool CookiesAccepted, bool ReplacesSignIn = false, bool DockOnly = false);
 
+/// <summary>What is set up at a SHIP and can be undone by hand: following its people, its provider's name while it's on, and its docked tab.</summary>
+internal sealed record ConnectUndo(bool People, string? Provider, string? Tab)
+{
+    public bool Any => People || Provider is not null || Tab is not null;
+}
+
 /// <summary>What HomePort knows about connecting to an address without asking anybody there.</summary>
 internal sealed record ConnectLook(string? Ship, string? Problem)
 {
@@ -865,6 +871,25 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
             : attempt.AddedTab is not null ? $"The tab “{attempt.TabName}” was added before that. HomePort kept it, as an ordinary docked app: remove it if that isn't your SHIP. "
             : $"The tab “{attempt.TabName}”, which you had already, stays docked: look at it under Tabs if that isn't your SHIP. ";
     }
+
+    /// <summary>What there is to undo by hand at this attempt's SHIP, whether it set that up or found it. What can't be read isn't named.</summary>
+    public async Task<ConnectUndo> UndoAsync(ShipConnectAttempt attempt)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var store = services.GetRequiredService<SettingsStore>();
+        var config = await OidcConfig.LoadAsync(store, CancellationToken.None);
+        var (preset, provider) = (OidcPresets.Find(attempt.ProviderId)!, config.GetProvider(attempt.ProviderId));
+        ShipDirectorySettings? following = null;
+        string? tab = null;
+        await ReadsAsync(async () => following = await ShipMode.StoredAsync(store, CancellationToken.None));
+        await ReadsAsync(async () => tab = (await DockedAsync(services.GetRequiredService<HomePortDb>(), store, attempt.Ship, CancellationToken.None))?.Tab.Name);
+        return new(
+            following is { On: true } && following.Issuer == attempt.Ship,
+            provider.Enabled && OriginOf(preset, config) == attempt.Ship ? preset.NameFor(provider) : null,
+            tab);
+    }
+
     /// <summary>Whether the page offers <see cref="RemoveTabAsync"/>: only while the tab is exactly as this attempt saved it.</summary>
     public async Task<bool> CanRemoveTabAsync(ShipConnectAttempt attempt)
     {

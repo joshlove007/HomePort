@@ -78,6 +78,7 @@ internal static partial class ImportRunner
     {
         var importer = ActivatorUtilities.CreateInstance<OrganizrImport>(services, (KeepCredentialAddresses)CredentialBindings.KeepForImport,
             (ForgetProviderTrust)Auth.Oidc.OidcAdminRights.ForgetForImport,
+            (HoldBackMappings)((options, token) => Auth.Oidc.OidcAdminActions.HoldForImportAsync(services, options, token)),
             (ServerAddresses)CredentialBindings.ServerAddressesForImport, (SecretAddresses)CredentialBindings.SecretAddressesForImport,
             (CanReadSettings)Backups.SettingsCheck.CanBeRead);
         // Turning SHIP's users on takes the import's lock as well, so asked again here the answer holds until the import is done.
