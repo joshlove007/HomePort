@@ -62,6 +62,10 @@ else if (_provider is not null)
     }
 
     <BrowserZone><ShipActivityNote ProviderId="@_preset.Id" /></BrowserZone>
+    @if (_isAdmin && _provider.HeldGroups is { Count: > 0 })
+    {
+        <HeldMappingsPanel ProviderId="@_preset.Id" />
+    }
     @if (_preset.Id == OidcPresets.Ship && _isAdmin)
     {
         <MudText Class="mb-4"><MudLink Href="/admin/oidc/ship/setup">Set up from SHIP's address</MudLink>, with the steps to register HomePort in SHIP.</MudText>

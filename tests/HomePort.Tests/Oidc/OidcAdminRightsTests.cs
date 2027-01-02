@@ -127,6 +127,7 @@ public sealed class OidcAdminRightsTests
             IdentityMapping => new IdentityMapping { Email = "other" },
             _ when name == nameof(OidcProviderSettings.UpdateGroupsOnLogin) => OidcProviderSettings.UpdateOn,
             _ when type == typeof(string) => "other",
+            _ when name == nameof(OidcProviderSettings.HeldGroups) => new List<string> { "Owners" },
             _ when type == typeof(List<string>) => new List<string> { "other" },
             _ when type == typeof(DateOnly?) => new DateOnly(2030, 1, 1),
             _ when type == typeof(DateTime?) => new DateTime(2030, 1, 1, 0, 0, 0, DateTimeKind.Utc),

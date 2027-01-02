@@ -34,6 +34,9 @@ internal enum ConnectNext
     /// <summary>HomePort can repeat just that, without asking SHIP's admin.</summary>
     TryAgain,
 
+    /// <summary>The same, once the admin confirmed again that it's them: their account changed meanwhile.</summary>
+    Confirm,
+
     /// <summary>It needs SHIP's page and Allow once more.</summary>
     NewAllow,
 }
@@ -92,10 +95,19 @@ internal sealed class ShipConnectAttempt
     public required string LogoutUri { get; init; }
 
     /// <summary>The admin's security stamp when they confirmed it's them: their account must still be the same when sign-in is saved.</summary>
-    public required string Stamp { get; init; }
+    public required string Stamp { get; set; }
 
     /// <summary>SHIP sign-in was on already, so a new secret may have ended the one it had.</summary>
-    public required bool HadSignIn { get; init; }
+    public required bool HadSignIn { get; set; }
+
+    /// <summary>The code may have reached SHIP, which makes a new secret for it and ends the old one.</summary>
+    public bool Sent { get; set; }
+
+    /// <summary>It came back after more than the 10 minutes a pairing lasts.</summary>
+    public bool Late { get; set; }
+
+    /// <summary>Ends the attempt on time (<see cref="ShipConnectAttempts.KeptFor"/>).</summary>
+    public ITimer? Timer { get; set; }
 
     /// <summary>Gone once the code is spent. It never leaves the server but in the exchange.</summary>
     public string? Verifier { get; set; }
@@ -115,8 +127,8 @@ internal sealed class ShipConnectAttempt
     /// <summary>SHIP shared its people with this registration.</summary>
     public bool PeopleShared { get; set; }
 
-    /// <summary>SHIP itself said that everything works inside HomePort.</summary>
-    public bool FullApp { get; set; }
+    /// <summary>Whether SHIP itself said that everything works inside HomePort; null when its answer never came.</summary>
+    public bool? FullApp { get; set; }
 
     /// <summary>Why it ended as a whole, with nothing more to do on it.</summary>
     public string? Ended { get; private set; }
@@ -199,16 +211,31 @@ internal sealed class ShipConnectAttempt
         Changed?.Invoke();
     }
 
+    /// <summary>What to add wherever sign-in wasn't saved: whether the one that was there may have stopped (C29 §8).</summary>
+    public string OldSecret => HadSignIn && Sent && this[ConnectPart.SignIn].State != ConnectState.Done
+        ? " SHIP may have made a new secret already, so signing in with SHIP may have stopped working until this is done. The Local account and other ways to sign in still work."
+        : string.Empty;
+
+    /// <summary>Whether anything of it could still be used or repeated.</summary>
+    public bool Open => Ended is null && (Return is null || Code is not null || Verifier is not null || Registration is not null ||
+        Enum.GetValues<ConnectPart>().Any(p => this[p] is { State: ConnectState.Waiting or ConnectState.Working } or { Next: ConnectNext.TryAgain or ConnectNext.Confirm }));
+
     /// <summary>Drops what could still be used: the code, the verifier and a secret that wasn't saved.</summary>
     public void Forget()
     {
         Code = null;
         Verifier = null;
         Registration = null;
+        lock (_lock)
+        {
+            Return = Return is null ? null : Return with { Code = [] };
+        }
     }
 
-    public void End(string why)
+    /// <param name="superseded">A newer attempt took over, and that one says how sign-in is.</param>
+    public void End(string why, bool superseded = false)
     {
+        why += superseded ? string.Empty : OldSecret;
         Forget();
         lock (_lock)
         {
@@ -244,46 +271,67 @@ internal sealed class ShipConnectAttempts(TimeProvider time)
 
     public void Add(ShipConnectAttempt attempt)
     {
+        Sweep();
         List<ShipConnectAttempt> gone;
         lock (_lock)
         {
-            Sweep();
             // One that's being worked on, or holds a secret that isn't saved yet, isn't dropped for a newer one.
             gone = [.. _attempts.Where(a => !a.Running && a.Registration is null).Take(Math.Max(0, _attempts.Count - Max + 1))];
             _attempts.RemoveAll(gone.Contains);
             _attempts.Add(attempt);
         }
 
-        gone.ForEach(a => a.Forget());
+        gone.ForEach(a => Close(a, "HomePort only keeps so many of these at once, so this one is over. Start again."));
+        attempt.Timer = time.CreateTimer(_ => Expire(attempt), null, KeptFor, Timeout.InfiniteTimeSpan);
     }
 
     public ShipConnectAttempt? Find(string? id, CurrentUser caller) => Find(a => Same(a.Id, id), caller);
 
     public ShipConnectAttempt? FindByState(string? state, CurrentUser caller) => Find(a => Same(a.State, state), caller);
 
-    /// <summary>The SHIP of another attempt that has its registration and only has to save it: that one was first.</summary>
-    public string? Claimed(ShipConnectAttempt by)
-    {
-        lock (_lock)
-        {
-            Sweep();
-            return _attempts.FirstOrDefault(a => a != by && a.Registration is not null && a.Ship != by.Ship)?.Ship;
-        }
-    }
-
     /// <summary>
-    /// <paramref name="by"/> has a new secret from SHIP, so one that another attempt with the same SHIP still holds stopped
-    /// working. That attempt ends, or its Try again would save the old one over the new one.
+    /// <paramref name="by"/>'s code may have reached SHIP, whatever came back, so a secret another attempt with the same SHIP
+    /// still holds may be dead: that one ends, or its Try again would save it. So does an earlier one that could still get one.
     /// </summary>
-    public void Supersede(ShipConnectAttempt by, string why)
+    public void Supersede(ShipConnectAttempt by)
     {
         List<ShipConnectAttempt> others;
         lock (_lock)
         {
-            others = [.. _attempts.Where(a => a != by && a.Ship == by.Ship && a.Registration is not null)];
+            others = [.. _attempts.Where(a => a != by && a.Ship == by.Ship && (a.Registration is not null || (a.Verifier is not null && a.Created <= by.Created)))];
         }
 
-        others.ForEach(a => a.End(why));
+        others.ForEach(a => a.End("SHIP was connected again meanwhile, so this one is out of date.", superseded: true));
+    }
+
+    /// <summary>Ends one whose time is up, and says so. False while it's still being worked on.</summary>
+    public bool Expire(ShipConnectAttempt attempt)
+    {
+        if (attempt.Running)
+        {
+            // A moment later: what runs now began in time, and takes minutes at most.
+            attempt.Timer?.Change(TimeSpan.FromSeconds(15), Timeout.InfiniteTimeSpan);
+            return false;
+        }
+
+        lock (_lock)
+        {
+            _attempts.Remove(attempt);
+        }
+
+        Close(attempt, "This was more than an hour ago, so HomePort dropped what it still had of it. Start again.");
+        return true;
+    }
+
+    public bool IsOld(ShipConnectAttempt attempt) => time.GetUtcNow().UtcDateTime - attempt.Created > KeptFor;
+
+    private static void Close(ShipConnectAttempt attempt, string why)
+    {
+        attempt.Timer?.Dispose();
+        if (attempt.Open)
+        {
+            attempt.End(why);
+        }
     }
 
     private ShipConnectAttempt? Find(Func<ShipConnectAttempt, bool> which, CurrentUser caller)
@@ -293,21 +341,22 @@ internal sealed class ShipConnectAttempts(TimeProvider time)
             return null;
         }
 
+        Sweep();
         lock (_lock)
         {
-            Sweep();
             return _attempts.FirstOrDefault(a => which(a) && a.Admin.Id == caller.Id && a.Admin.SessionId == caller.SessionId);
         }
     }
 
     private void Sweep()
     {
-        var now = time.GetUtcNow().UtcDateTime;
-        foreach (var old in _attempts.Where(a => now - a.Created > KeptFor && !a.Running).ToList())
+        List<ShipConnectAttempt> old;
+        lock (_lock)
         {
-            _attempts.Remove(old);
-            old.Forget();
+            old = [.. _attempts.Where(a => IsOld(a) && !a.Running)];
         }
+
+        old.ForEach(a => Expire(a));
     }
 
     private static bool Same(string a, string? b) =>

@@ -170,9 +170,9 @@ admin.
 
 ### Connect SHIP: one approval in each app
 
-A SHIP that can connect in one go sets up its tab, signing in and its people together, with nothing to copy. HomePort
-asks SHIP whether it can, and only then shows **Connect SHIP**: in the tab editor when you enter SHIP's address, and on
-**Set up SHIP sign-in** after **Check SHIP**. With any other SHIP, use the steps further down.
+A SHIP that can connect in one go sets up its tab, signing in and its people together, with nothing to copy. SHIP
+says in its Dock manifest whether it can, and only then HomePort shows **Connect SHIP**: in the tab editor once you entered
+SHIP's address and chose **Docked**, and on **Set up SHIP sign-in** after **Check SHIP**. With any other SHIP, use the steps further down.
 
 1. Check SHIP's address, leave **Everything in HomePort** and **People and groups** ticked or not, and press
    **Continue to SHIP**. HomePort asks you to confirm it's you.
@@ -185,12 +185,16 @@ asks SHIP whether it can, and only then shows **Connect SHIP**: in the tab edito
 
 It needs https on both sides, two names under one domain of your own (`home.example.com` and `ship.example.com`), and
 HomePort open at its public address. HomePort connects to one SHIP at a time. Nobody becomes an Admin or Co-Admin by
-connecting: if your group mappings would do that, HomePort doesn't ask SHIP for groups and says so. Your other ways to sign
-in stay as they are.
+connecting: group mappings that would do that are held back. HomePort shows each one with the people in the group, on the
+result page, under Groups and on the SHIP and single sign-on pages, and it counts only once you tick it and choose **Allow**.
+Changing the mapping or saving the provider doesn't let it go. Until then it's as if
+the mapping wasn't there, except that whoever is an Admin or Co-Admin already stays one. HomePort needs SHIP's people for that list, so connect with **People and groups**. Your
+other ways to sign in stay as they are.
 
 The approval holds for 2 minutes and works once. HomePort's server must be able to open SHIP's address. When SHIP's
 answer names another SHIP, or SHIP says the approval was used before, HomePort saves nothing and raises a security alert.
-Connecting again makes a new secret in SHIP, so the old one stops. If that goes wrong halfway, signing in with SHIP may
+If HomePort's public address changes in between, SHIP's admin has to allow it again. When signing in with SHIP works
+already, HomePort keeps it as it is, unless you ask for a new one. A new one means a new secret in SHIP, so the old one stops. If that goes wrong halfway, signing in with SHIP may
 stop until you connect again; the Local account keeps working.
 
 ### Set it up by hand

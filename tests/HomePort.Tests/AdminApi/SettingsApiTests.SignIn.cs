@@ -658,6 +658,23 @@ public sealed partial class SettingsApiTests
     }
 
     [Fact]
+    public async Task A_mapping_thats_held_back_stays_so_after_a_change()
+    {
+        await SaveRawAsync(OidcSettings.Section, """{"enabled":true,"groupMappings":{"owners":0}}""");
+        await SaveRawAsync(OidcProviderSettings.SectionFor("generic"), """{"enabled":true,"clientId":"homeport","discoveryUrl":"https://id.example.com","heldGroups":["owners"]}""");
+        var (token, _, _) = await SignInTokenAsync(high: true);
+
+        using var renamed = await PatchAsync(Generic, token, """{"name":"Our login"}""", (await GetAsync(Generic, token)).ETag);
+        Assert.Equal(HttpStatusCode.OK, renamed.StatusCode);
+        using var mapped = await PatchAsync(Sso, token, """{"groupMappings":{"staff":4}}""", (await GetAsync(Sso, token)).ETag);
+        Assert.Equal(HttpStatusCode.OK, mapped.StatusCode);
+
+        var saved = await RawAsync(OidcProviderSettings.SectionFor("generic"));
+        Assert.Contains("Our login", saved, StringComparison.Ordinal);
+        Assert.Contains("\"heldGroups\":[\"owners\"]", saved, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Two_spellings_of_a_group_keep_their_order()
     {
         await SaveRawAsync(OidcSettings.Section, """{"enabled":true,"groupMappings":{"owners":4,"OWNERS":0,"staff":4}}""");

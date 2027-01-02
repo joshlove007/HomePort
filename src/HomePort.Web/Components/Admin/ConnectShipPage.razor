@@ -6,6 +6,7 @@
 @using HomePort.Web.Connect
 @using HomePort.Web.Dock
 @using HomePort.Web.Hosting
+@using HomePort.Web.Components.Admin.Oidc
 @inject IDialogService Dialogs
 @inject IServiceScopeFactory Scopes
 @inject NavigationManager Navigation
@@ -54,19 +55,27 @@
                             {
                                 <div>@message</div>
                             }
-                            @if (part == ConnectPart.Docking && step.State == ConnectState.Done && attempt.AsksFullApp && attempt.AsksSignIn)
+                            @if (part == ConnectPart.Docking && step.State == ConnectState.Done && attempt.AsksFullApp && attempt.FullApp is { } fullApp)
                             {
-                                <div>@(attempt.FullApp ? "Everything works inside HomePort." : "SHIP didn't say that everything may work inside HomePort, so passwords may open SHIP itself. Its admin turns that on in SHIP.")</div>
+                                <div>@(fullApp ? "Everything works inside HomePort." : "SHIP didn't say that everything may work inside HomePort, so passwords may open SHIP itself. Its admin turns that on in SHIP.")</div>
                             }
                         </MudAlert>
                     }
                 </div>
                 @if (!attempt.Running)
                 {
+                    @if (attempt[ConnectPart.SignIn].State == ConnectState.Done)
+                    {
+                        <HeldMappingsPanel ProviderId="@attempt.ProviderId" />
+                    }
                     <div class="hp-dock-actions mt-3">
                         @if (Any(attempt, ConnectNext.TryAgain))
                         {
                             <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="() => Connect.Run(attempt)">Try again</MudButton>
+                        }
+                        @if (Any(attempt, ConnectNext.Confirm))
+                        {
+                            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="() => ConfirmAgainAsync(attempt)" Disabled="_busy">Confirm it's you and finish</MudButton>
                         }
                         @if (Any(attempt, ConnectNext.NewAllow))
                         {
@@ -74,7 +83,7 @@
                         }
                         @if (attempt[ConnectPart.People].State == ConnectState.Done)
                         {
-                            <MudButton Variant="Variant.Filled" Color="Color.Primary" Href="@Oidc.ShipDirectoryPage.Path">See who changes</MudButton>
+                            <MudButton Variant="Variant.Filled" Color="Color.Primary" Href="@ShipDirectoryPage.Path">See who changes</MudButton>
                         }
                         @if (attempt[ConnectPart.SignIn].State == ConnectState.Done && !_linked)
                         {
@@ -86,6 +95,10 @@
                             <MudButton Variant="Variant.Text" Href="@Portal.TabLink.Href(attempt.TabName)">Open @attempt.TabName</MudButton>
                         }
                     </div>
+                    @if (_message is { } refused)
+                    {
+                        <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2" role="status">@refused</MudAlert>
+                    }
                 }
             }
         }
@@ -109,7 +122,7 @@
                 <strong class="d-block">Everything in HomePort</strong>
                 <span class="hp-choice-hint">@(_look is { Docked: true } ? "SHIP is docked already. Its admin changes this in SHIP." : "Passwords and account pages work inside the tab too. SHIP's admin decides on SHIP's page.")</span>
             </MudCheckBox>
-            <MudCheckBox T="bool" Value="_people || _look is { Follows: true }" ValueChanged="on => _people = on" Dense="true" Color="Color.Primary" Disabled="_busy || _look is { Follows: true }">
+            <MudCheckBox T="bool" Value="_people || _look is { Follows: true }" ValueChanged="PeopleChanged" Dense="true" Color="Color.Primary" Disabled="_busy || _look is { Follows: true }">
                 <strong class="d-block">People and groups</strong>
                 <span class="hp-choice-hint">@(_look is { Follows: true } ? "HomePort takes its people from this SHIP already." : "HomePort may read who's in SHIP. It shows you who would change, and nothing changes before you say so.")</span>
             </MudCheckBox>
@@ -117,9 +130,21 @@
         <p class="hp-choice-hint mt-2">Nobody becomes an Admin by this.</p>
         @if (_look is { Problem: null } look)
         {
-            @if (look.HasSignIn)
+            @if (look.HasSignIn && !_replaces)
             {
-                <MudAlert Severity="Severity.Info" Dense="true" Class="mt-2">People sign in with this SHIP already. HomePort only asks for what's missing. If that includes sign-in or people, SHIP makes a new secret for HomePort and the old one stops.</MudAlert>
+                <MudAlert Severity="Severity.Info" Dense="true" Class="mt-2">People sign in with this SHIP already. HomePort only asks for what's missing, and tells you first if sign-in would change.</MudAlert>
+            }
+            @if (_replaces)
+            {
+                <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2" role="status">
+                    Signing in with this SHIP works now, but SHIP doesn't share its people. To change that, SHIP makes a new secret for HomePort and the old one stops at once.
+                    If it goes wrong halfway, nobody can sign in with SHIP until you connect again. To leave sign-in as it is, untick People and groups.
+                </MudAlert>
+                <MudCheckBox T="bool" @bind-Value="_replaceAccepted" Dense="true" Color="Color.Warning" Label="Replace HomePort's sign-in with SHIP" />
+            }
+            @if (look.OtherTab is { } other)
+            {
+                <MudAlert Severity="Severity.Info" Dense="true" Class="mt-2">The tab “@other” opens this SHIP in a window of its own. It stays as it is, and a docked tab is added next to it. Delete the old one under Tabs if you don't need both.</MudAlert>
             }
             @if (look.Resumes.Count > 0)
             {
@@ -141,12 +166,22 @@
         <div role="status">
             @if (_message is { } text)
             {
-                <MudAlert Severity="@(_nothing ? Severity.Success : Severity.Warning)" Class="mt-2">@text</MudAlert>
+                <MudAlert Severity="@(_nothing ? Severity.Success : Severity.Warning)" Class="mt-2">
+                    <div>@text</div>
+                    @if (_canDock)
+                    {
+                        <MudButton Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small" Class="mt-2" OnClick="() => StartAsync(dockOnly: true)" Disabled="_busy">Dock SHIP only</MudButton>
+                    }
+                    else if (_failed)
+                    {
+                        <MudButton Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small" Class="mt-2" OnClick="ContinueAsync" Disabled="_busy">Try again</MudButton>
+                    }
+                </MudAlert>
             }
         </div>
         <div class="hp-dock-actions mt-3">
             <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="ContinueAsync"
-                       Disabled="@(_busy || _look is not { Problem: null } || (_look.Cookies.Count > 0 && !_cookiesAccepted))">@(_busy ? "Asking SHIP…" : "Continue to SHIP")</MudButton>
+                       Disabled="@(_busy || _look is not { Problem: null } || (_look.Cookies.Count > 0 && !_cookiesAccepted) || (_replaces && !_replaceAccepted))">@(_busy ? "Asking SHIP…" : "Continue to SHIP")</MudButton>
             <MudButton Variant="Variant.Text" Href="/admin/oidc/ship/setup">Set up sign-in by hand</MudButton>
         </div>
         <p class="hp-choice-hint mt-2">SHIP's own page opens, where a SHIP admin approves. You come back here after.</p>
@@ -176,8 +211,12 @@
     private bool _people = true;
     private bool _fullApp = true;
     private bool _cookiesAccepted;
+    private bool _replaces;
+    private bool _replaceAccepted;
     private bool _busy;
     private bool _nothing;
+    private bool _canDock;
+    private bool _failed;
     private bool _linked = true;
     private string? _message;
 
@@ -232,8 +271,8 @@
     {
         _address = address ?? string.Empty;
         // Accepted for the address it was about.
-        _cookiesAccepted = false;
-        _message = null;
+        (_cookiesAccepted, _replaces, _replaceAccepted) = (false, false, false);
+        (_message, _canDock, _failed) = (null, false, false);
         var look = _address.Trim().Length == 0 ? null : await Connect.LookAsync(_address, Current, CancellationToken.None);
         if (_address == (address ?? string.Empty))
         {
@@ -241,7 +280,31 @@
         }
     }
 
-    private async Task ContinueAsync()
+    private void PeopleChanged(bool on) => (_people, _replaces, _replaceAccepted) = (on, false, false);
+
+    private async Task ConfirmAgainAsync(ShipConnectAttempt attempt)
+    {
+        if (_busy)
+        {
+            return;
+        }
+
+        (_busy, _message) = (true, null);
+        try
+        {
+            var caller = await CallerAsync();
+            _message = (await ConfirmBox.RunAsync(Dialogs, () => Connect.ConfirmAgainAsync(caller, attempt.Id, new Confirmation(null), CancellationToken.None),
+                "SHIP becomes part of HomePort's pages, and whoever runs it can say who somebody is."))?.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private Task ContinueAsync() => StartAsync(dockOnly: false);
+
+    private async Task StartAsync(bool dockOnly)
     {
         if (_busy)
         {
@@ -249,12 +312,11 @@
         }
 
         _busy = true;
-        _message = null;
-        _nothing = false;
+        (_message, _nothing, _canDock, _failed) = (null, false, false, false);
         try
         {
             var caller = await CallerAsync();
-            var request = new ConnectRequest(_address, _people, _fullApp, _cookiesAccepted);
+            var request = new ConnectRequest(_address, _people, _fullApp, _cookiesAccepted, _replaces && _replaceAccepted, dockOnly);
             ConnectStart? start = null;
             var error = await ConfirmBox.RunAsync(Dialogs, async () =>
             {
@@ -263,7 +325,11 @@
             }, "SHIP becomes part of HomePort's pages, and whoever runs it can say who somebody is.");
             if (error is not null)
             {
-                _message = error.Message;
+                (_message, _canDock, _failed) = (error.Message, start is { CanDock: true }, true);
+            }
+            else if (start is { Replaces: true })
+            {
+                _replaces = true;
             }
             else if (start is { Nothing: true })
             {

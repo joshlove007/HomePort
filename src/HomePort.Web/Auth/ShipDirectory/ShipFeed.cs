@@ -72,15 +72,16 @@ internal sealed record ShipFeedTarget(string Issuer, string ClientId, string Sec
     public override string ToString() => $"ShipFeedTarget {{ {Issuer} }}";
 
     /// <summary>The target from the saved SHIP sign-in, or what's still missing. Read together, so a secret never goes with another address.</summary>
-    public static Task<(ShipFeedTarget? Target, string? Missing)> FindAsync(IServiceProvider services, CancellationToken cancellationToken) =>
-        Homepage.SettingsSnapshot.ReadAsync(services.GetRequiredService<HomePortDb>(), () => ReadAsync(services, cancellationToken), cancellationToken);
+    /// <param name="ship">SHIP's address when the caller knows it: a provider there counts as SHIP's although no saved SHIP address names it.</param>
+    public static Task<(ShipFeedTarget? Target, string? Missing)> FindAsync(IServiceProvider services, CancellationToken cancellationToken, string? ship = null) =>
+        Homepage.SettingsSnapshot.ReadAsync(services.GetRequiredService<HomePortDb>(), () => ReadAsync(services, ship, cancellationToken), cancellationToken);
 
-    private static async Task<(ShipFeedTarget? Target, string? Missing)> ReadAsync(IServiceProvider services, CancellationToken cancellationToken)
+    private static async Task<(ShipFeedTarget? Target, string? Missing)> ReadAsync(IServiceProvider services, string? ship, CancellationToken cancellationToken)
     {
         var store = services.GetRequiredService<SettingsStore>();
         var config = await OidcConfig.LoadAsync(store, cancellationToken);
         var addresses = await ShipSignIn.AddressesAsync(services.GetRequiredService<HomePortDb>(), store, cancellationToken);
-        if (ShipSignIn.Find(config, addresses) is not { } preset)
+        if (ShipSignIn.Find(config, ship is null ? addresses : [.. addresses, ship]) is not { } preset)
         {
             return (null, "Set up SHIP sign-in first. HomePort reads people and groups with the same client ID and secret.");
         }

@@ -1,0 +1,102 @@
+@using HomePort.Web.Admin
+@inject IServiceScopeFactory Scopes
+@inject IDialogService Dialogs
+
+@* The group mappings that wait for an Admin since a SHIP was connected (HeldMappings): who would become an Admin or
+   Co-Admin, and a tick of its own for each. Nothing is ticked beforehand. *@
+@if (_held.Count > 0)
+{
+    <MudAlert Severity="Severity.Warning" Class="mb-4" data-hp-held-mappings="">
+        <strong>Who becomes an Admin through SHIP?</strong>
+        <div>HomePort holds these group mappings back. Nobody new gets a level from them until you allow it. Whoever is an Admin or Co-Admin now stays one.</div>
+        @foreach (var held in _held)
+        {
+            var role = held.Role;
+            var ticked = _ticked.Contains((held.ProviderId, held.Group));
+            <div class="mt-3" data-hp-held-group="@held.Group">
+                @if (held.People is not { } people)
+                {
+                    <div><strong>@Shown(held.Group) → @role.</strong> @held.Unknown It stays held back.</div>
+                }
+                else
+                {
+                    <div><strong>@Shown(held.Group) → @role.</strong>
+                        @(people.Count == 0 ? "Nobody is in this group now." : string.Join(", ", people.Values.Order(StringComparer.CurrentCultureIgnoreCase)) + ".")
+                        @(held.Updates ? $"They become {role} at their next sign-in with SHIP, and so does anyone added to the group later." : $"Only a new account starts as {role}, also for anyone added to the group later. Accounts that exist keep their level.")</div>
+                    <MudCheckBox T="bool" Value="ticked" ValueChanged="on => Tick(held, on)" Dense="true" Color="Color.Warning" Disabled="_busy"
+                                 Label="@($"I trust everyone in {Shown(held.Group)} {(held.Level == GroupLevels.Admin ? "with all of HomePort" : held.Level == GroupLevels.CoAdmin ? "with most of HomePort" : $"as {role}")}")" />
+                    <MudButton Variant="Variant.Outlined" Size="Size.Small" Color="Color.Warning" Disabled="@(_busy || !ticked)" OnClick="() => AllowAsync(held)">Allow</MudButton>
+                }
+            </div>
+        }
+        @if (_error is { } error)
+        {
+            <div class="mt-2" role="status">@error</div>
+        }
+    </MudAlert>
+}
+
+@code {
+    /// <summary>The provider to show them for; null is every one that has any.</summary>
+    [Parameter]
+    public string? ProviderId { get; set; }
+
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
+
+    private static string Shown(string group) => HomePort.Web.Dock.DockRules.Text(group, 300) ?? "(a name that can't be shown)";
+
+    private IReadOnlyList<HeldMapping> _held = [];
+    private readonly HashSet<(string Provider, string Group)> _ticked = [];
+    private bool _busy;
+    private string? _error;
+
+    // Only once the page is live: it asks SHIP.
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            await LoadAsync();
+            StateHasChanged();
+        }
+    }
+
+    private async Task LoadAsync() => _held = await HeldMappings.ReadAsync(Scopes, await CallerAsync(), ProviderId, CancellationToken.None);
+
+    private async Task<CurrentUser> CallerAsync() => CurrentUser.From((await AuthenticationState).User);
+
+    private void Tick(HeldMapping held, bool on)
+    {
+        if (on)
+        {
+            _ticked.Add((held.ProviderId, held.Group));
+        }
+        else
+        {
+            _ticked.Remove((held.ProviderId, held.Group));
+        }
+    }
+
+    private async Task AllowAsync(HeldMapping held)
+    {
+        if (_busy || !_ticked.Contains((held.ProviderId, held.Group)))
+        {
+            return;
+        }
+
+        (_busy, _error) = (true, null);
+        try
+        {
+            var caller = await CallerAsync();
+            _error = (await ConfirmBox.RunAsync(Dialogs, () => HeldMappings.AllowAsync(Scopes, caller, held, new Confirmation(null), CancellationToken.None),
+                held.Level <= GroupLevels.CoAdmin ? "This makes people Admins or Co-Admins." : "This lets a group mapping count."))?.Message;
+            // Whatever the list says now was not what was ticked.
+            _ticked.Remove((held.ProviderId, held.Group));
+            await LoadAsync();
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

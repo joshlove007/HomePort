@@ -7,12 +7,12 @@
 @inject ISnackbar Snackbar
 @inject IDialogService Dialogs
 @inject NavigationManager Navigation
-@inject HomePort.Web.Connect.ShipExchange Exchange
 
 <PageTitle>Sign in with SHIP · Admin · HomePort</PageTitle>
 
 <BrowserZone>
 <AdminPageShell Parent="/admin/oidc" Title="Sign in with SHIP" Description="People sign in to HomePort with their SHIP account. Password sign-in keeps working.">
+<HeldMappingsPanel />
 @if (!_loaded)
 {
     <MudSkeleton SkeletonType="SkeletonType.Rectangle" Height="112px" />
@@ -241,7 +241,9 @@ else
             }
 
             _address = origin;
-            _connect = HomePort.Web.Connect.ShipConnect.AddressOf(origin, typed: true) is { } ship && await Exchange.IsSupportedAsync(ship, CancellationToken.None) ? ship : null;
+            _connect = null;
+            // By itself: a SHIP that answers one of the two slowly doesn't hold up the other.
+            _ = OfferConnectAsync(origin);
             _check = await ShipSignIn.CheckAsync(Oidc, origin, CancellationToken.None) is { } problem
                 ? (false, problem)
                 : (true, "SHIP's sign-in provider answers. Register HomePort in it below.");
@@ -249,6 +251,18 @@ else
         finally
         {
             _busy = false;
+        }
+    }
+
+    private async Task OfferConnectAsync(string origin)
+    {
+        await using var scope = Scopes.CreateAsyncScope();
+        var host = HomePort.Web.Dock.DockConnect.HostFor(Options, new Uri(Navigation.BaseUri));
+        var found = await HomePort.Web.Dock.DockConnect.FindAsync(scope.ServiceProvider, _caller, origin, host, CancellationToken.None);
+        if (_address == origin && found.Value is { Connects: true, PairingPath: not null, Id: HomePort.Web.Connect.ShipConnect.ShipAppId } manifest && manifest.Origin == origin)
+        {
+            _connect = origin;
+            await InvokeAsync(StateHasChanged);
         }
     }
 

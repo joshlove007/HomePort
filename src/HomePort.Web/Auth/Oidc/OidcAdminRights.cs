@@ -93,6 +93,17 @@ internal static class OidcAdminRights
         return $"With these settings, {Join(parts, "and")}.{others} Admins control all of HomePort and Co-Admins most of it: only confirm if you trust them with that.";
     }
 
+    /// <summary>
+    /// Every mapped group of <paramref name="providerId"/> with the level it stands for, held ones too, whether or not accounts are
+    /// made or updated now: that can be switched on later.
+    /// </summary>
+    public static IReadOnlyList<(string Group, int Level)> AllMappings(OidcConfig config, string providerId, IReadOnlyList<Group> groups) =>
+        OidcPresets.Find(providerId) is { } preset ? [.. Rules.Of(preset, config.GetProvider(providerId), config.Global, groups, withHeld: true).Levels] : [];
+
+    /// <summary>Those that stand for Admin or Co-Admin.</summary>
+    public static IReadOnlyList<(string Group, int Level)> AdminMappings(OidcConfig config, string providerId, IReadOnlyList<Group> groups) =>
+        [.. AllMappings(config, providerId, groups).Where(m => Privileged(m.Level))];
+
     private static (string?, string, string) Target(OidcPreset preset, OidcProviderSettings provider)
     {
         // Microsoft's tenant ID is the same however it's written, as sign-in compares it (OidcIdentity). Without an address of its own it's in the address too.
@@ -247,6 +258,7 @@ internal static class OidcAdminRights
     public static OidcProviderSettings AsSaved(OidcPreset preset, OidcProviderSettings stored, OidcProviderSettings form)
     {
         var saved = FormSnapshot.Copy(form);
+        saved.HeldGroups = stored.HeldGroups;
         ForgetTrust(preset, stored, saved, default);
         return saved;
     }
@@ -265,13 +277,17 @@ internal static class OidcAdminRights
     private sealed record Rules(
         Reads Reads, HashSet<string> Pins, Dictionary<string, int> Table, HashSet<int> Missing, string Mode, bool Updates, bool Creates, int Default, bool LinksAdmins, string Attributes)
     {
-        public static Rules Of(OidcPreset preset, OidcProviderSettings provider, OidcSettings shared, IReadOnlyList<Group> groups)
+        /// <param name="withHeld">
+        /// Every mapping there is: also those that wait for an Admin (<see cref="OidcProviderSettings.HeldGroups"/>), and whether or
+        /// not SHIP is asked for its groups, since sign-in goes by what SHIP sends.
+        /// </param>
+        public static Rules Of(OidcPreset preset, OidcProviderSettings provider, OidcSettings shared, IReadOnlyList<Group> groups, bool withHeld = false)
         {
             // The providers with a login claim of their own are always trusted with user names.
             var (trustsNames, claim, scopes) = (preset.LoginClaim is not null || provider.TrustUsernames, preset.GroupClaimFor(provider, shared), preset.ScopesFor(provider));
             // The provider's own mappings, else the shared ones. SHIP only sends its groups when they're asked for; another claim has nothing to do with that.
-            var table = preset.Id == OidcPresets.Ship && claim == "groups" && !scopes.Contains("groups") ? []
-                : GroupMapper.Table(provider.GroupMappings is { Count: > 0 } own ? own : shared.GroupMappings ?? []);
+            var table = !withHeld && preset.Id == OidcPresets.Ship && claim == "groups" && !scopes.Contains("groups") ? []
+                : provider.MappingTable(shared).Where(row => withHeld || !provider.Holds(row.Key)).ToDictionary(StringComparer.OrdinalIgnoreCase);
             return new(
                 new(preset.Id, Target(preset, provider), claim, string.Join(' ', scopes.Order(StringComparer.Ordinal)), provider.IdTokenOnly, trustsNames, shared.LinkExistingUsers),
                 [.. provider.PinnedKeys], table, [.. table.Values.Where(id => groups.All(g => g.Id != id))],
@@ -280,8 +296,10 @@ internal static class OidcAdminRights
         }
 
         /// <summary>The mapped groups whose people get admin rights, and the level.</summary>
-        public IEnumerable<(string Group, int Level)> Mapped => !Updates && !Creates ? []
-            : Table.Select(row => (row.Key, Level: Missing.Contains(row.Value) ? Default : row.Value)).Where(row => Privileged(row.Level));
+        public IEnumerable<(string Group, int Level)> Mapped => !Updates && !Creates ? [] : Levels.Where(row => Privileged(row.Level));
+
+        /// <summary>Every mapped group and its level.</summary>
+        public IEnumerable<(string Group, int Level)> Levels => Table.Select(row => (row.Key, Level: Missing.Contains(row.Value) ? Default : row.Value));
 
         /// <summary>Whether anybody can get admin rights with these at all.</summary>
         public bool GivesRights => LinksAdmins || (Creates && Privileged(Default)) || Mapped.Any();

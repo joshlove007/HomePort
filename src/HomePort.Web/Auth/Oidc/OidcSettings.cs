@@ -83,6 +83,13 @@ internal sealed class OidcProviderSettings
     /// <summary>When empty, the global mappings apply.</summary>
     public Dictionary<string, int>? GroupMappings { get; set; } = [];
 
+    /// <summary>
+    /// HomePort's own: mapped groups (the provider's or the shared mappings') that count for nothing here until an Admin
+    /// allows each after seeing who it makes an Admin or Co-Admin (<see cref="HeldMappings"/>). Connecting SHIP fills it.
+    /// Somebody in one of them keeps the level they have, and a new account gets what their other groups give.
+    /// </summary>
+    public List<string>? HeldGroups { get; set; } = [];
+
     /// <summary><see cref="UpdateGlobal"/>, <see cref="UpdateOn"/> or <see cref="UpdateOff"/>.</summary>
     public string UpdateGroupsOnLogin { get; set; } = UpdateGlobal;
 
@@ -201,6 +208,12 @@ internal sealed class OidcProviderSettings
     public static string SectionFor(string providerId) => $"{OidcSettings.Section}.{providerId}";
 
     public static string SecretName(string providerId) => IdentityProtectionNames.HomePort.ClientSecret(SectionFor(providerId));
+
+    /// <summary>The mappings that are set up for this provider, as they're looked up: its own, else the shared ones. Held ones too (<see cref="Holds"/>).</summary>
+    public Dictionary<string, int> MappingTable(OidcSettings global) => GroupMapper.Table(GroupMappings is { Count: > 0 } own ? own : global.GroupMappings ?? []);
+
+    /// <summary>Whether the mapping for <paramref name="key"/> waits for an Admin (<see cref="HeldGroups"/>).</summary>
+    public bool Holds(string key) => HeldGroups?.Contains(key, StringComparer.OrdinalIgnoreCase) == true;
 
     public bool ShouldUpdateGroups(OidcSettings global) => UpdateGroupsOnLogin switch
     {

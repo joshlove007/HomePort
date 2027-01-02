@@ -22,14 +22,23 @@ internal sealed class FakeShip : HttpMessageHandler, IAsyncDisposable
 
     public FakeShip()
     {
-        App.Manifest = FakeDockApp.DefaultManifest.Replace("test.fake.ship", ShipConnect.ShipAppId, StringComparison.Ordinal);
+        Versions = "[1]";
         _app = new(App.Handler, disposeHandler: false);
     }
 
     public FakeDockApp App { get; } = new();
 
-    /// <summary>Whether it has the exchange at all. Without it the path answers 404.</summary>
-    public bool Supported { get; set; } = true;
+    /// <summary>The versions its Dock manifest lists, as JSON; null leaves the member out, as an older SHIP does.</summary>
+    public string? Versions
+    {
+        set => App.Manifest = FakeDockApp.DefaultManifest.Replace("\"test.fake.ship\",", $"\"{ShipConnect.ShipAppId}\"," + (value is null ? null : $"\"ownwatersConnectVersions\": {value},"), StringComparison.Ordinal);
+    }
+
+    /// <summary>Runs while SHIP answers an exchange, after it made the secret.</summary>
+    public Func<Task>? During { get; set; }
+
+    /// <summary>How often the exchange was called, whatever with.</summary>
+    public int Calls { get; private set; }
 
     /// <summary>Answers an exchange in its place; null lets SHIP answer. Gets how many came before. Throwing here is a connection that failed first.</summary>
     public Func<int, HttpResponseMessage?>? Instead { get; set; }
@@ -87,26 +96,16 @@ internal sealed class FakeShip : HttpMessageHandler, IAsyncDisposable
 
         Assert.Equal((HttpMethod.Post, "https", "ship.example.test"), (request.Method, request.RequestUri.Scheme, request.RequestUri.Host));
         Assert.False(request.Headers.Contains("Cookie"));
-        if (!Supported)
-        {
-            return new(HttpStatusCode.NotFound);
-        }
-
+        Calls++;
         // Before the body is read: as if the connection was never made.
         var before = Exchanges.Count;
-        var probe = request.Content!.Headers.ContentLength == 2;
-        if (!probe && Instead?.Invoke(before) is { } instead)
+        if (Instead?.Invoke(before) is { } instead)
         {
-            Exchanges.Add(await request.Content.ReadAsStringAsync(cancellationToken));
+            Exchanges.Add(await request.Content!.ReadAsStringAsync(cancellationToken));
             return instead;
         }
 
-        var body = await request.Content.ReadAsStringAsync(cancellationToken);
-        if (probe)
-        {
-            return Error(HttpStatusCode.BadRequest, "invalid_request");
-        }
-
+        var body = await request.Content!.ReadAsStringAsync(cancellationToken);
         Exchanges.Add(body);
         var sent = JsonSerializer.Deserialize<JsonElement>(body);
         Assert.Equal(["version", "code", "verifier", "portal"], sent.EnumerateObject().Select(p => p.Name));
@@ -150,6 +149,11 @@ internal sealed class FakeShip : HttpMessageHandler, IAsyncDisposable
             ["fullApp"] = asked.GetValueOrDefault("fullApp") == "1",
         };
         Change?.Invoke(answer);
+        if (During is { } during)
+        {
+            await during();
+        }
+
         return LoseAnswer
             ? throw new HttpRequestException("The connection broke.")
             : new(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(answer), Encoding.UTF8, "application/json") };

@@ -28,7 +28,7 @@ internal static class ShipDirectoryAdmin
     public static bool CanLink(int groupId) => groupId != GroupLevels.AnySignedIn;
 
     /// <summary>Reads SHIP for an Admin, or says why not.</summary>
-    public static async Task<(ShipSnapshot? Snapshot, string? Issuer, string? Problem, ShipFeedFailure? Failure)> ReadShipAsync(IServiceScopeFactory scopes, CurrentUser caller, CancellationToken cancellationToken)
+    public static async Task<(ShipSnapshot? Snapshot, string? Issuer, string? Problem, ShipFeedFailure? Failure)> ReadShipAsync(IServiceScopeFactory scopes, CurrentUser caller, CancellationToken cancellationToken, string? ship = null)
     {
         // Asked again here: a page stays open for as long as its connection.
         if (!await OidcAdminActions.IsAdminAsync(scopes, caller, cancellationToken))
@@ -37,7 +37,7 @@ internal static class ShipDirectoryAdmin
         }
 
         await using var scope = scopes.CreateAsyncScope();
-        var (target, missing) = await ShipFeedTarget.FindAsync(scope.ServiceProvider, cancellationToken);
+        var (target, missing) = await ShipFeedTarget.FindAsync(scope.ServiceProvider, cancellationToken, ship);
         if (target is null)
         {
             return (null, null, missing, null);

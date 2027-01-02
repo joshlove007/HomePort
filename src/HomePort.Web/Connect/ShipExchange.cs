@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
+using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Dock;
 
 namespace HomePort.Web.Connect;
@@ -73,50 +74,14 @@ internal sealed class ShipExchange(DockFetchSettings settings, TimeProvider time
     // What SHIP asks for when it doesn't say how long to wait.
     private static readonly TimeSpan DefaultWait = TimeSpan.FromSeconds(10);
 
-    private static readonly TimeSpan KeepYes = TimeSpan.FromMinutes(10);
-    private static readonly TimeSpan KeepNo = TimeSpan.FromMinutes(1);
-
     private static readonly string[] AllowedScopes = ["openid", "profile", "email", "groups"];
 
     private static readonly JsonDocumentOptions Strict = new() { AllowDuplicateProperties = false, MaxDepth = 16 };
 
-    private readonly Lock _lock = new();
-    private readonly Dictionary<string, (bool Supported, long Asked)> _support = new(StringComparer.Ordinal);
-
-    /// <summary>
-    /// Whether the SHIP at <paramref name="ship"/> has the exchange. An empty request says so without changing anything: SHIP
-    /// refuses it with its own word, and an older SHIP, or one without its broker, doesn't know the path. Remembered for a few minutes.
-    /// </summary>
-    public async Task<bool> IsSupportedAsync(string ship, CancellationToken cancellationToken)
-    {
-        lock (_lock)
-        {
-            if (_support.TryGetValue(ship, out var known) && time.GetElapsedTime(known.Asked) < (known.Supported ? KeepYes : KeepNo))
-            {
-                return known.Supported;
-            }
-        }
-
-        var (status, body, _, _) = await PostAsync(ship, "{}"u8.ToArray(), cancellationToken);
-        var supported = (status, ErrorIn(body)) is (HttpStatusCode.BadRequest, "invalid_request") or (HttpStatusCode.TooManyRequests, "rate_limited")
-            or (HttpStatusCode.ServiceUnavailable, "temporarily_unavailable");
-        lock (_lock)
-        {
-            if (_support.Count > 100)
-            {
-                _support.Clear();
-            }
-
-            _support[ship] = (supported, time.GetTimestamp());
-        }
-
-        return supported;
-    }
-
     /// <summary>Sends the code and the verifier, once.</summary>
     public async Task<ExchangeAnswer> SendAsync(ExchangeRequest request, CancellationToken cancellationToken)
     {
-        var (status, body, retryAfter, sent) = await PostAsync(request.Ship,
+        var (status, body, retryAfter, sent) = await CallAsync(request.Ship + Path,
             JsonSerializer.SerializeToUtf8Bytes(new { version = 1, code = request.Code, verifier = request.Verifier, portal = request.Portal }), cancellationToken);
         if (status is null)
         {
@@ -218,9 +183,9 @@ internal sealed class ShipExchange(DockFetchSettings settings, TimeProvider time
         static ExchangeAnswer Wrong(string part) => new(ExchangeResult.Mismatch, part);
     }
 
-    /// <summary>The error word when the body is exactly SHIP's <c>{"error": "..."}</c>, else null.</summary>
+    /// <summary>The error word of SHIP's refusal; its other members don't matter. Null when there's none: then it isn't SHIP's own body (C29 §7).</summary>
     private static string? ErrorIn(JsonElement? body) =>
-        body is { ValueKind: JsonValueKind.Object } answer && answer.EnumerateObject().Count() == 1 ? Text(answer, "error") : null;
+        body is { ValueKind: JsonValueKind.Object } answer ? Text(answer, "error") : null;
 
     private static string? Text(JsonElement element, string name)
     {
@@ -241,16 +206,16 @@ internal sealed class ShipExchange(DockFetchSettings settings, TimeProvider time
     }
 
     /// <summary>
-    /// One POST. No status when there was no complete answer; <c>Sent</c> then says whether any of the body may have gone out.
+    /// One request. No status when there was no complete answer; <c>Sent</c> then says whether any of the body may have gone out.
     /// The body is null when it isn't JSON.
     /// </summary>
-    private async Task<(HttpStatusCode? Status, JsonElement? Body, TimeSpan RetryAfter, bool Sent)> PostAsync(string ship, byte[] json, CancellationToken cancellationToken)
+    private async Task<(HttpStatusCode? Status, JsonElement? Body, TimeSpan RetryAfter, bool Sent)> CallAsync(string url, byte[] json, CancellationToken cancellationToken)
     {
         using var limit = new CancellationTokenSource(Limit, time);
         using var both = CancellationTokenSource.CreateLinkedTokenSource(limit.Token, cancellationToken);
         using var http = new HttpClient(settings.CreateHandler(false, () => { })) { Timeout = Timeout.InfiniteTimeSpan };
         using var body = new OnceContent(json);
-        using var request = new HttpRequestMessage(HttpMethod.Post, ship + Path)
+        using var request = new HttpRequestMessage(HttpMethod.Post, url)
         {
             Content = body,
             // Over HTTP/2 a server may refuse a stream so that the client sends it again by itself.

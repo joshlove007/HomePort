@@ -338,7 +338,8 @@ internal static partial class OidcFlow
             ? newAccount!.GroupId
             : await OidcAccounts.GroupAfterMappingAsync(db, settings, user, redeemed.MappedGroup, updateGroups, cancellationToken);
         var account = new OidcAccountUpdate(
-            identity.Issuer, identity.Subject, snapshot.Connection, redeemed.MappedGroup, updateGroups, DateTimeOffset.FromUnixTimeMilliseconds(pending.StartedMs), following ? null : attributes);
+            identity.Issuer, identity.Subject, snapshot.Connection, redeemed.MappedGroup.Group, updateGroups, DateTimeOffset.FromUnixTimeMilliseconds(pending.StartedMs), following ? null : attributes,
+            MappedWithHeld: redeemed.MappedGroup.WithHeld);
         // An account found but not linked yet is an admin the provider may link, once the second step passes.
         var linkingAdmin = user is not null && !await db.ExternalLogins.AnyAsync(
             l => l.Provider == providerId && l.Issuer == identity.Issuer && l.Subject == identity.Subject, cancellationToken);
@@ -485,7 +486,7 @@ internal static partial class OidcFlow
         }
 
         var (group, stamp) = await OidcAccounts.RefreshAsync(
-            db, config.Global, info.ProviderId, account.Connection, name, account.Issuer, account.Subject, account.MappedGroup, account.UpdateGroups, user.Id, now,
+            db, config.Global, info.ProviderId, account.Connection, name, account.Issuer, account.Subject, new(account.MappedGroup, account.MappedWithHeld), account.UpdateGroups, user.Id, now,
             services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(OidcAccounts)), cancellationToken, expectedStamp, loggedOut: loggedOut,
             // Only while the provider may still link admins.
             linkAdminVouched: provider.LinkAdmins ? account.LinkAdminVouched : null,
@@ -539,7 +540,7 @@ internal static partial class OidcFlow
     }
 
     /// <summary>What the callback learned from the provider: tokens, claims, who it is and the group mapping says.</summary>
-    internal sealed record Redeemed(OidcDiscovery Discovery, OidcTokens Tokens, JsonElement IdClaims, JsonElement Claims, OidcIdentity Identity, int? MappedGroup)
+    internal sealed record Redeemed(OidcDiscovery Discovery, OidcTokens Tokens, JsonElement IdClaims, JsonElement Claims, OidcIdentity Identity, MappedLevel MappedGroup)
     {
         // The generated ToString would print the tokens' claims.
         public override string ToString() => "Redeemed { *** }";
@@ -641,7 +642,10 @@ internal static partial class OidcFlow
         }
 
         var settings = config.Global;
-        var mapped = GroupMapper.Map(groups, provider.GroupMappings is { Count: > 0 } own ? own : settings.GroupMappings ?? [], settings.GroupMappingMode);
+        var table = provider.MappingTable(settings);
+        // A group is looked up among all mappings first: a held one never falls through to a shorter form of its name.
+        var matches = groups.Select(group => GroupMapper.Find(table, group)).OfType<(string Key, int Id)>().ToList();
+        var mapped = MappedLevel.Of(matches.Select(match => (match.Id, provider.Holds(match.Key))), settings.GroupMappingMode);
         return new Redeemed(discovery, tokens, idClaims, claims, identity, mapped);
     }
 

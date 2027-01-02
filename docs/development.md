@@ -1227,8 +1227,13 @@ an ordinary Dock pairing, and one call from server to server for the sign-in reg
   code into a `returnUrl`. It redirects to `/admin/connect/ship?attempt=<id>`.
 - `ShipExchange` sends the code. `ExchangeResult` says what the contract allows next: only `NotReached` and `Busy` may
   send the same code again. Don't log an answer, a request or an attempt's values; their `ToString` leaves the secrets out.
-- SHIP says it has the exchange by answering an empty request with its own error word (`IsSupportedAsync`). Nothing offers
-  Connect SHIP before that.
+- SHIP says it has the exchange in its Dock manifest: `"ownwatersConnectVersions": [1]` (`DockManifest.Connects`). Nothing
+  offers Connect SHIP before that, and the exchange is never called to find out.
+- Sending the code may end the secret that works now. So `CanSaveAsync` first does the whole save with a made-up
+  registration and takes it back. After that, whatever fails says so with `ShipConnectAttempt.OldSecret`.
+- Group mappings that would make Admins or Co-Admins go into the provider's `heldGroups` and count for nothing until an
+  Admin allows each (`Auth/Oidc/HeldMappings`). Sign-in applies that to whatever groups SHIP
+  sends, asked for or not, and neither saving the provider nor removing the mapping lets one go.
 - `tests/HomePort.Tests/Connect/FakeShip.cs` is SHIP's half for tests.
 
 ### Using HomePort counts as using SHIP

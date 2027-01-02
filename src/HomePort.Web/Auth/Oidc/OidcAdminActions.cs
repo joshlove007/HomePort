@@ -176,9 +176,10 @@ internal static class OidcAdminActions
     /// </summary>
     /// <param name="loaded">As the other overload takes it.</param>
     /// <param name="forgotten">Hears what this save switches off. It's only sure once the caller's transaction is committed.</param>
+    /// <param name="hold">Mapped groups to hold back from now on, besides those held already (<see cref="OidcProviderSettings.HeldGroups"/>).</param>
     public static async Task<AdminError?> SaveProviderAsync(
         AdminCall call, string providerId, OidcProviderSettings submitted, string? secret, Confirmation? confirmation, CancellationToken cancellationToken,
-        OidcProviderSettings? loaded = null, Action<IReadOnlyList<string>>? forgotten = null)
+        OidcProviderSettings? loaded = null, Action<IReadOnlyList<string>>? forgotten = null, IReadOnlyList<string>? hold = null)
     {
         if (!KnownClientAuth(providerId, submitted.ClientAuth))
         {
@@ -235,6 +236,9 @@ internal static class OidcAdminActions
         submitted.Attributes = stored.Attributes;
         // A copy: a refused save is tried again with the same form, which must still say what it's about to switch off.
         submitted = FormSnapshot.Copy(submitted);
+        // The form doesn't say what's held: one from before a connect would let it all go. A name stays held without its
+        // mapping too, so taking the mapping away and adding it again isn't a way around HeldMappings.
+        submitted.HeldGroups = [.. (stored.HeldGroups ?? []).Concat(hold ?? []).Distinct(StringComparer.OrdinalIgnoreCase)];
         var off = OidcAdminRights.ForgetTrust(OidcPresets.Find(providerId)!, stored, submitted,
             await ProviderConnection.ChangedAtAsync(call.Db, section, call.Time.GetUtcNow().UtcDateTime, cancellationToken), loaded);
         secret = SecretStore.Cleaned(OidcProviderSettings.SecretName(providerId), secret);

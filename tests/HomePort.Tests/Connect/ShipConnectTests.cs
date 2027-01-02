@@ -277,14 +277,50 @@ public sealed partial class ShipConnectTests : IAsyncDisposable
         Assert.Empty(_ship.App.Requests);
     }
 
-    [Fact]
-    public async Task A_ship_without_the_exchange_is_refused_and_nothing_starts()
+    [Theory]
+    [InlineData(null)]
+    [InlineData("[]")]
+    [InlineData("[2]")]
+    [InlineData("1")]
+    [InlineData("[\"1\"]")]
+    public async Task A_ship_that_doesnt_list_version_1_is_refused_and_the_exchange_is_never_tried(string? versions)
     {
-        _ship.Supported = false;
+        _ship.Versions = versions;
         var admin = await SignInAsync();
 
         Assert.Equal(ShipConnect.NotSupported, (await TryStartAsync(admin)).Error?.Message);
         Assert.Empty(await AuditAsync());
+        Assert.Equal(0, _ship.Calls);
+    }
+
+    [Fact]
+    public async Task A_new_ship_without_an_issuer_is_offered_it()
+    {
+        // No discovery document yet: only the manifest decides.
+        _app.Idp.DiscoveryDown = true;
+
+        Assert.Contains("connect_challenge", await StartAsync(await SignInAsync()), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Without_the_flag_only_docking_is_left_and_without_a_good_manifest_nothing()
+    {
+        var admin = await SignInAsync();
+        _ship.Versions = null;
+        Assert.True((await TryStartAsync(admin)).CanDock);
+        var request = new ConnectRequest(FakeShip.Origin, true, true, CookiesAccepted: true, DockOnly: true);
+        var start = await Connect.StartAsync(admin.User, Current, request, Confirmed.Passed, Ct);
+        Assert.DoesNotContain("connect_", start.Url!, StringComparison.Ordinal);
+        Assert.Equal(ConnectState.Done, (await FinishAsync(admin, _ship.Allow(start.Url!)))[ConnectPart.Docking].State);
+        await NothingSavedAsync();
+
+        _ship.App.Manifest = "{}";
+        foreach (var dockOnly in new[] { true, false })
+        {
+            start = await Connect.StartAsync(admin.User, Current, request with { DockOnly = dockOnly }, Confirmed.Passed, Ct);
+            Assert.Equal((null, false), (start.Url, start.CanDock));
+            Assert.NotNull(start.Error);
+        }
     }
 
     [Theory]
@@ -371,6 +407,23 @@ public sealed partial class ShipConnectTests : IAsyncDisposable
         await NothingSavedAsync();
     }
 
+    [Theory]
+    [InlineData(503, """{"error":"temporarily_unavailable","more":1}""", true)]
+    [InlineData(503, """{"error":"rate_limited"}""", false)]
+    [InlineData(429, """{"error":{"is":"rate_limited"}}""", false)]
+    [InlineData(429, """["rate_limited"]""", false)]
+    public async Task Ships_own_body_is_the_right_error_whatever_else_it_says(int status, string body, bool again)
+    {
+        _ship.Instead = before => before > 0 ? null
+            : new((HttpStatusCode)status) { Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json"), Headers = { RetryAfter = new(TimeSpan.FromSeconds(1)) } };
+        var admin = await SignInAsync();
+
+        var attempt = await FinishAsync(admin, _ship.Allow(await StartAsync(admin)));
+
+        Assert.Equal(again ? ConnectState.Done : ConnectState.Problem, attempt[ConnectPart.SignIn].State);
+        Assert.Equal(again ? 2 : 1, _ship.Exchanges.Count);
+    }
+
     public static TheoryData<int, string?> Spent => new()
     {
         { 400, "invalid_grant" }, { 400, "already_used" }, { 409, "changed" }, { 400, "invalid_request" }, { 400, "unsupported_version" },
@@ -450,10 +503,7 @@ public sealed partial class ShipConnectTests : IAsyncDisposable
     public async Task Sign_in_details_that_cant_be_read_are_tried_again_without_ship()
     {
         var admin = await SignInAsync();
-        var back = _ship.Allow(await StartAsync(admin));
-        _app.Idp.DiscoveryDown = true;
-
-        var attempt = await FinishAsync(admin, back);
+        var attempt = await WaitingAsync(admin);
         Assert.Equal(ConnectNext.TryAgain, attempt[ConnectPart.SignIn].Next);
         await NothingSavedAsync();
 
@@ -510,22 +560,269 @@ public sealed partial class ShipConnectTests : IAsyncDisposable
 
         var attempt = await FinishAsync(admin, back);
 
-        Assert.NotEqual(ConnectState.Done, attempt[ConnectPart.SignIn].State);
+        Assert.Equal((ConnectState.Problem, ConnectNext.NewAllow), (attempt[ConnectPart.SignIn].State, attempt[ConnectPart.SignIn].Next));
+        Assert.Contains("SHIP wasn't asked for anything", attempt[ConnectPart.SignIn].Message, StringComparison.Ordinal);
+        // The secret that works now still does.
+        Assert.Equal(0, _ship.Calls);
+        await NothingSavedAsync();
+    }
+
+    /// <summary>SHIP's new secret is there, but its sign-in details can't be read yet.</summary>
+    private async Task<ShipConnectAttempt> WaitingAsync(Admin admin, Dictionary<string, string?>? back = null)
+    {
+        back ??= _ship.Allow(await StartAsync(admin));
+        _ship.During = () =>
+        {
+            _app.Idp.DiscoveryDown = true;
+            return Task.CompletedTask;
+        };
+        var attempt = await FinishAsync(admin, back);
+        _ship.During = null;
+        Assert.NotNull(attempt.Registration);
+        _app.Idp.DiscoveryDown = false;
+        return attempt;
+    }
+
+    private async Task RunAsync(ShipConnectAttempt attempt)
+    {
+        Connect.Run(attempt);
+        await attempt.Work;
+    }
+
+    /// <summary>SHIP sign-in that works, but without people, so connecting replaces its secret.</summary>
+    private async Task<string> ReplacingAsync(Admin admin)
+    {
+        await _app.ConfigureAsync(OidcPresets.Ship, provider: p => p.DiscoveryUrl = FakeShip.Origin + "/.well-known/openid-configuration");
+        _app.Ship.Instead = request => request.RequestUri!.AbsolutePath.Contains("token", StringComparison.Ordinal)
+            ? FakeShipFeed.Json(new { error = "invalid_scope" }, HttpStatusCode.BadRequest) : null;
+        var start = await Connect.StartAsync(admin.User, Current, new(FakeShip.Origin, true, true, true, ReplacesSignIn: true), Confirmed.Passed, Ct);
+        return start.Url!;
+    }
+
+    [Fact]
+    public async Task An_account_changed_after_the_exchange_confirms_again_without_asking_ship()
+    {
+        var admin = await SignInAsync();
+        var back = _ship.Allow(await ReplacingAsync(admin));
+        _ship.During = () => _app.WithDbAsync(db => db.Users.Where(u => u.Id == admin.User.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.SecurityStamp, "changed"), Ct));
+
+        var attempt = await FinishAsync(admin, back);
+
+        Assert.Equal(ConnectNext.Confirm, attempt[ConnectPart.SignIn].Next);
+        Assert.Contains("may have stopped working", attempt[ConnectPart.SignIn].Message, StringComparison.Ordinal);
+        Assert.Equal(FakeIdp.ClientSecret, await SecretAsync());
+        Assert.NotNull((await Connect.ConfirmAgainAsync(admin.User, attempt.Id, new Confirmation(null), Ct))?.Ask);
+        Assert.NotNull(await Connect.ConfirmAgainAsync((await SignInAsync()).User, attempt.Id, Confirmed.Passed, Ct));
+        Assert.Null(await Connect.ConfirmAgainAsync(admin.User, attempt.Id, Confirmed.Passed, Ct));
+        await attempt.Work;
+        Assert.Equal(ConnectState.Done, attempt[ConnectPart.SignIn].State);
+        Assert.Equal(_ship.Secrets.Single(), await SecretAsync());
+    }
+
+    [Theory]
+    [InlineData("role")]
+    [InlineData("details")]
+    [InlineData("lost")]
+    [InlineData("already_used")]
+    public async Task Once_the_code_went_out_the_page_says_the_old_sign_in_may_have_stopped(string what)
+    {
+        var admin = await SignInAsync();
+        var back = _ship.Allow(await ReplacingAsync(admin));
+        _ship.LoseAnswer = what == "lost";
+        _ship.Instead = what == "already_used" ? _ => FakeShip.Error(HttpStatusCode.BadRequest, what) : null;
+        _ship.During = async () =>
+        {
+            _app.Idp.DiscoveryDown = what == "details";
+            if (what == "role")
+            {
+                await _app.AddUserAsync("other-admin", GroupLevels.Admin);
+                await _app.WithDbAsync(db => db.Users.Where(u => u.Id == admin.User.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.GroupId, GroupLevels.User), Ct));
+            }
+        };
+
+        var attempt = await FinishAsync(admin, back);
+
+        Assert.Contains("may have stopped working", attempt[ConnectPart.SignIn].Message, StringComparison.Ordinal);
+        Assert.Equal(FakeIdp.ClientSecret, await SecretAsync());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task An_older_secret_is_never_saved_once_a_newer_code_went_out(bool lost)
+    {
+        var admin = await SignInAsync();
+        var older = await WaitingAsync(admin);
+        var unused = _ship.Allow(await StartAsync(admin));
+        var back = _ship.Allow(await StartAsync(admin));
+        _ship.LoseAnswer = lost;
+
+        var newer = await FinishAsync(admin, back);
+        await RunAsync(older);
+
+        Assert.Contains("out of date", older.Ended, StringComparison.Ordinal);
+        Assert.Null(older.Registration);
+        Assert.Equal(lost ? ConnectState.Problem : ConnectState.Done, newer[ConnectPart.SignIn].State);
+        Assert.Equal(lost ? null : _ship.Secrets[^1], await SecretAsync() is { Length: > 0 } saved ? saved : null);
+        // One that was started before it can't send its own either.
+        Assert.Contains("out of date", (await FinishAsync(admin, unused)).Ended, StringComparison.Ordinal);
+        Assert.Equal(2, _ship.Calls);
+    }
+
+    [Fact]
+    public async Task What_waits_is_dropped_after_an_hour_and_says_so()
+    {
+        var admin = await SignInAsync();
+        var attempt = await WaitingAsync(admin);
+        _app.Time.Offset += TimeSpan.FromMinutes(61);
+
+        await RunAsync(attempt);
+
+        Assert.Contains("more than an hour ago", attempt.Ended, StringComparison.Ordinal);
         Assert.Null(attempt.Registration);
         await NothingSavedAsync();
     }
 
     [Fact]
-    public async Task Connecting_makes_nobody_an_admin_and_drops_an_earlier_trust()
+    public async Task The_hour_ends_by_itself()
     {
-        await _app.ConfigureAsync(OidcPresets.Ship, s => { s.Enabled = false; s.GroupMappings = new() { ["Crew"] = GroupLevels.Admin }; }, p =>
+        var time = new TimerTime();
+        var attempts = new ShipConnectAttempts(time);
+        var attempt = new ShipConnectAttempt
         {
-            p.Enabled = false;
-            p.DiscoveryUrl = string.Empty;
-            p.ClientId = string.Empty;
-            p.LinkAdmins = true;
-            p.TrustUsernames = true;
+            Id = "id", Admin = CurrentUser.Guest, Ship = FakeShip.Origin, Host = Current, State = "state", Created = time.GetUtcNow().UtcDateTime, TabName = "SHIP", AsksSignIn = true, AsksPeople = true,
+            AsksFullApp = true, ProviderId = OidcPresets.Ship, RedirectUri = "", SignedOutUri = "", LogoutUri = "", Stamp = "", HadSignIn = false, Verifier = "verifier",
+        };
+        attempts.Add(attempt);
+        Assert.Equal(ShipConnectAttempts.KeptFor, time.Due);
+        Assert.True(attempt.TryBegin());
+
+        time.Fire!();
+        Assert.Null(attempt.Ended);
+        attempt.Registration = new("id", "secret", [], true, true);
+        attempt.Finish();
+        time.Fire();
+
+        Assert.NotNull(attempt.Ended);
+        Assert.Equal((null, null), (attempt.Registration, attempt.Verifier));
+        await Task.CompletedTask;
+    }
+
+    private sealed class TimerTime : TimeProvider
+    {
+        public TimeSpan Due { get; private set; }
+
+        public Action? Fire { get; private set; }
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            (Due, Fire) = (dueTime, () => callback(state));
+            return new NoTimer();
+        }
+
+        private sealed class NoTimer : ITimer
+        {
+            public bool Change(TimeSpan dueTime, TimeSpan period) => true;
+
+            public void Dispose()
+            {
+            }
+
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
+    }
+
+    [Fact]
+    public async Task A_database_error_at_the_return_leaves_something_to_try_again()
+    {
+        var admin = await SignInAsync();
+        var back = _ship.Allow(await StartAsync(admin));
+        await _app.WithDbAsync(db => db.Database.ExecuteSqlRawAsync("CREATE TRIGGER broken BEFORE INSERT ON AuditLog WHEN NEW.Action = 'oidc.connect-return' BEGIN SELECT RAISE(ABORT, 'broken'); END", Ct));
+
+        var attempt = await FinishAsync(admin, back);
+
+        Assert.All(Enum.GetValues<ConnectPart>(), part => Assert.Equal((ConnectState.Problem, ConnectNext.TryAgain), (attempt[part].State, attempt[part].Next)));
+        Assert.Equal(0, _ship.Calls);
+        await _app.WithDbAsync(db => db.Database.ExecuteSqlRawAsync("DROP TRIGGER broken", Ct));
+        await RunAsync(attempt);
+        Assert.All(Enum.GetValues<ConnectPart>(), part => Assert.Equal(ConnectState.Done, attempt[part].State));
+    }
+
+    [Fact]
+    public async Task A_save_the_database_refuses_sends_nothing()
+    {
+        var admin = await SignInAsync();
+        var back = _ship.Allow(await StartAsync(admin));
+        await _app.WithDbAsync(db => db.Database.ExecuteSqlRawAsync("CREATE TRIGGER broken BEFORE INSERT ON AuditLog WHEN NEW.Action = 'oidc.connect-done' BEGIN SELECT RAISE(ABORT, 'broken'); END", Ct));
+
+        var attempt = await FinishAsync(admin, back);
+
+        Assert.Equal((ConnectState.Problem, ConnectNext.TryAgain), (attempt[ConnectPart.SignIn].State, attempt[ConnectPart.SignIn].Next));
+        Assert.Equal(0, _ship.Calls);
+        await NothingSavedAsync();
+    }
+
+    [Fact]
+    public async Task A_ship_thats_busy_for_too_long_isnt_called_unreachable()
+    {
+        _ship.Instead = _ => FakeShip.Error(HttpStatusCode.TooManyRequests, "rate_limited", retryAfter: 300);
+        var admin = await SignInAsync();
+
+        var attempt = await FinishAsync(admin, _ship.Allow(await StartAsync(admin)));
+
+        Assert.Contains("too busy", attempt[ConnectPart.SignIn].Message, StringComparison.Ordinal);
+        Assert.Contains(await AuditAsync(), a => a.Action == ShipConnect.ExpiredAction && a.Detail!.Contains("too busy", StringComparison.Ordinal));
+        // SHIP's answer about everything inside HomePort never came either.
+        Assert.Null(attempt.FullApp);
+    }
+
+    [Fact]
+    public async Task A_return_after_ten_minutes_is_audited_and_used_for_nothing()
+    {
+        var admin = await SignInAsync();
+        var back = _ship.Allow(await StartAsync(admin));
+        _app.Time.Offset += TimeSpan.FromMinutes(11);
+
+        var attempt = await FinishAsync(admin, back);
+
+        Assert.Contains("10 minutes", attempt.Ended, StringComparison.Ordinal);
+        var audit = await AuditAsync();
+        Assert.Contains(audit, a => a.Action == ShipConnect.ReturnAction && a.Detail!.Contains("sign-in \"allowed\"", StringComparison.Ordinal));
+        Assert.Contains(audit, a => a.Action == ShipConnect.ExpiredAction);
+        Assert.Equal(0, _ship.Calls);
+        Assert.False(await DockedAsync());
+    }
+
+    [Fact]
+    public async Task A_tab_that_opens_ship_in_a_new_window_is_named_beforehand()
+    {
+        await _app.WithDbAsync(async db =>
+        {
+            db.Tabs.Add(new Tab { Name = "Our SHIP", Url = FakeShip.Origin + "/", Type = TabType.NewWindow, Enabled = true, GroupId = GroupLevels.User });
+            return await db.SaveChangesAsync(Ct);
         });
+
+        Assert.Equal("Our SHIP", (await Connect.LookAsync(FakeShip.Origin, Current, Ct)).OtherTab);
+    }
+
+    /// <summary>Single sign-on as an earlier SHIP left it: off, with a mapping that makes Admins.</summary>
+    private Task LeftoversAsync(bool own = false, string group = "Crew") => _app.ConfigureAsync(OidcPresets.Ship, s =>
+    {
+        s.Enabled = false;
+        s.UpdateGroupsOnLogin = true;
+        s.GroupMappings = own ? [] : new() { [group] = GroupLevels.Admin, ["Family"] = GroupLevels.PowerUser };
+    }, p =>
+    {
+        (p.Enabled, p.DiscoveryUrl, p.ClientId, p.LinkAdmins, p.TrustUsernames) = (false, string.Empty, string.Empty, true, true);
+        p.GroupMappings = own ? new() { [group] = GroupLevels.Admin } : [];
+    });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Mappings_that_make_admins_wait_for_a_tick_and_an_earlier_trust_goes(bool own)
+    {
+        await LeftoversAsync(own);
         var admin = await SignInAsync();
 
         var attempt = await FinishAsync(admin, _ship.Allow(await StartAsync(admin)));
@@ -533,7 +830,163 @@ public sealed partial class ShipConnectTests : IAsyncDisposable
         var provider = (await ConfigAsync()).GetProvider(OidcPresets.Ship);
         Assert.True(attempt[ConnectPart.SignIn].State == ConnectState.Done, attempt[ConnectPart.SignIn].Message);
         Assert.Equal((false, false), (provider.LinkAdmins, provider.TrustUsernames));
-        Assert.DoesNotContain("groups", provider.Scopes);
+        Assert.Contains("groups", provider.Scopes);
+        Assert.Equal(["Crew"], provider.HeldGroups!);
+
+        var held = Assert.Single(await HeldMappings.ReadAsync(_app.Scopes, admin.User, OidcPresets.Ship, Ct));
+        Assert.Equal((GroupLevels.Admin, "anna, ben"), (held.Level, string.Join(", ", held.People!.Values.Order(StringComparer.Ordinal))));
+
+        // Not by anyone else, not unconfirmed, and not for people the Admin didn't see.
+        Assert.Empty(await HeldMappings.ReadAsync(_app.Scopes, (await SignInAsync(GroupLevels.CoAdmin)).User, OidcPresets.Ship, Ct));
+        Assert.NotNull((await HeldMappings.AllowAsync(_app.Scopes, admin.User, held, new Confirmation(null), Ct))?.Ask);
+        var fewer = held with { People = held.People!.Take(1).ToDictionary() };
+        Assert.Equal(HeldMappings.Changed, (await HeldMappings.AllowAsync(_app.Scopes, admin.User, fewer, Confirmed.Passed, Ct))?.Message);
+        Assert.Equal(["Crew"], (await ConfigAsync()).GetProvider(OidcPresets.Ship).HeldGroups!);
+
+        Assert.Null(await HeldMappings.AllowAsync(_app.Scopes, admin.User, held, Confirmed.Passed, Ct));
+        Assert.Empty((await ConfigAsync()).GetProvider(OidcPresets.Ship).HeldGroups!);
+        Assert.True(await _app.WithDbAsync(db => db.AuditLog.AnyAsync(a => a.Action == OidcAdminActions.AdminGroupsAction && a.Detail!.Contains("Crew"), Ct)));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_sign_in_after_connect_gets_no_level_from_a_held_mapping_whatever_ship_sends(bool asksForGroups)
+    {
+        await LeftoversAsync();
+        _ship.Change = answer =>
+        {
+            var client = (Dictionary<string, object?>)answer["client"]!;
+            (client["id"], client["secret"]) = (FakeIdp.ClientId, FakeIdp.ClientSecret);
+            answer["scopes"] = asksForGroups ? ["openid", "profile", "groups"] : new[] { "openid", "profile" };
+        };
+        var admin = await SignInAsync();
+        await FinishAsync(admin, _ship.Allow(await StartAsync(admin)));
+        _app.Idp.TokenIssuer = FakeShip.Origin;
+        _app.Idp.Claims["groups"] = new[] { "Crew", "Family" };
+        using var browser = await BrowserAsync(null);
+        async Task<int> LevelAsync()
+        {
+            using var response = await _app.SignInAsync(browser, OidcPresets.Ship);
+            Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+            return (await _app.WithDbAsync(db => db.Users.AsNoTracking().SingleAsync(u => u.Username == "alice", Ct))).GroupId;
+        }
+
+        Assert.Equal(GroupLevels.PowerUser, await LevelAsync());
+        // And again, when the account is there already.
+        Assert.Equal(GroupLevels.PowerUser, await LevelAsync());
+
+        // The mapping taken away and added again is still held, whoever saves it.
+        await using var scope = _app.App.Services.CreateAsyncScope();
+        var store = scope.ServiceProvider.GetRequiredService<SettingsStore>();
+        var global = (await ConfigAsync()).Global;
+        var without = HomePort.Web.Components.Admin.FormSnapshot.Copy(global);
+        without.GroupMappings!.Remove("Crew");
+        await store.SaveAsync(OidcSettings.Section, without, Ct);
+        var form = HomePort.Web.Components.Admin.FormSnapshot.Copy((await ConfigAsync()).GetProvider(OidcPresets.Ship));
+        form.Name = "Our SHIP";
+        Assert.Null(await OidcAdminActions.SaveProviderAsync(_app.Scopes, admin.User, OidcPresets.Ship, form, SecretStore.Masked, Confirmed.Passed, Ct));
+        await store.SaveAsync(OidcSettings.Section, global, Ct);
+        Assert.Equal(GroupLevels.PowerUser, await LevelAsync());
+
+        var held = Assert.Single(await HeldMappings.ReadAsync(_app.Scopes, admin.User, null, Ct));
+        Assert.Null(await HeldMappings.AllowAsync(_app.Scopes, admin.User, held, Confirmed.Passed, Ct));
+        _app.Idp.Claims["amr"] = new[] { "mfa" };
+        Assert.Equal(GroupLevels.Admin, await LevelAsync());
+    }
+
+    [Fact]
+    public async Task A_working_sign_in_under_another_providers_name_isnt_replaced()
+    {
+        await _app.ConfigureAsync("generic", provider: p => (p.Name, p.DiscoveryUrl) = ("Our login", FakeShip.Origin + "/.well-known/openid-configuration"));
+        var admin = await SignInAsync();
+
+        var start = await TryStartAsync(admin);
+
+        Assert.True(start.Url is not null, start.Error?.Message);
+        Assert.DoesNotContain("connect_", start.Url, StringComparison.Ordinal);
+        Assert.Equal(ConnectState.Done, (await FinishAsync(admin, _ship.Allow(start.Url!)))[ConnectPart.Docking].State);
+        Assert.Equal(0, _ship.Calls);
+    }
+
+    [Theory]
+    [InlineData(OidcProviderSettings.AuthSecret)]
+    [InlineData(OidcProviderSettings.AuthNone)]
+    public async Task A_working_sign_in_gets_a_new_secret_only_when_the_admin_says_so(string auth)
+    {
+        await _app.ConfigureAsync(OidcPresets.Ship, provider: p => (p.DiscoveryUrl, p.ClientAuth) = (FakeShip.Origin + "/.well-known/openid-configuration", auth));
+        _app.Ship.Instead = request => request.RequestUri!.AbsolutePath.Contains("token", StringComparison.Ordinal)
+            ? FakeShipFeed.Json(new { error = "invalid_scope" }, HttpStatusCode.BadRequest) : null;
+        var admin = await SignInAsync();
+
+        var start = await TryStartAsync(admin);
+
+        Assert.Equal((true, null), (start.Replaces, start.Url));
+        Assert.Empty(await AuditAsync());
+        Assert.DoesNotContain("connect_", (await TryStartAsync(admin, people: false)).Url!, StringComparison.Ordinal);
+        var agreed = await Connect.StartAsync(admin.User, Current, new(FakeShip.Origin, true, true, true, ReplacesSignIn: true), Confirmed.Passed, Ct);
+        Assert.Contains("connect_want=sign-in%20people", agreed.Url!, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_changed_public_address_needs_a_new_allow(bool afterExchange)
+    {
+        var options = _app.App.Services.GetRequiredService<HomePort.Web.Hosting.HomePortOptions>();
+        var admin = await SignInAsync();
+        var back = _ship.Allow(await StartAsync(admin));
+        ShipConnectAttempt attempt;
+        if (afterExchange)
+        {
+            attempt = await WaitingAsync(admin, back);
+            Assert.Equal(ConnectNext.TryAgain, attempt[ConnectPart.SignIn].Next);
+            _app.Idp.DiscoveryDown = false;
+            options.PublicUrl = "https://new.example.test";
+            Connect.Run(attempt);
+            await attempt.Work;
+        }
+        else
+        {
+            // The old address isn't served any more, so straight to what the return does.
+            options.PublicUrl = "https://new.example.test";
+            attempt = Connect.Accept(back["state"], admin.User, new("allowed", back["capabilities"], null, null, ["allowed"], [back["connect_code"]!], [FakeShip.Origin]))!;
+            await attempt.Work;
+        }
+
+        Assert.Contains("address changed", attempt.Ended, StringComparison.Ordinal);
+        Assert.Null(attempt.Registration);
+        Assert.Equal(afterExchange ? 1 : 0, _ship.Calls);
+        await NothingSavedAsync();
+    }
+
+    [Fact]
+    public async Task A_group_ship_doesnt_show_cant_be_allowed()
+    {
+        await LeftoversAsync(group: "Secret admins");
+        var admin = await SignInAsync();
+        await FinishAsync(admin, _ship.Allow(await StartAsync(admin)));
+
+        var held = Assert.Single(await HeldMappings.ReadAsync(_app.Scopes, admin.User, OidcPresets.Ship, Ct));
+
+        Assert.Null(held.People);
+        Assert.NotNull(await HeldMappings.AllowAsync(_app.Scopes, admin.User, held, Confirmed.Passed, Ct));
+        Assert.Equal(["Secret admins"], (await ConfigAsync()).GetProvider(OidcPresets.Ship).HeldGroups!);
+    }
+
+    [Fact]
+    public async Task A_form_from_before_the_connect_doesnt_let_a_held_mapping_go()
+    {
+        await LeftoversAsync();
+        var admin = await SignInAsync();
+        await FinishAsync(admin, _ship.Allow(await StartAsync(admin)));
+        var form = HomePort.Web.Components.Admin.FormSnapshot.Copy((await ConfigAsync()).GetProvider(OidcPresets.Ship));
+        (form.HeldGroups, form.Name) = ([], "Our SHIP");
+
+        Assert.Null(await OidcAdminActions.SaveProviderAsync(_app.Scopes, admin.User, OidcPresets.Ship, form, SecretStore.Masked, Confirmed.Passed, Ct));
+
+        var saved = (await ConfigAsync()).GetProvider(OidcPresets.Ship);
+        Assert.Equal(("Our SHIP", "Crew"), (saved.Name, Assert.Single(saved.HeldGroups!)));
     }
 
     [Fact]
