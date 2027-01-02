@@ -5,7 +5,7 @@
    description (with an optional "Learn more" disclosure under it) and the page's primary action on the right; a widget
    settings page's switch, who-sees-it and refresh strip under it; then one content column at most 720px wide.
    Settings save through UnsavedChangesBar, not a Save button per card. *@
-<div class="@Css">
+<div class="@Css" data-hp-page="@CurrentPath" data-hp-live="@RendererInfo.IsInteractive">
     @if (Crumbs() is { } crumbs)
     {
         <nav class="hp-admin-breadcrumb" aria-label="Breadcrumb">

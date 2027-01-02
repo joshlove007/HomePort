@@ -619,6 +619,28 @@
   box-shadow: 0 0 0 6px var(--hp-selected-bg);
 }
 
+/* What to use to get to it, when the page doesn't show it yet. */
+.hp-found-note {
+  position: fixed;
+  z-index: 1500;
+  right: 16px;
+  bottom: 24px;
+  left: 16px;
+  width: fit-content;
+  max-width: min(560px, calc(100vw - 32px));
+  margin: 0 auto;
+  padding: 12px 16px;
+  border: 2px solid var(--hp-focus);
+  border-radius: 8px;
+  background: var(--hp-surface);
+  color: var(--hp-text);
+  overflow-wrap: anywhere;
+}
+
+.hp-found-note:empty {
+  visibility: hidden;
+}
+
 @media (prefers-reduced-motion: no-preference) {
   [data-hp-found="card"] {
     animation: hp-found 2s ease-in forwards;

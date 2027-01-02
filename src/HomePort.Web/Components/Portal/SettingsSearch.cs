@@ -15,10 +15,13 @@ internal static class SettingsSearch
     public const string Path = "/api/admin/settings/names";
 
     /// <param name="Name">The page's name, with the one it sits under when two have the same.</param>
-    internal sealed record Page(string Name, string Href, IReadOnlyList<Entry> Settings);
+    /// <param name="Extra">A widget's or a plugin's, which come after HomePort's own.</param>
+    internal sealed record Page(string Name, string Href, bool Extra, IReadOnlyList<Entry> Settings);
 
     /// <param name="Words">More words it's found by.</param>
-    internal sealed record Entry(string Card, string Label, string? Words);
+    /// <param name="How">How to get to it when the page doesn't show it at first (<see cref="AdminSetting.How"/>).</param>
+    /// <param name="Through">Through what.</param>
+    internal sealed record Entry(string Card, string Label, string? Words, string? How, string? Through);
 
     public static void Map(IEndpointRouteBuilder app) => app.MapGet(Path, NamesAsync).RequireGroup(GroupLevels.CoAdmin);
 
@@ -40,12 +43,16 @@ internal static class SettingsSearch
         var listed = visible.Where(item => item.IsSection).Select(item => (item.Parent, item.Title)).ToHashSet();
         return
         [
+            // Everybody's own, outside the admin pages.
+            .. AdminSettings.All.Where(setting => setting.How == "at").GroupBy(setting => setting.Route).Select(group => new Page("Your preferences", group.Key, false, [.. group.Select(ForSetting)])),
             .. AdminSettings.All
                 .Where(setting => (!setting.AdminsOnly || caller.Meets(GroupLevels.Admin)) && (setting.Label.Length > 0 || !listed.Contains((setting.Route, setting.Card))))
                 .GroupBy(setting => setting.Route, StringComparer.Ordinal)
                 .Join(pages, group => group.Key, page => page.Href, (group, page) => new Page(
                     twice.Contains(page.Title) && pages.Find(parent => parent.Href == page.Parent) is { } parent ? $"{parent.Title} › {page.Title}" : page.Title,
-                    page.Href, [.. group.Select(setting => new Entry(setting.Card, setting.Label, setting.Words))]), StringComparer.Ordinal),
+                    page.Href, page.Parent is AdminNav.HomepagePath or PluginsPage.Path, [.. group.Select(ForSetting)]), StringComparer.Ordinal),
         ];
+
+        static Entry ForSetting(AdminSetting setting) => new(setting.Card, setting.Label, setting.Words, setting.How, setting.Through);
     }
 }

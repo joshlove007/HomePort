@@ -68,13 +68,19 @@
         }
         @if (Entries.Any(entry => entry.AdminPage))
         {
-            <template data-hp-settings="@SettingsSearch.Path">
+            <template data-hp-settings="@SettingsSearch.Path" data-hp-settings-all="@_text["AllSettings"]">
                 <ul>
                     <li role="presentation">
                         <a class="hp-palette-option hp-palette-setting" role="option" aria-selected="false" tabindex="-1" lang="en" data-hp-setting>
                             <span class="hp-palette-glyph">@HomePortHeader.Svg(Icons.Material.Filled.Tune)</span>
                             <span class="hp-palette-name"></span>
                             <span class="hp-palette-detail"></span>
+                        </a>
+                    </li>
+                    <li role="presentation">
+                        <a id="hp-palette-more" class="hp-palette-option hp-palette-more" role="option" aria-selected="false" tabindex="-1" data-hp-more>
+                            <span class="hp-palette-glyph">@HomePortHeader.Svg(Icons.Material.Filled.ExpandMore)</span>
+                            <span class="hp-palette-name"></span>
                         </a>
                     </li>
                 </ul>

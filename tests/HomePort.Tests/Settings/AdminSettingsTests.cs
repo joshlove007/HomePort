@@ -30,15 +30,6 @@ public sealed partial class AdminSettingsTests(HomePortFactory factory) : IClass
     [Fact]
     public async Task What_makes_the_list_passes_its_tests() => await NodeAsync("--test", Path.Combine(Source(), "admin-settings.test.mjs"));
 
-    [Fact]
-    public void Words_added_by_hand_are_about_something_on_their_page()
-    {
-        foreach (var (route, words) in AdminSettings.Words.SelectMany(page => page.Select(words => (page.Key, words))))
-        {
-            Assert.True(AdminSettings.All.Any(s => s.Route == route && s.Name == words.Name), $"{route} has nothing called \"{words.Name}\" any more.");
-        }
-    }
-
     [Theory]
     [InlineData("two-factor")]
     [InlineData("2FA")]
@@ -50,8 +41,65 @@ public sealed partial class AdminSettingsTests(HomePortFactory factory) : IClass
     [InlineData("timeout")]
     [InlineData("lockout")]
     [InlineData("webhook")]
+    [InlineData("dark mode")]
+    [InlineData("MFA")]
+    [InlineData("SSL")]
+    [InlineData("LDAP")]
+    [InlineData("SSO")]
     public void Words_people_look_for_find_something(string word) =>
         Assert.Contains(Offered(GroupLevels.Admin), s => $"{s.Name} {s.Words}".Contains(word, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>What an Admin is offered is on its page as that opens, or else what brings it up is: no result leads to nothing.</summary>
+    [Fact]
+    public async Task An_Admin_finds_each_one_or_what_opens_it()
+    {
+        using var client = await factory.SignedInClientAsync(await factory.AddUserAsync("settingsadmin", GroupLevels.Admin));
+        List<string> missing = [];
+        var through = 0;
+        foreach (var page in SettingsSearch.For(Caller(GroupLevels.Admin), frontDoor: false))
+        {
+            using var response = await client.GetAsync(new Uri(page.Href, UriKind.Relative), Ct);
+            Assert.True(response.StatusCode == HttpStatusCode.OK, $"{page.Href}: {response.StatusCode}");
+            var source = await response.Content.ReadAsStringAsync(Ct);
+            var text = Text(source);
+            if (page.Settings.Any(s => s.How == "at"))
+            {
+                Assert.All(page.Settings, s => Assert.Contains($"id=\"{s.Through}\"", source, StringComparison.Ordinal));
+                continue;
+            }
+
+            // js/setting-jump.js waits for it.
+            Assert.Contains($"data-hp-page=\"{page.Href}\"", source, StringComparison.Ordinal);
+            foreach (var s in page.Settings.Where(s => !text.Contains(s.Label.Length > 0 ? s.Label : s.Card, StringComparison.Ordinal) || !text.Contains(s.Card, StringComparison.Ordinal)))
+            {
+                through++;
+                if (s.Through is not { } opener || !(text.Contains(opener, StringComparison.Ordinal) || WebUtility.HtmlDecode(source).Contains($"aria-label=\"{opener}\"", StringComparison.Ordinal)))
+                {
+                    missing.Add($"{page.Href} | {s.Card} | {s.Label} | {s.How} {s.Through}");
+                }
+            }
+        }
+
+        Assert.True(missing.Count == 0, "Neither there nor opened by something that is:\n" + string.Join('\n', missing));
+        Assert.True(through > 50);
+    }
+
+    /// <summary>js/palette.js with the real names: what people see first for a word that's in many of them.</summary>
+    [Fact]
+    public async Task The_best_ones_come_first()
+    {
+        var file = Path.GetTempFileName();
+        try
+        {
+            await File.WriteAllTextAsync(file, JsonSerializer.Serialize(new { pages = SettingsSearch.For(Caller(GroupLevels.Admin), frontDoor: false) }, JsonSerializerOptions.Web), Ct);
+            await NodeAsync(start => (start.Environment["PALETTE_JS"], start.Environment["SETTING_NAMES"]) = (Path.Combine(Source(), "..", "..", "..", "src", "HomePort.Web", "wwwroot", "js", "palette.js"), file),
+                "--test", Path.Combine(Source(), "..", "Dock", "palette.test.mjs"));
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
 
     /// <summary>Every page a Co-Admin is offered a setting on, as they get it: each one is there.</summary>
     [Fact]
@@ -64,7 +112,7 @@ public sealed partial class AdminSettingsTests(HomePortFactory factory) : IClass
         {
             using var response = await client.GetAsync(new Uri(page.Key, UriKind.Relative), Ct);
             Assert.True(response.StatusCode == HttpStatusCode.OK, $"{page.Key}: {response.StatusCode}");
-            var text = Spaces().Replace(WebUtility.HtmlDecode(Tags().Replace(await response.Content.ReadAsStringAsync(Ct), " ")), " ");
+            var text = Text(await response.Content.ReadAsStringAsync(Ct));
             missing.AddRange(page.Where(s => !text.Contains(s.Name, StringComparison.Ordinal) || !text.Contains(s.Card, StringComparison.Ordinal)).Select(s => $"{page.Key} | {s.Card} | {s.Name}"));
         }
 
@@ -126,11 +174,16 @@ public sealed partial class AdminSettingsTests(HomePortFactory factory) : IClass
         Assert.DoesNotContain("data-hp-settings", await person.GetStringAsync(new Uri("/account", UriKind.Relative), Ct), StringComparison.Ordinal);
     }
 
-    private static async Task NodeAsync(params string[] arguments)
+    private static string Text(string source) => Spaces().Replace(WebUtility.HtmlDecode(Tags().Replace(source, " ")), " ");
+
+    private static Task NodeAsync(params string[] arguments) => NodeAsync(_ => { }, arguments);
+
+    private static async Task NodeAsync(Action<ProcessStartInfo> change, params string[] arguments)
     {
         var node = Dock.DockHostScriptTests.Node();
         Assert.SkipWhen(node is null, "Node isn't installed here.");
         var start = new ProcessStartInfo(node!, arguments) { RedirectStandardOutput = true, RedirectStandardError = true };
+        change(start);
         using var process = Process.Start(start)!;
         var output = process.StandardOutput.ReadToEndAsync(Ct);
         var errors = process.StandardError.ReadToEndAsync(Ct);

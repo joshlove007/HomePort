@@ -1,38 +1,34 @@
-/admin	Finish setting up		admins
+/account/preferences	Theme			at	prefs-theme	dark mode light mode appearance night
 /admin	Health		admins
-/admin	Quick links		admins
 /admin	Recent activity		admins
 /admin/address	Additional names	
 /admin/address	Additional names	Host names
 /admin/address	Cookie domain	
 /admin/address	Cookie domain	Domain
-/admin/address	Does HomePort still work?		admins
-/admin/address	Public address	
+/admin/address	Public address					URL domain host name
 /admin/address	Public address	Address
-/admin/address	Sites that may show HomePort	
+/admin/address	Sites that may show HomePort					iframe frame embed
 /admin/address	Sites that may show HomePort	Site addresses
-/admin/address	Trusted proxies	
+/admin/address	Trusted proxies					reverse proxy X-Forwarded-For
 /admin/address	Trusted proxies	Addresses or networks
-/admin/address	Try the changes		admins
-/admin/address	Try the changes	I understand, change it anyway	admins
 /admin/address	Unknown names	
-/admin/announcements		Also show it on the sign-in page	admins
-/admin/announcements		Ends	admins
-/admin/announcements		Groups	admins
-/admin/announcements		How it shows	admins
-/admin/announcements		People can close it	admins
-/admin/announcements		Starts	admins
-/admin/announcements		Text (optional)	admins
-/admin/announcements		Title	admins
-/admin/api-tokens		For	admins
-/admin/api-tokens		HomePort admin API (/api/admin/v1)	admins
-/admin/api-tokens		HomePort itself	admins
-/admin/api-tokens		May only change items owned by	admins
-/admin/api-tokens		Name	admins
-/admin/api-tokens		Never expires	admins
-/admin/api-tokens		Organizr-compatible API (/api/v2)	admins
-/admin/api-tokens		What runs it	admins
-/admin/api-tokens		Works for	admins
+/admin/announcements		Also show it on the sign-in page	admins	press or edit	New announcement
+/admin/announcements		Ends	admins	press or edit	New announcement
+/admin/announcements		Groups	admins	press or edit	New announcement
+/admin/announcements		How it shows	admins	press or edit	New announcement
+/admin/announcements		People can close it	admins	press or edit	New announcement
+/admin/announcements		Starts	admins	press or edit	New announcement
+/admin/announcements		Text (optional)	admins	press or edit	New announcement
+/admin/announcements		Title	admins	press or edit	New announcement
+/admin/api-tokens		For	admins	press	New token
+/admin/api-tokens		HomePort admin API (/api/admin/v1)	admins	press	New token
+/admin/api-tokens		HomePort itself	admins	press	New token
+/admin/api-tokens		May only change items owned by	admins	press	New token
+/admin/api-tokens		Name	admins	press	New token
+/admin/api-tokens		Never expires	admins	press	New token
+/admin/api-tokens		Organizr-compatible API (/api/v2)	admins	press	New token
+/admin/api-tokens		What runs it	admins	press	New token
+/admin/api-tokens		Works for	admins	press	New token
 /admin/api-tokens	In use	
 /admin/audit		Action starts with	admins
 /admin/audit		Area	admins
@@ -43,18 +39,18 @@
 /admin/audit	Retention		admins
 /admin/audit	Retention	Keep entries for	admins
 /admin/backups	Backups on this server	
-/admin/backups	Encrypted export	
+/admin/backups	Encrypted export					download backup
 /admin/backups	Encrypted export	Include the key ring
 /admin/backups	Encrypted export	Passphrase
 /admin/backups	Encrypted export	Passphrase again
-/admin/backups	Restart	
+/admin/backups	Restart					reboot
 /admin/backups	Restore from an export	
 /admin/backups	Restore from an export	Its passphrase
-/admin/backups	Schedule and keep	
+/admin/backups	Schedule and keep					automatic backup nightly retention
 /admin/backups	Schedule and keep	Back up automatically
 /admin/backups	Schedule and keep	Keep the newest
-/admin/email	Mail server (SMTP)	
-/admin/email	Mail server (SMTP)	Check the server's certificate against the CA uploaded on the Homepage settings page
+/admin/email	Mail server (SMTP)					relay SMTP
+/admin/email	Mail server (SMTP)	Check the server's certificate against the CA uploaded on the Homepage settings page				SSL TLS
 /admin/email	Mail server (SMTP)	Email provider
 /admin/email	Mail server (SMTP)	Port
 /admin/email	Mail server (SMTP)	Security
@@ -84,38 +80,38 @@
 /admin/forward-auth	Organizr's Traefik mode	Portal URL in that header (optional)
 /admin/forward-auth	Protected hosts	
 /admin/forward-auth	Protected hosts	Hosts behind forward auth
-/admin/gate		Accept any certificate from an https backend	admins
-/admin/gate		Allow a local backend (loopback or link-local)	admins
-/admin/gate		Also allow these groups	admins
-/admin/gate		Also allow these users	admins
-/admin/gate		Connect timeout (seconds)	admins
-/admin/gate		Cookie names the app gets	admins
-/admin/gate		Cookies the app gets	admins
-/admin/gate		Do	admins
-/admin/gate		Enabled	admins
-/admin/gate		Fix http:// redirects to https	admins
-/admin/gate		Header	admins
-/admin/gate		Idle timeout (seconds)	admins
-/admin/gate		LAN networks for this app	admins
-/admin/gate		Lowest group that gets in	admins
-/admin/gate		Maintenance (show a maintenance page)	admins
-/admin/gate		Maintenance message	admins
-/admin/gate		Make room for it	admins
-/admin/gate		Other sites allowed to embed it	admins
-/admin/gate		Pass the Organizr-compatible cookie (organizr_token_...) to the app (only for apps that read it)	admins
-/admin/gate		Path	admins
-/admin/gate		Paths that need sign-in	admins
-/admin/gate		Secret: store it encrypted and never show it again	admins
-/admin/gate		Send the public host name to the app	admins
-/admin/gate		Send who's signed in to the app (Remote-User headers)	admins
-/admin/gate		Show on the start page	admins
-/admin/gate		Sign-in	admins
-/admin/gate		Upload limit (MB)	admins
-/admin/gate		Use a cookie of this host only (sign-in handshake) instead of the shared portal session	admins
-/admin/gate		Web address	admins
-/admin/gate		Where	admins
-/admin/gate		Where the app listens	admins
-/admin/gate		Who gets in	admins
+/admin/gate		Accept any certificate from an https backend	admins	press or edit	Add app	SSL TLS
+/admin/gate		Allow a local backend (loopback or link-local)	admins	press or edit	Add app
+/admin/gate		Also allow these groups	admins	press or edit	Add app
+/admin/gate		Also allow these users	admins	press or edit	Add app
+/admin/gate		Connect timeout (seconds)	admins	press or edit	Add app
+/admin/gate		Cookie names the app gets	admins	press or edit	Add app
+/admin/gate		Cookies the app gets	admins	press or edit	Add app
+/admin/gate		Do	admins	press or edit	Add app
+/admin/gate		Enabled	admins	press or edit	Add app
+/admin/gate		Fix http:// redirects to https	admins	press or edit	Add app
+/admin/gate		Header	admins	press or edit	Add app
+/admin/gate		Idle timeout (seconds)	admins	press or edit	Add app
+/admin/gate		LAN networks for this app	admins	press or edit	Add app
+/admin/gate		Lowest group that gets in	admins	press or edit	Add app
+/admin/gate		Maintenance (show a maintenance page)	admins	press or edit	Add app
+/admin/gate		Maintenance message	admins	press or edit	Add app
+/admin/gate		Make room for it	admins	press or edit	Add app
+/admin/gate		Other sites allowed to embed it	admins	press or edit	Add app
+/admin/gate		Pass the Organizr-compatible cookie (organizr_token_...) to the app (only for apps that read it)	admins	press or edit	Add app
+/admin/gate		Path	admins	press or edit	Add app
+/admin/gate		Paths that need sign-in	admins	press or edit	Add app
+/admin/gate		Secret: store it encrypted and never show it again	admins	press or edit	Add app
+/admin/gate		Send the public host name to the app	admins	press or edit	Add app
+/admin/gate		Send who's signed in to the app (Remote-User headers)	admins	press or edit	Add app
+/admin/gate		Show on the start page	admins	press or edit	Add app
+/admin/gate		Sign-in	admins	press or edit	Add app
+/admin/gate		Upload limit (MB)	admins	press or edit	Add app
+/admin/gate		Use a cookie of this host only (sign-in handshake) instead of the shared portal session	admins	press or edit	Add app
+/admin/gate		Web address	admins	press or edit	Add app
+/admin/gate		Where	admins	press or edit	Add app
+/admin/gate		Where the app listens	admins	press or edit	Add app
+/admin/gate		Who gets in	admins	press or edit	Add app
 /admin/gate	App addresses	
 /admin/gate	App addresses	App domain
 /admin/gate	App addresses	Bar style for new apps
@@ -123,22 +119,14 @@
 /admin/gate	Gate	
 /admin/gate	Gate	LAN networks
 /admin/gate	Gate	Proxy the hosts below
-/admin/gate	Import gate rules		admins
-/admin/gate	Import gate rules	Gate rules (JSON)	admins
-/admin/gate/certificates		Call it (optional)	admins
-/admin/gate/certificates		Names	admins
-/admin/gate/certificates		Or paste it	admins
-/admin/gate/certificates		Or paste them	admins
-/admin/gate/certificates		Password (optional)	admins
+/admin/gate	Import gate rules		admins	press	Import gate rules
+/admin/gate	Import gate rules	Gate rules (JSON)	admins	press	Import gate rules
+/admin/gate/certificates		Call it (optional)	admins	press	Add certificate
+/admin/gate/certificates		Names	admins	press	Add certificate
+/admin/gate/certificates		Password (optional)	admins	press	Add certificate
 /admin/gate/certificates	Which address uses which	
-/admin/gate/certificates	Which address uses which	Certificate	admins
-/admin/gate/certificates	Which address uses which	Use first	admins
-/admin/gate/certificates	Your certificates	
-/admin/gate/https	Before you turn it on		admins
-/admin/gate/https	Does a tunnel or another proxy on your network send visitors here?		admins
-/admin/gate/https	Does a tunnel or another proxy on your network send visitors here?	Where it comes from	admins
-/admin/gate/https	Does a tunnel or another proxy on your network send visitors here?	Yes, count everybody who comes through it as unknown	admins
-/admin/gate/https	HomePort's own HTTPS	
+/admin/gate/certificates	Your certificates					SSL TLS
+/admin/gate/https	HomePort's own HTTPS					SSL TLS certificate
 /admin/gate/https	What HomePort connects to	
 /admin/gate/https	What HomePort connects to	The server's own addresses
 /admin/gate/https	Where it answers	
@@ -150,15 +138,12 @@
 /admin/gate/try		From the IP address
 /admin/gate/try		Page
 /admin/gate/try		Person
-/admin/gate/try	Header rules		admins
-/admin/groups	Groups of people		admins
-/admin/homepage	Custom certificate authority	
+/admin/gate/try	Header rules		admins	press	Try it
+/admin/homepage	Custom certificate authority					root CA TLS SSL TLS
 /admin/homepage	Integrations and API keys		admins
 /admin/homepage	Integrations and API keys	Searches a day	admins
 /admin/homepage	Integrations and API keys	YouTube Data API key	admins
 /admin/homepage	On your homepage	
-/admin/homepage	On your homepage	Refresh	admins
-/admin/homepage	On your homepage	Who sees it	admins
 /admin/homepage	Widget gallery	
 /admin/homepage/adguard	Card	
 /admin/homepage/adguard	Card	Average processing time
@@ -170,8 +155,8 @@
 /admin/homepage/adguard	Card	Show the title
 /admin/homepage/adguard	Connection	
 /admin/homepage/adguard	Connection	AdGuard Home URL
-/admin/homepage/adguard	Connection	Check the HTTPS certificate against the custom CA uploaded under Homepage widgets
-/admin/homepage/adguard	Connection	Don't check the HTTPS certificate
+/admin/homepage/adguard	Connection	Check the HTTPS certificate against the custom CA uploaded under Homepage widgets				SSL TLS
+/admin/homepage/adguard	Connection	Don't check the HTTPS certificate				SSL TLS
 /admin/homepage/adguard	Connection	Password
 /admin/homepage/adguard	Connection	User name
 /admin/homepage/calendar	Apps	
@@ -190,20 +175,20 @@
 /admin/homepage/calendar	Calendar	Times
 /admin/homepage/calendar	Calendar	Weeks start on
 /admin/homepage/calendar	iCal feeds	
-/admin/homepage/calendar	iCal feeds	Address	admins
-/admin/homepage/calendar	iCal feeds	Check the feeds' HTTPS certificates against the custom CA uploaded under Widgets
-/admin/homepage/calendar	iCal feeds	Colour	admins
-/admin/homepage/calendar	iCal feeds	Don't check the feeds' HTTPS certificates
-/admin/homepage/calendar	iCal feeds	Who sees its events	admins
+/admin/homepage/calendar	iCal feeds	Address	admins	press	Add a feed
+/admin/homepage/calendar	iCal feeds	Check the feeds' HTTPS certificates against the custom CA uploaded under Widgets				SSL TLS
+/admin/homepage/calendar	iCal feeds	Colour	admins	press	Add a feed
+/admin/homepage/calendar	iCal feeds	Don't check the feeds' HTTPS certificates				SSL TLS
+/admin/homepage/calendar	iCal feeds	Who sees its events	admins	press	Add a feed
 /admin/homepage/couchpotato	Connection	
-/admin/homepage/couchpotato	Connection	Check the HTTPS certificate against the custom CA uploaded under Homepage widgets
-/admin/homepage/couchpotato	Connection	Don't check the HTTPS certificate
-/admin/homepage/customhtml		HTML	admins
-/admin/homepage/customhtml		Let this block run its own scripts	admins
-/admin/homepage/customhtml		Maximum height	admins
-/admin/homepage/customhtml		Refresh	admins
-/admin/homepage/customhtml		Title	admins
-/admin/homepage/customhtml		Who sees it	admins
+/admin/homepage/couchpotato	Connection	Check the HTTPS certificate against the custom CA uploaded under Homepage widgets				SSL TLS
+/admin/homepage/couchpotato	Connection	Don't check the HTTPS certificate				SSL TLS
+/admin/homepage/customhtml		HTML	admins	press	Add block
+/admin/homepage/customhtml		Let this block run its own scripts	admins	press	Add block
+/admin/homepage/customhtml		Maximum height	admins	press	Add block
+/admin/homepage/customhtml		Refresh	admins	press	Add block
+/admin/homepage/customhtml		Title	admins	press	Add block
+/admin/homepage/customhtml		Who sees it	admins	press	Add block
 /admin/homepage/deluge	Card	
 /admin/homepage/deluge	Card	Hide completed, stopped torrents
 /admin/homepage/deluge	Card	Hide each torrent's state
@@ -211,8 +196,8 @@
 /admin/homepage/deluge	Card	Refresh
 /admin/homepage/deluge	Card	Title the card "Downloaders"
 /admin/homepage/deluge	Connection	
-/admin/homepage/deluge	Connection	Check the HTTPS certificate against the custom CA uploaded under Homepage widgets
-/admin/homepage/deluge	Connection	Don't check the HTTPS certificate
+/admin/homepage/deluge	Connection	Check the HTTPS certificate against the custom CA uploaded under Homepage widgets				SSL TLS
+/admin/homepage/deluge	Connection	Don't check the HTTPS certificate				SSL TLS
 /admin/homepage/deluge	Connection	URL
 /admin/homepage/donate	Card	
 /admin/homepage/donate	Card	Description
@@ -231,8 +216,8 @@
 /admin/homepage/emby	Blocks	Who sees recently added
 /admin/homepage/emby	Server	
 /admin/homepage/emby	Server	API key
-/admin/homepage/emby	Server	Check the certificate against the custom CA (uploaded on Homepage widgets)
-/admin/homepage/emby	Server	Don't check the HTTPS certificate
+/admin/homepage/emby	Server	Check the certificate against the custom CA (uploaded on Homepage widgets)				SSL TLS
+/admin/homepage/emby	Server	Don't check the HTTPS certificate				SSL TLS
 /admin/homepage/emby	Server	Emby URL
 /admin/homepage/emby	Server	Library account (optional)
 /admin/homepage/emby	Server	Link template (optional)
@@ -250,16 +235,16 @@
 /admin/homepage/healthchecks	Card	Show descriptions
 /admin/homepage/healthchecks	Card	Show tags
 /admin/homepage/healthchecks	Connection	
-/admin/homepage/healthchecks	Connection	Check the HTTPS certificate against the custom CA uploaded under Widgets
-/admin/homepage/healthchecks	Connection	Don't check the HTTPS certificate
+/admin/homepage/healthchecks	Connection	Check the HTTPS certificate against the custom CA uploaded under Widgets				SSL TLS
+/admin/homepage/healthchecks	Connection	Don't check the HTTPS certificate				SSL TLS
 /admin/homepage/homeassistant	Card	
 /admin/homepage/homeassistant	Card	Link address (optional)
 /admin/homepage/homeassistant	Card	Refresh
 /admin/homepage/homeassistant	Card	Show the title
 /admin/homepage/homeassistant	Card	Title
 /admin/homepage/homeassistant	Connection	
-/admin/homepage/homeassistant	Connection	Check the HTTPS certificate against the custom CA uploaded under Homepage widgets
-/admin/homepage/homeassistant	Connection	Don't check the HTTPS certificate
+/admin/homepage/homeassistant	Connection	Check the HTTPS certificate against the custom CA uploaded under Homepage widgets				SSL TLS
+/admin/homepage/homeassistant	Connection	Don't check the HTTPS certificate				SSL TLS
 /admin/homepage/homeassistant	Connection	Entities to show
 /admin/homepage/immich	Card	
 /admin/homepage/immich	Card	Link address (optional)
@@ -267,20 +252,20 @@
 /admin/homepage/immich	Card	Show the title
 /admin/homepage/immich	Card	Title
 /admin/homepage/immich	Connection	
-/admin/homepage/immich	Connection	Check the HTTPS certificate against the custom CA uploaded under Homepage widgets
-/admin/homepage/immich	Connection	Don't check the HTTPS certificate
+/admin/homepage/immich	Connection	Check the HTTPS certificate against the custom CA uploaded under Homepage widgets				SSL TLS
+/admin/homepage/immich	Connection	Don't check the HTTPS certificate				SSL TLS
 /admin/homepage/jackett	Connection	
 /admin/homepage/jackett	Connection	API key
-/admin/homepage/jackett	Connection	Check the HTTPS certificate against the custom CA uploaded under Widgets
-/admin/homepage/jackett	Connection	Don't check the HTTPS certificate
+/admin/homepage/jackett	Connection	Check the HTTPS certificate against the custom CA uploaded under Widgets				SSL TLS
+/admin/homepage/jackett	Connection	Don't check the HTTPS certificate				SSL TLS
 /admin/homepage/jackett	Connection	URL
 /admin/homepage/jackett	Search results	
 /admin/homepage/jdownloader	Card	
 /admin/homepage/jdownloader	Card	Refresh
 /admin/homepage/jdownloader	Card	Title the card "Downloaders"
 /admin/homepage/jdownloader	Connection	
-/admin/homepage/jdownloader	Connection	Check the HTTPS certificate against the custom CA uploaded under Homepage widgets
-/admin/homepage/jdownloader	Connection	Don't check the HTTPS certificate
+/admin/homepage/jdownloader	Connection	Check the HTTPS certificate against the custom CA uploaded under Homepage widgets				SSL TLS
+/admin/homepage/jdownloader	Connection	Don't check the HTTPS certificate				SSL TLS
 /admin/homepage/jdownloader	Connection	URL
 /admin/homepage/jdownloader	Connection	User name
 /admin/homepage/jellyfin	Blocks	
@@ -292,8 +277,8 @@
 /admin/homepage/jellyfin	Server	Library account (optional)
 /admin/homepage/jellyfin	Server	Link template (optional)
 /admin/homepage/jellystat	Card	
-/admin/homepage/jellystat	Card	Frame height	admins
-/admin/homepage/jellystat	Card	Let the frame scroll	admins
+/admin/homepage/jellystat	Card	Frame height	admins	choose	Show
+/admin/homepage/jellystat	Card	Let the frame scroll	admins	choose	Show
 /admin/homepage/jellystat	Card	Libraries	admins
 /admin/homepage/jellystat	Card	Most active people	admins
 /admin/homepage/jellystat	Card	Most watched	admins
@@ -307,38 +292,38 @@
 /admin/homepage/jellystat	Card	Shows	admins
 /admin/homepage/jellystat	Connection	
 /admin/homepage/jellystat	Connection	API key
-/admin/homepage/jellystat	Connection	Check the HTTPS certificate against the custom CA uploaded under Homepage widgets
-/admin/homepage/jellystat	Connection	Don't check the HTTPS certificate
+/admin/homepage/jellystat	Connection	Check the HTTPS certificate against the custom CA uploaded under Homepage widgets				SSL TLS
+/admin/homepage/jellystat	Connection	Don't check the HTTPS certificate				SSL TLS
 /admin/homepage/jellystat	Connection	Internal URL
 /admin/homepage/jellystat	Connection	JellyStat URL
 /admin/homepage/lidarr	Calendar	
 /admin/homepage/lidarr	Calendar	Days ahead
 /admin/homepage/lidarr	Calendar	Days back
 /admin/homepage/lidarr	Connection	
-/admin/homepage/lidarr	Connection	Check the HTTPS certificate against the custom CA uploaded under Homepage widgets
-/admin/homepage/lidarr	Connection	Don't check the HTTPS certificate
+/admin/homepage/lidarr	Connection	Check the HTTPS certificate against the custom CA uploaded under Homepage widgets				SSL TLS
+/admin/homepage/lidarr	Connection	Don't check the HTTPS certificate				SSL TLS
 /admin/homepage/monitorr	Card	
 /admin/homepage/monitorr	Card	Compact tiles
 /admin/homepage/monitorr	Card	Refresh
 /admin/homepage/monitorr	Card	Show the title
 /admin/homepage/monitorr	Card	Title
 /admin/homepage/monitorr	Connection	
-/admin/homepage/monitorr	Connection	Check the HTTPS certificate against the custom CA uploaded under Widgets
-/admin/homepage/monitorr	Connection	Don't check the HTTPS certificate
+/admin/homepage/monitorr	Connection	Check the HTTPS certificate against the custom CA uploaded under Widgets				SSL TLS
+/admin/homepage/monitorr	Connection	Don't check the HTTPS certificate				SSL TLS
 /admin/homepage/monitorr	Connection	Monitorr URL
-/admin/homepage/netdata		Colour	admins
-/admin/homepage/netdata		Data	admins
-/admin/homepage/netdata		Drawn as	admins
-/admin/homepage/netdata		On large screens	admins
-/admin/homepage/netdata		On phones	admins
-/admin/homepage/netdata		On tablets	admins
-/admin/homepage/netdata		Show this chart	admins
-/admin/homepage/netdata		Size	admins
-/admin/homepage/netdata		Title	admins
+/admin/homepage/netdata		Colour	admins	unfold	Chart
+/admin/homepage/netdata		Data	admins	unfold	Chart
+/admin/homepage/netdata		Drawn as	admins	unfold	Chart
+/admin/homepage/netdata		On large screens	admins	unfold	Chart
+/admin/homepage/netdata		On phones	admins	unfold	Chart
+/admin/homepage/netdata		On tablets	admins	unfold	Chart
+/admin/homepage/netdata		Show this chart	admins	unfold	Chart
+/admin/homepage/netdata		Size	admins	unfold	Chart
+/admin/homepage/netdata		Title	admins	unfold	Chart
 /admin/homepage/netdata	Connection		admins
-/admin/homepage/netdata	Connection	Check the HTTPS certificate against the custom CA uploaded under Widgets	admins
+/admin/homepage/netdata	Connection	Check the HTTPS certificate against the custom CA uploaded under Widgets	admins			SSL TLS
 /admin/homepage/netdata	Connection	Custom charts (JSON)	admins
-/admin/homepage/netdata	Connection	Don't check the HTTPS certificate	admins
+/admin/homepage/netdata	Connection	Don't check the HTTPS certificate	admins			SSL TLS
 /admin/homepage/netdata	Connection	Netdata URL	admins
 /admin/homepage/netdata	Connection	Refresh	admins
 /admin/homepage/nextcloud	Card	
@@ -347,14 +332,14 @@
 /admin/homepage/nextcloud	Card	Show the title
 /admin/homepage/nextcloud	Card	Title
 /admin/homepage/nextcloud	Connection	
-/admin/homepage/nextcloud	Connection	Check the HTTPS certificate against the custom CA uploaded under Homepage widgets
-/admin/homepage/nextcloud	Connection	Don't check the HTTPS certificate
+/admin/homepage/nextcloud	Connection	Check the HTTPS certificate against the custom CA uploaded under Homepage widgets				SSL TLS
+/admin/homepage/nextcloud	Connection	Don't check the HTTPS certificate				SSL TLS
 /admin/homepage/nzbget	Card	
 /admin/homepage/nzbget	Card	Refresh
 /admin/homepage/nzbget	Card	Title the card "Downloaders"
 /admin/homepage/nzbget	Connection	
-/admin/homepage/nzbget	Connection	Check the HTTPS certificate against the custom CA uploaded under Homepage widgets
-/admin/homepage/nzbget	Connection	Don't check the HTTPS certificate
+/admin/homepage/nzbget	Connection	Check the HTTPS certificate against the custom CA uploaded under Homepage widgets				SSL TLS
+/admin/homepage/nzbget	Connection	Don't check the HTTPS certificate				SSL TLS
 /admin/homepage/nzbget	Connection	URL
 /admin/homepage/nzbget	Connection	User name
 /admin/homepage/octoprint	Card	
@@ -363,13 +348,13 @@
 /admin/homepage/octoprint	Card	Title
 /admin/homepage/octoprint	Connection	
 /admin/homepage/octoprint	Connection	API key
-/admin/homepage/octoprint	Connection	Check the HTTPS certificate against the custom CA uploaded under Widgets
-/admin/homepage/octoprint	Connection	Don't check the HTTPS certificate
+/admin/homepage/octoprint	Connection	Check the HTTPS certificate against the custom CA uploaded under Widgets				SSL TLS
+/admin/homepage/octoprint	Connection	Don't check the HTTPS certificate				SSL TLS
 /admin/homepage/octoprint	Connection	OctoPrint URL
 /admin/homepage/ombi	Connection	
 /admin/homepage/ombi	Connection	API key
-/admin/homepage/ombi	Connection	Check the HTTPS certificate against the custom CA uploaded under Homepage widgets
-/admin/homepage/ombi	Connection	Don't check the HTTPS certificate
+/admin/homepage/ombi	Connection	Check the HTTPS certificate against the custom CA uploaded under Homepage widgets				SSL TLS
+/admin/homepage/ombi	Connection	Don't check the HTTPS certificate				SSL TLS
 /admin/homepage/ombi	Connection	Ombi URL
 /admin/homepage/ombi	Requests	
 /admin/homepage/ombi	Requests	A series request asks for
@@ -402,8 +387,8 @@
 /admin/homepage/pihole	Card	Several Pi-holes: show them as one set of totals
 /admin/homepage/pihole	Card	Show the title
 /admin/homepage/pihole	Connection	
-/admin/homepage/pihole	Connection	Check the HTTPS certificate against the custom CA uploaded under Homepage widgets
-/admin/homepage/pihole	Connection	Don't check the HTTPS certificate
+/admin/homepage/pihole	Connection	Check the HTTPS certificate against the custom CA uploaded under Homepage widgets				SSL TLS
+/admin/homepage/pihole	Connection	Don't check the HTTPS certificate				SSL TLS
 /admin/homepage/plex	Blocks	
 /admin/homepage/plex	Blocks	Artwork resolution
 /admin/homepage/plex	Blocks	Items per type
@@ -419,8 +404,8 @@
 /admin/homepage/plex	Search	Search box
 /admin/homepage/plex	Search	Who can search
 /admin/homepage/plex	Server	
-/admin/homepage/plex	Server	Check the certificate against the custom CA (uploaded on Homepage widgets)
-/admin/homepage/plex	Server	Don't check the HTTPS certificate
+/admin/homepage/plex	Server	Check the certificate against the custom CA (uploaded on Homepage widgets)				SSL TLS
+/admin/homepage/plex	Server	Don't check the HTTPS certificate				SSL TLS
 /admin/homepage/plex	Server	Plex URL
 /admin/homepage/plex	Server	Plex tab URL (optional)
 /admin/homepage/plex	Server	Plex tab name (optional)
@@ -439,18 +424,18 @@
 /admin/homepage/prompage	Card	Title
 /admin/homepage/prompage	Connection	
 /admin/homepage/prompage	Connection	Bearer token
-/admin/homepage/prompage	Connection	Check the HTTPS certificate against the custom CA uploaded under Widgets
-/admin/homepage/prompage	Connection	Don't check the HTTPS certificate
+/admin/homepage/prompage	Connection	Check the HTTPS certificate against the custom CA uploaded under Widgets				SSL TLS
+/admin/homepage/prompage	Connection	Don't check the HTTPS certificate				SSL TLS
 /admin/homepage/prompage	Connection	PromPage URL
 /admin/homepage/prowlarr	Connection	
 /admin/homepage/prowlarr	Connection	API key
-/admin/homepage/prowlarr	Connection	Check the HTTPS certificate against the custom CA uploaded under Widgets
-/admin/homepage/prowlarr	Connection	Don't check the HTTPS certificate
+/admin/homepage/prowlarr	Connection	Check the HTTPS certificate against the custom CA uploaded under Widgets				SSL TLS
+/admin/homepage/prowlarr	Connection	Don't check the HTTPS certificate				SSL TLS
 /admin/homepage/prowlarr	Connection	URL
 /admin/homepage/prowlarr	Search results	
 /admin/homepage/qbittorrent	Connection	
-/admin/homepage/qbittorrent	Connection	Check the HTTPS certificate against the custom CA uploaded under Homepage widgets
-/admin/homepage/qbittorrent	Connection	Don't check the HTTPS certificate
+/admin/homepage/qbittorrent	Connection	Check the HTTPS certificate against the custom CA uploaded under Homepage widgets				SSL TLS
+/admin/homepage/qbittorrent	Connection	Don't check the HTTPS certificate				SSL TLS
 /admin/homepage/qbittorrent	Connection	Password
 /admin/homepage/qbittorrent	Connection	User name
 /admin/homepage/qbittorrent	Connection	Web API
@@ -469,8 +454,8 @@
 /admin/homepage/radarr	Calendar	Digital releases
 /admin/homepage/radarr	Calendar	Physical releases
 /admin/homepage/radarr	Connection	
-/admin/homepage/radarr	Connection	Check the HTTPS certificate against the custom CA uploaded under Homepage widgets
-/admin/homepage/radarr	Connection	Don't check the HTTPS certificate
+/admin/homepage/radarr	Connection	Check the HTTPS certificate against the custom CA uploaded under Homepage widgets				SSL TLS
+/admin/homepage/radarr	Connection	Don't check the HTTPS certificate				SSL TLS
 /admin/homepage/rss	Card	
 /admin/homepage/rss	Card	Entries to show
 /admin/homepage/rss	Card	Link address (optional)
@@ -478,8 +463,8 @@
 /admin/homepage/rss	Card	Show the title
 /admin/homepage/rss	Card	Title
 /admin/homepage/rss	Connection	
-/admin/homepage/rss	Connection	Check the HTTPS certificate against the custom CA uploaded under Homepage widgets
-/admin/homepage/rss	Connection	Don't check the HTTPS certificate
+/admin/homepage/rss	Connection	Check the HTTPS certificate against the custom CA uploaded under Homepage widgets				SSL TLS
+/admin/homepage/rss	Connection	Don't check the HTTPS certificate				SSL TLS
 /admin/homepage/rtorrent	Card	
 /admin/homepage/rtorrent	Card	Hide completed, stopped torrents
 /admin/homepage/rtorrent	Card	Hide seeding torrents
@@ -490,8 +475,8 @@
 /admin/homepage/rtorrent	Card	Sort by
 /admin/homepage/rtorrent	Card	Title the card "Downloaders"
 /admin/homepage/rtorrent	Connection	
-/admin/homepage/rtorrent	Connection	Check the HTTPS certificate against the custom CA uploaded under Homepage widgets
-/admin/homepage/rtorrent	Connection	Don't check the HTTPS certificate
+/admin/homepage/rtorrent	Connection	Check the HTTPS certificate against the custom CA uploaded under Homepage widgets				SSL TLS
+/admin/homepage/rtorrent	Connection	Don't check the HTTPS certificate				SSL TLS
 /admin/homepage/rtorrent	Connection	URL
 /admin/homepage/rtorrent	Connection	User name
 /admin/homepage/rtorrent	Connection	XML-RPC address (optional)
@@ -499,11 +484,11 @@
 /admin/homepage/sabnzbd	Card	Refresh
 /admin/homepage/sabnzbd	Card	Title the card "Downloaders"
 /admin/homepage/sabnzbd	Connection	
-/admin/homepage/sabnzbd	Connection	Check the HTTPS certificate against the custom CA uploaded under Homepage widgets
-/admin/homepage/sabnzbd	Connection	Don't check the HTTPS certificate
+/admin/homepage/sabnzbd	Connection	Check the HTTPS certificate against the custom CA uploaded under Homepage widgets				SSL TLS
+/admin/homepage/sabnzbd	Connection	Don't check the HTTPS certificate				SSL TLS
 /admin/homepage/sabnzbd	Connection	URL
 /admin/homepage/ship	Card	
-/admin/homepage/ship	Card	Link address	admins
+/admin/homepage/ship	Card	Link address	admins	turn on	Show a link to SHIP
 /admin/homepage/ship	Card	Refresh
 /admin/homepage/ship	Card	Show a link to SHIP
 /admin/homepage/ship	Connection	
@@ -511,16 +496,16 @@
 /admin/homepage/ship	Connection	Or read the token from a file
 /admin/homepage/ship	Connection	SHIP URL
 /admin/homepage/sickrage	Connection	
-/admin/homepage/sickrage	Connection	Check the HTTPS certificate against the custom CA uploaded under Homepage widgets
-/admin/homepage/sickrage	Connection	Don't check the HTTPS certificate
+/admin/homepage/sickrage	Connection	Check the HTTPS certificate against the custom CA uploaded under Homepage widgets				SSL TLS
+/admin/homepage/sickrage	Connection	Don't check the HTTPS certificate				SSL TLS
 /admin/homepage/sonarr	Calendar	
 /admin/homepage/sonarr	Calendar	Days ahead
 /admin/homepage/sonarr	Calendar	Days back
 /admin/homepage/sonarr	Connection	
-/admin/homepage/sonarr	Connection	Check the HTTPS certificate against the custom CA uploaded under Homepage widgets
-/admin/homepage/sonarr	Connection	Don't check the HTTPS certificate
-/admin/homepage/speedtest		Check it against the custom certificate authority (uploaded on the Widgets page)
-/admin/homepage/speedtest		Don't check the HTTPS certificate
+/admin/homepage/sonarr	Connection	Check the HTTPS certificate against the custom CA uploaded under Homepage widgets				SSL TLS
+/admin/homepage/sonarr	Connection	Don't check the HTTPS certificate				SSL TLS
+/admin/homepage/speedtest		Check it against the custom certificate authority (uploaded on the Widgets page)				SSL TLS
+/admin/homepage/speedtest		Don't check the HTTPS certificate				SSL TLS
 /admin/homepage/speedtest		Refresh
 /admin/homepage/speedtest		Show the title
 /admin/homepage/speedtest		Speedtest-Tracker address
@@ -541,8 +526,8 @@
 /admin/homepage/tautulli	Card	Users by their Tautulli friendly name
 /admin/homepage/tautulli	Connection	
 /admin/homepage/tautulli	Connection	API key
-/admin/homepage/tautulli	Connection	Check the certificate against the custom CA (uploaded on Homepage widgets)
-/admin/homepage/tautulli	Connection	Don't check the HTTPS certificate
+/admin/homepage/tautulli	Connection	Check the certificate against the custom CA (uploaded on Homepage widgets)				SSL TLS
+/admin/homepage/tautulli	Connection	Don't check the HTTPS certificate				SSL TLS
 /admin/homepage/tautulli	Connection	Tautulli URL
 /admin/homepage/trakt	Account	
 /admin/homepage/trakt	Calendar	
@@ -558,15 +543,15 @@
 /admin/homepage/transmission	Card	Refresh
 /admin/homepage/transmission	Card	Title the card "Downloaders"
 /admin/homepage/transmission	Connection	
-/admin/homepage/transmission	Connection	Check the HTTPS certificate against the custom CA uploaded under Homepage widgets
-/admin/homepage/transmission	Connection	Don't check the HTTPS certificate
+/admin/homepage/transmission	Connection	Check the HTTPS certificate against the custom CA uploaded under Homepage widgets				SSL TLS
+/admin/homepage/transmission	Connection	Don't check the HTTPS certificate				SSL TLS
 /admin/homepage/transmission	Connection	URL
 /admin/homepage/transmission	Connection	User name
-/admin/homepage/unifi		Check the certificate against the uploaded CA	admins
+/admin/homepage/unifi		Check the certificate against the uploaded CA	admins			SSL TLS
 /admin/homepage/unifi		Controller URL	admins
 /admin/homepage/unifi		Password	admins
 /admin/homepage/unifi		Site	admins
-/admin/homepage/unifi		Skip the certificate check	admins
+/admin/homepage/unifi		Skip the certificate check	admins			SSL TLS
 /admin/homepage/unifi		User name	admins
 /admin/homepage/uptimekuma	Card	
 /admin/homepage/uptimekuma	Card	Compact tiles
@@ -576,8 +561,8 @@
 /admin/homepage/uptimekuma	Card	Title
 /admin/homepage/uptimekuma	Connection	
 /admin/homepage/uptimekuma	Connection	API key
-/admin/homepage/uptimekuma	Connection	Check the HTTPS certificate against the custom CA uploaded under Widgets
-/admin/homepage/uptimekuma	Connection	Don't check the HTTPS certificate
+/admin/homepage/uptimekuma	Connection	Check the HTTPS certificate against the custom CA uploaded under Widgets				SSL TLS
+/admin/homepage/uptimekuma	Connection	Don't check the HTTPS certificate				SSL TLS
 /admin/homepage/uptimekuma	Connection	Uptime Kuma URL
 /admin/homepage/utorrent	Card	
 /admin/homepage/utorrent	Card	Hide completed, stopped torrents
@@ -585,8 +570,8 @@
 /admin/homepage/utorrent	Card	Refresh
 /admin/homepage/utorrent	Card	Title the card "Downloaders"
 /admin/homepage/utorrent	Connection	
-/admin/homepage/utorrent	Connection	Check the HTTPS certificate against the custom CA uploaded under Homepage widgets
-/admin/homepage/utorrent	Connection	Don't check the HTTPS certificate
+/admin/homepage/utorrent	Connection	Check the HTTPS certificate against the custom CA uploaded under Homepage widgets				SSL TLS
+/admin/homepage/utorrent	Connection	Don't check the HTTPS certificate				SSL TLS
 /admin/homepage/utorrent	Connection	URL
 /admin/homepage/utorrent	Connection	User name
 /admin/homepage/vaultwarden	Card	
@@ -595,8 +580,8 @@
 /admin/homepage/vaultwarden	Card	Show the title
 /admin/homepage/vaultwarden	Card	Title
 /admin/homepage/vaultwarden	Connection	
-/admin/homepage/vaultwarden	Connection	Check the HTTPS certificate against the custom CA uploaded under Homepage widgets
-/admin/homepage/vaultwarden	Connection	Don't check the HTTPS certificate
+/admin/homepage/vaultwarden	Connection	Check the HTTPS certificate against the custom CA uploaded under Homepage widgets				SSL TLS
+/admin/homepage/vaultwarden	Connection	Don't check the HTTPS certificate				SSL TLS
 /admin/homepage/weather	Card	
 /admin/homepage/weather	Card	Air quality
 /admin/homepage/weather	Card	Pollen (Europe only, in season)
@@ -610,17 +595,13 @@
 /admin/homepage/weather	Place	Longitude
 /admin/homepage/weather	Place	Units
 /admin/import		Don't import passwords, tokens and API keys; I'll enter them again.
-/admin/import		I've read the report; import it.	admins
 /admin/import		Keep people signed in (carry over Organizr's unexpired sessions). Not recommended if the old server may have been compromised.
-/admin/import	Unused secrets		admins
 /admin/logbook		From	admins
 /admin/logbook		Severity	admins
-/admin/logbook/sources		Keep Logbook entries for (days)	admins
-/admin/logbook/sources		Warn when a source is silent for (minutes)	admins
 /admin/oidc	Group mappings	
 /admin/oidc	Group mappings	Group claim
-/admin/oidc	Group mappings	HomePort group	admins
-/admin/oidc	Group mappings	Identity provider group	admins
+/admin/oidc	Group mappings	HomePort group	admins	press	Add mapping
+/admin/oidc	Group mappings	Identity provider group	admins	press	Add mapping
 /admin/oidc	Group mappings	Try someone's groups	admins
 /admin/oidc	Group mappings	Update people's group on every sign-in when a mapping matches
 /admin/oidc	Group mappings	When several groups match
@@ -628,25 +609,12 @@
 /admin/oidc	New accounts	Create an account on someone's first sign-in
 /admin/oidc	New accounts	Group when no mapping matches
 /admin/oidc	New accounts	Link a first sign-in to the account with the same verified email (admin accounts only where a provider allows it)
-/admin/oidc	Providers	
+/admin/oidc	Providers					SSO OIDC OpenID Connect Keycloak Entra Google Authentik Authelia
 /admin/oidc	Sign-in	
 /admin/oidc	Sign-in	Allow signing in with an identity provider
 /admin/oidc	Sign-in	Provider to send it to
 /admin/oidc	Sign-in	Send the sign-in page straight to a provider
 /admin/oidc	Your linked sign-ins	
-/admin/oidc/ship/local-account		Password	admins
-/admin/oidc/ship/local-account		Password again	admins
-/admin/oidc/ship/local-account		User name	admins
-/admin/oidc/ship/local-account	Authenticator app		admins
-/admin/oidc/ship/local-account	Authenticator app	Two-factor code	admins
-/admin/oidc/ship/local-account	Keep these recovery codes		admins
-/admin/oidc/ship/local-account	Recovery codes		admins
-/admin/oidc/ship/people		Find a person	admins
-/admin/oidc/ship/people	Before you turn it on		admins
-/admin/oidc/ship/people	Before you turn it on	I know, and I turn it on anyway	admins
-/admin/oidc/ship/people	Levels		admins
-/admin/oidc/ship/people	Turn off		admins
-/admin/oidc/ship/people	Waiting for you		admins
 /admin/plugins/bookmarks		Show the title on the widget
 /admin/plugins/bookmarks		Use the Bookmarks plugin
 /admin/plugins/bookmarks		Widget title
@@ -659,11 +627,11 @@
 /admin/plugins/chat	Recent messages	
 /admin/plugins/healthchecks	Latest results	
 /admin/plugins/healthchecks	Services	
-/admin/plugins/healthchecks	Services	Address	admins
-/admin/plugins/healthchecks	Services	Check id	admins
-/admin/plugins/healthchecks	Services	Check it	admins
-/admin/plugins/healthchecks	Services	Name	admins
-/admin/plugins/healthchecks	Services	Second address (optional)	admins
+/admin/plugins/healthchecks	Services	Address	admins	press	Add a service
+/admin/plugins/healthchecks	Services	Check id	admins	press	Add a service
+/admin/plugins/healthchecks	Services	Check it	admins	press	Add a service
+/admin/plugins/healthchecks	Services	Name	admins	press	Add a service
+/admin/plugins/healthchecks	Services	Second address (optional)	admins	press	Add a service
 /admin/plugins/healthchecks	Settings	
 /admin/plugins/healthchecks	Settings	A service asking to sign in (401) is up
 /admin/plugins/healthchecks	Settings	A service refusing access (403) is up
@@ -672,14 +640,14 @@
 /admin/plugins/healthchecks	Settings	Schedule
 /admin/plugins/healthchecks	Settings	Turn on health checks
 /admin/plugins/healthchecks	Settings	Who can run the checks by hand
-/admin/plugins/invites	Invite ready		admins
+/admin/plugins/invites	Invite ready		admins	press	New invite
 /admin/plugins/invites	Invites	
-/admin/plugins/invites	New invite		admins
-/admin/plugins/invites	New invite	Accounts it can create	admins
-/admin/plugins/invites	New invite	Email	admins
-/admin/plugins/invites	New invite	Group of the new account	admins
-/admin/plugins/invites	New invite	Who it's for	admins
-/admin/plugins/invites	New invite	Works for	admins
+/admin/plugins/invites	New invite		admins	press	New invite
+/admin/plugins/invites	New invite	Accounts it can create	admins	press	New invite
+/admin/plugins/invites	New invite	Email	admins	press	New invite
+/admin/plugins/invites	New invite	Group of the new account	admins	press	New invite
+/admin/plugins/invites	New invite	Who it's for	admins	press	New invite
+/admin/plugins/invites	New invite	Works for	admins	press	New invite
 /admin/plugins/invites	Settings	
 /admin/plugins/invites	Settings	Group new invites suggest
 /admin/plugins/invites	Settings	New invites work for
@@ -703,33 +671,31 @@
 /admin/plugins/shuckstop	Drives to watch	WD Elements
 /admin/plugins/shuckstop	Drives to watch	WD My Book
 /admin/plugins/shuckstop	Drives to watch	WD easystore
-/admin/plugins/shuckstop	Last check		admins
+/admin/plugins/shuckstop	Last check		admins	press	Check now
 /admin/plugins/speedtest		Minimum group
 /admin/plugins/speedtest		Turn on the speed test
 /admin/plugins/speedtest	Recent results	
 /admin/portal	How HomePort is used	
-/admin/portal	Installable app		admins
+/admin/portal	Installable app		admins			PWA phone home screen
 /admin/portal	Installable app	Offer HomePort as an installable app	admins
 /admin/portal	Navigation	
-/admin/portal	Navigation	Icon backgrounds
+/admin/portal	Navigation	Icon backgrounds				logo
 /admin/portal	Navigation	Navigation style	admins
 /admin/portal	Navigation	Open every sidebar category when the portal loads	admins
 /admin/portal	Navigation	Opening a sidebar category closes the others	admins
 /admin/portal	Navigation	Show icons beside docked apps' sections, when the app has them
 /admin/portal	Navigation	Tabs without a category	admins
-/admin/portal	Showing apps inside HomePort	
-/admin/portal	Showing apps inside HomePort	Other sites the portal may show	admins
+/admin/portal	Showing apps inside HomePort					iframe frame embed
+/admin/portal	Showing apps inside HomePort	Other sites the portal may show	admins	choose	Pages the portal may show inside it
 /admin/portal	Showing apps inside HomePort	Pages the portal may show inside it
-/admin/profiles	Profile pictures	
+/admin/profiles	Profile pictures					avatar photo
 /admin/profiles	Profile pictures	Copy profile pictures when people sign in
 /admin/profiles	Profile pictures	Refresh on a schedule
 /admin/profiles	Profile pictures	Replace pictures people picked themselves
 /admin/profiles	Profile pictures	Schedule (cron)
 /admin/profiles	Profile pictures	Show pictures from Gravatar
-/admin/profiles	Profile pictures	Use the directory photo when single sign-on has none (needs LDAP)
+/admin/profiles	Profile pictures	Use the directory photo when single sign-on has none (needs LDAP)				SSO
 /admin/profiles	User attributes	
-/admin/profiles	User attributes	Also read otherMails from Microsoft Graph (needs only User.Read, which the default scopes ask for)	admins
-/admin/profiles	User attributes	Short user name	admins
 /admin/recovery	Password portal	
 /admin/recovery	Password portal	Address
 /admin/recovery	Password portal	Change password path
@@ -742,22 +708,22 @@
 /admin/recovery	Password reset by email	Let people reset their HomePort password by email	admins
 /admin/recovery	Password reset by email	Text on the reset page (optional)
 /admin/recovery	Self-registration	
-/admin/recovery	Self-registration	Confirm the email address before the account exists	admins
-/admin/recovery	Self-registration	New accounts join	admins
-/admin/recovery	Self-registration	Registration password	admins
-/admin/security-alerts		Access token (optional)
-/admin/security-alerts		Admins
-/admin/security-alerts		Allow LAN addresses
+/admin/recovery	Self-registration	Confirm the email address before the account exists	admins	choose	Who can create an account
+/admin/recovery	Self-registration	New accounts join	admins	choose	Who can create an account
+/admin/recovery	Self-registration	Registration password	admins	choose	Who can create an account
+/admin/security-alerts		Access token (optional)		turn on	Publish to ntfy
+/admin/security-alerts		Admins		turn on	Email these admins
+/admin/security-alerts		Allow LAN addresses		turn on	Publish to ntfy
 /admin/security-alerts		Call a webhook
 /admin/security-alerts		Email these admins
-/admin/security-alerts		Publish to ntfy
-/admin/security-alerts		Server
-/admin/security-alerts		Signing secret
-/admin/security-alerts		Topic
-/admin/security-alerts		Webhook address
+/admin/security-alerts		Publish to ntfy				push notification
+/admin/security-alerts		Server		turn on	Publish to ntfy
+/admin/security-alerts		Signing secret		turn on	Call a webhook
+/admin/security-alerts		Topic		turn on	Publish to ntfy
+/admin/security-alerts		Webhook address		turn on	Call a webhook
 /admin/security-alerts	Recent deliveries	
 /admin/security-alerts	What to alert on	
-/admin/security-alerts	What to alert on	A HomePort certificate was renewed (one for new names always alerts)
+/admin/security-alerts	What to alert on	A HomePort certificate was renewed (one for new names always alerts)				SSL TLS
 /admin/security-alerts	What to alert on	A backup restore is staged or applied
 /admin/security-alerts	What to alert on	A new Admin or Co-Admin
 /admin/security-alerts	What to alert on	Alerts from Rigging
@@ -767,32 +733,32 @@
 /admin/security-alerts	What to alert on	An Admin signs in from a new device
 /admin/security-alerts	What to alert on	An Organizr import ran
 /admin/security-alerts	What to alert on	An app or a path of one was made public (anyone can reach it without signing in to HomePort)
-/admin/security-alerts	What to alert on	Failures	admins
+/admin/security-alerts	What to alert on	Failures	admins	turn on	Repeated failed sign-ins and lockouts
 /admin/security-alerts	What to alert on	Protection turned off
 /admin/security-alerts	What to alert on	Repeated failed sign-ins and lockouts
 /admin/security-alerts	What to alert on	Rigging changed its apps without approval (a token you set to apply directly)
-/admin/security-alerts	What to alert on	Within	admins
-/admin/signin	Background		admins
-/admin/signin	Confirm it's you		admins
+/admin/security-alerts	What to alert on	Within	admins	turn on	Repeated failed sign-ins and lockouts
+/admin/signin	Background		admins			picture wallpaper image
+/admin/signin	Confirm it's you		admins			brute passkey step-up 2FA MFA two-factor authenticator TOTP
 /admin/signin	Confirm it's you	A password isn't enough for what can do most	admins
 /admin/signin	Confirm it's you	Ask	admins
 /admin/signin	Confirm it's you	Ask again after	admins
 /admin/signin	Confirm it's you	Confirm it's you before sensitive changes	admins
-/admin/signin	Confirm it's you	Single sign-on's second step counts, instead of a HomePort code	admins
-/admin/signin	LDAP / Active Directory		admins
-/admin/signin	LDAP / Active Directory	Base DN	admins
-/admin/signin	LDAP / Active Directory	Bind prefix	admins
-/admin/signin	LDAP / Active Directory	Bind suffix	admins
-/admin/signin	LDAP / Active Directory	Check the server certificate (turning this off only works on Windows)	admins
-/admin/signin	LDAP / Active Directory	Directory type	admins
-/admin/signin	LDAP / Active Directory	LDAPS	admins
-/admin/signin	LDAP / Active Directory	Lookup account (optional)	admins
-/admin/signin	LDAP / Active Directory	Lookup account password	admins
-/admin/signin	LDAP / Active Directory	Servers	admins
+/admin/signin	Confirm it's you	Single sign-on's second step counts, instead of a HomePort code	admins			2FA MFA two-factor authenticator TOTP SSO
+/admin/signin	LDAP / Active Directory		admins			AD domain controller LDAP
+/admin/signin	LDAP / Active Directory	Base DN	admins	turn on	Sign people in with a directory (LDAP or Active Directory)
+/admin/signin	LDAP / Active Directory	Bind prefix	admins	turn on	Sign people in with a directory (LDAP or Active Directory)
+/admin/signin	LDAP / Active Directory	Bind suffix	admins	turn on	Sign people in with a directory (LDAP or Active Directory)
+/admin/signin	LDAP / Active Directory	Check the server certificate (turning this off only works on Windows)	admins	turn on	Sign people in with a directory (LDAP or Active Directory)	SSL TLS
+/admin/signin	LDAP / Active Directory	Directory type	admins	turn on	Sign people in with a directory (LDAP or Active Directory)
+/admin/signin	LDAP / Active Directory	LDAPS	admins	turn on	Sign people in with a directory (LDAP or Active Directory)
+/admin/signin	LDAP / Active Directory	Lookup account (optional)	admins	turn on	Sign people in with a directory (LDAP or Active Directory)
+/admin/signin	LDAP / Active Directory	Lookup account password	admins	turn on	Sign people in with a directory (LDAP or Active Directory)
+/admin/signin	LDAP / Active Directory	Servers	admins	turn on	Sign people in with a directory (LDAP or Active Directory)
 /admin/signin	LDAP / Active Directory	Sign people in with a directory (LDAP or Active Directory)	admins
-/admin/signin	LDAP / Active Directory	StartTLS	admins
-/admin/signin	LDAP / Active Directory	Test password	admins
-/admin/signin	LDAP / Active Directory	Test user name	admins
+/admin/signin	LDAP / Active Directory	StartTLS	admins	turn on	Sign people in with a directory (LDAP or Active Directory)
+/admin/signin	LDAP / Active Directory	Test password	admins	turn on	Sign people in with a directory (LDAP or Active Directory)
+/admin/signin	LDAP / Active Directory	Test user name	admins	turn on	Sign people in with a directory (LDAP or Active Directory)
 /admin/signin	Organizr compatibility		admins
 /admin/signin	Organizr compatibility	Keep the Organizr cookie on this host only	admins
 /admin/signin	Organizr compatibility	Retire the legacy homeport_session cookie	admins
@@ -801,48 +767,47 @@
 /admin/signin	Passwords	...and from the same address (local addresses exempt)	admins
 /admin/signin	Passwords	Check passwords against	admins
 /admin/signin	Passwords	Failed attempts before a lockout	admins
-/admin/signin	Passwords	Lockout	admins
+/admin/signin	Passwords	Lockout	admins			brute force blocked
 /admin/signin	Passwords	Organizr session cookies only work in the browser they were issued to	admins
-/admin/signin	Passwords	Remember me for	admins
+/admin/signin	Passwords	Remember me for	admins			session timeout sign out cookie
 /admin/signin	Passwords	Tick "Remember me" by default	admins
 /admin/signin	Sign-in page		admins
 /admin/signin	Sign-in page	Create account link (https://...)	admins
 /admin/signin	Sign-in page	Forgot password link (https://...)	admins
 /admin/signin	Sign-in page	Forgot username link (https://...)	admins
 /admin/signin	Sign-in page	Its text	admins
-/admin/signin	Sign-in page	Layout (when single sign-on buttons exist)	admins
+/admin/signin	Sign-in page	Layout (when single sign-on buttons exist)	admins			SSO
 /admin/signin	Sign-in page	Open those links in a new tab	admins
 /admin/signin	Sign-in page	Other hosts people may return to after signing in	admins
 /admin/signin	Sign-in page	Text under the title	admins
 /admin/signin	Sign-in page	Title	admins
 /admin/signin/directory-groups	Group mapping	
 /admin/signin/directory-groups	Group mapping	Count groups people are in through other groups (nested groups)
-/admin/signin/directory-groups	Group mapping	Directory group	admins
+/admin/signin/directory-groups	Group mapping	Directory group	admins	press	Add mapping
 /admin/signin/directory-groups	Group mapping	Group when no mapping matches
-/admin/signin/directory-groups	Group mapping	HomePort group	admins
+/admin/signin/directory-groups	Group mapping	HomePort group	admins	press	Add mapping
 /admin/signin/directory-groups	Group mapping	Refuse sign-in when no mapping matches
 /admin/signin/directory-groups	Group mapping	Set directory accounts' group from their directory groups
-/admin/signin/directory-groups	Group mapping	Try someone's groups	admins
 /admin/signin/directory-groups	Test as user	
 /admin/signin/directory-groups	Test as user	User name
 /admin/sso/apps	HomePort SSO plugin		admins
 /admin/sso/apps	Jellyfin	
 /admin/sso/apps	Jellyfin	API key	admins
-/admin/sso/apps	Jellyfin	Accept any TLS certificate from the API URL	admins
-/admin/sso/apps	Jellyfin	Check the API URL's certificate against the CA uploaded in the homepage settings	admins
+/admin/sso/apps	Jellyfin	Accept any TLS certificate from the API URL	admins			SSL TLS
+/admin/sso/apps	Jellyfin	Check the API URL's certificate against the CA uploaded in the homepage settings	admins			SSL TLS
 /admin/sso/apps	Jellyfin	Jellyfin API URL	admins
 /admin/sso/apps	Jellyfin	Or read the API key from a file	admins
 /admin/sso/apps	Jellyfin	Plugin repository	admins
 /admin/sso/apps	Jellyfin	Public Jellyfin URL	admins
 /admin/sso/apps	Jellyfin	Shared cookie lifetime (minutes)	admins
 /admin/sso/apps	Jellyfin	Sign people in to Jellyfin when they sign in to HomePort	admins
-/admin/sso/apps	Jellyfin	Sign single sign-on users in to Jellyfin and Seerr with Quick Connect (their Jellyfin account is found by the names their identity provider or an admin confirmed)	admins
+/admin/sso/apps	Jellyfin	Sign single sign-on users in to Jellyfin and Seerr with Quick Connect (their Jellyfin account is found by the names their identity provider or an admin confirmed)	admins			SSO
 /admin/sso/apps	Plex	
 /admin/sso/apps	Plex	Sign people in to Plex Web with the Plex account they linked
 /admin/sso/apps	Seerr	
 /admin/sso/apps	Seerr	API key	admins
-/admin/sso/apps	Seerr	Accept any TLS certificate from the Seerr URL	admins
-/admin/sso/apps	Seerr	Check the Seerr URL's certificate against the CA uploaded in the homepage settings	admins
+/admin/sso/apps	Seerr	Accept any TLS certificate from the Seerr URL	admins			SSL TLS
+/admin/sso/apps	Seerr	Check the Seerr URL's certificate against the CA uploaded in the homepage settings	admins			SSL TLS
 /admin/sso/apps	Seerr	Fallback account	admins
 /admin/sso/apps	Seerr	Fallback account password	admins
 /admin/sso/apps	Seerr	Or read the API key from a file	admins
@@ -850,4 +815,3 @@
 /admin/sso/apps	Seerr	Seerr URL	admins
 /admin/sso/apps	Seerr	Sign people in to Seerr when they sign in to HomePort	admins
 /admin/sso/apps	Seerr	Sign people in with	admins
-/admin/users	People without a HomePort account		admins

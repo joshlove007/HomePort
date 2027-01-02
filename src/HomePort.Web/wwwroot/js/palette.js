@@ -78,7 +78,7 @@
     if (!count || !isOpen() || !ready) {
       return;
     }
-    const total = visible().length;
+    const total = visible().filter(option => !option.hasAttribute('data-hp-more')).length;
     const message = total === 0 ? box.dataset.hpNoResults : total === 1 ? box.dataset.hpOneResult : box.dataset.hpManyResults;
     const text = message.replace('{0}', String(total));
     if (count.textContent !== text) {
@@ -226,46 +226,79 @@
   // Two letters are in nearly everything, so they have to start a word.
   const has = (text, word) => startsIn(text, word) || (word.length > 2 && text.includes(word));
 
-  // Lower is better; -1 is no match. Each word typed has to be somewhere, and one of them in more than the page's name.
+  // Lower is better; -1 is no match. Each word typed has to be somewhere, and one of them in more than the page's name. Its
+  // exact name, a card's heading, a field's name, and then the other words for it; HomePort's own pages all come before the
+  // widgets' and plugins' ones. What's only under such a heading is last.
   const settingScore = (setting, query, typed) => {
-    if (setting.name.startsWith(query)) {
-      return 0;
+    const extra = setting.extra ? 10 : 0;
+    if (setting.name === query) {
+      return extra;
     }
     if (typed.every(word => startsIn(setting.name, word))) {
-      return 1;
+      return extra + (setting.heading ? 1 : setting.name.startsWith(query) ? 2 : 3);
     }
     if (typed.every(word => has(setting.name, word))) {
-      return 2;
+      return extra + 4;
+    }
+    if (typed.every(word => startsIn(setting.words, word))) {
+      return extra + 5;
     }
     if (!typed.every(word => has(setting.name, word) || has(setting.words, word) || has(setting.card, word) || has(setting.page, word))) {
       return -1;
     }
-    return typed.some(word => has(setting.name, word) || has(setting.words, word)) ? 3 : typed.some(word => has(setting.card, word)) ? 4 : -1;
+    return typed.some(word => has(setting.name, word) || has(setting.words, word)) ? extra + 6 : typed.some(word => has(setting.card, word)) ? extra + 20 : -1;
   };
 
-  const addSettings = (query, before) => {
+  // The best ones, and a row for the rest when there are more.
+  const addSettings = (query, before, all = false) => {
     if (!settings || query.length < 2) {
       return;
     }
     const typed = query.split(/\s+/);
-    const sample = settingTemplate.content.querySelector('li');
-    settingRows = settings
+    const [sample, more] = settingTemplate.content.querySelectorAll('li');
+    const found = settings
       .map((setting, index) => ({ setting, index, rank: settingScore(setting, query, typed) }))
       .filter(match => match.rank >= 0)
-      .sort((a, b) => a.rank - b.rank || a.index - b.index)
-      .slice(0, maxSettings)
-      .map(({ setting }, index) => {
-        const item = sample.cloneNode(true);
-        const option = item.querySelector('a');
-        option.id = `hp-palette-setting-${index}`;
-        option.href = setting.href;
-        option.querySelector('.hp-palette-name').textContent = setting.title;
-        option.querySelector('.hp-palette-detail').textContent = setting.detail;
-        return item;
-      });
+      .sort((a, b) => a.rank - b.rank || a.index - b.index);
+    settingRows = found.slice(0, all ? undefined : maxSettings).map(({ setting }, index) => {
+      const item = sample.cloneNode(true);
+      const option = item.querySelector('a');
+      option.id = `hp-palette-setting-${index}`;
+      option.href = setting.href;
+      option.querySelector('.hp-palette-name').textContent = setting.title;
+      option.querySelector('.hp-palette-detail').textContent = setting.detail;
+      if (setting.outside) {
+        option.setAttribute('data-enhance-nav', 'false');
+      }
+      return item;
+    });
+    if (found.length > settingRows.length) {
+      const item = more.cloneNode(true);
+      item.querySelector('a').querySelector('.hp-palette-name').textContent = settingTemplate.dataset.hpSettingsAll.replace('{0}', String(found.length));
+      settingRows.push(item);
+    }
     const list = palette.querySelector('[role="listbox"]');
     settingRows.forEach(item => list.insertBefore(item, before));
   };
+
+  const showAll = () => {
+    const row = settingRows.at(-1);
+    const before = row.nextElementSibling;
+    clearSettings().forEach(item => item.remove());
+    addSettings(fold(input.value.trim()), before, true);
+    // On to the first one that wasn't there.
+    chosen = true;
+    setActive(settingRows[maxSettings]?.querySelector('a') ?? null);
+    input.focus();
+    document.dispatchEvent(new CustomEvent('hp:paletterows'));
+  };
+
+  // Where it is, for what the page doesn't show at first: in what a button opens, or with another setting.
+  const placeOf = (page, { card, label, how, through }) =>
+    [page.name, label && card, how && how !== 'at' && `${/^(?:press|unfold)/.test(how) ? 'in' : 'with'} \u201c${through}\u201d`].filter(Boolean).join(' \u203a ');
+
+  const linkTo = (page, { card, label, how, through }) => (how === 'at' ? `${page.href}#${through}`
+    : `${page.href}#find=${encodeURIComponent(label)}&in=${encodeURIComponent(card)}${how ? `&how=${encodeURIComponent(how)}&by=${encodeURIComponent(through)}` : ''}`);
 
   const loadSettings = () => {
     if (!settingTemplate || asked || input.value.trim().length < 2) {
@@ -275,14 +308,17 @@
     fetch(settingTemplate.dataset.hpSettings, { credentials: 'same-origin', headers: { Accept: 'application/json' } })
       .then(response => (response.ok ? response.json() : Promise.reject(new Error(String(response.status)))))
       .then(body => {
-        settings = body.pages.flatMap(page => page.settings.map(({ card, label, words }) => ({
-          title: label || card,
-          detail: label && card ? `${page.name} \u203a ${card}` : page.name,
-          href: `${page.href}#find=${encodeURIComponent(label)}&in=${encodeURIComponent(card)}`,
-          name: fold(label || card),
-          card: fold(card),
+        settings = body.pages.flatMap(page => page.settings.map(setting => ({
+          title: setting.label || setting.card,
+          detail: placeOf(page, setting),
+          href: linkTo(page, setting),
+          outside: setting.how === 'at',
+          heading: !setting.label,
+          extra: page.extra,
+          name: fold(setting.label || setting.card),
+          card: fold(setting.card),
           page: fold(page.name),
-          words: fold(words ?? ''),
+          words: fold(setting.words ?? ''),
         })));
         const query = fold(input.value.trim());
         if (!isOpen() || query.length < 2) {
@@ -435,7 +471,9 @@
         if (!inField) {
           return;
         }
-        if (active) {
+        if (active?.hasAttribute('data-hp-more')) {
+          showAll();
+        } else if (active) {
           // A tab row shows its tab (hp:tabshown closes the switcher); anything else closes it here.
           active.click();
           close(true);
@@ -469,12 +507,21 @@
 
   palette.addEventListener('click', event => {
     const target = event.target instanceof Element ? event.target : null;
-    if (target?.closest('[data-hp-palette-close]')) {
+    if (target?.closest('[data-hp-more]')) {
+      event.preventDefault();
+      showAll();
+    } else if (target?.closest('[data-hp-palette-close]')) {
       close(true);
     } else if (target?.closest('[role="option"]') && !target.closest('[data-hp-dock-open]')) {
       // A docked app's row (dock-ui.js) shows its tab first; hp:tabshown then closes the switcher, so focus doesn't go
       // back to a frame that's about to be hidden.
       close(true);
+      const outside = target.closest('[data-hp-setting][data-enhance-nav="false"]');
+      if (outside && event.button === 0 && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
+        // Blazor's router puts this address in the bar before it loads it, and with a # in it the browser then has nothing to load.
+        event.preventDefault();
+        location.assign(outside.href);
+      }
     }
   });
 

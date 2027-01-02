@@ -14,12 +14,12 @@ test('a card, its fields and the same label in two cards', () => {
   ]);
 });
 
-test('only a check for what is still loading is the same for everybody', () => {
+test('only a check for what is still loading is the same for everybody, and what an Admin does not see at first is left out', () => {
   assert.deepEqual(lines(page(`
     @if (_settings is null) { <p>Loading</p> } else { <MudTextField Label="Everybody" /> }
     @if (_isAdmin) { <MudTextField Label="Only Admins" /> } else { <MudTextField Label="Not Admins" /> }
     @foreach (var row in Rows) { <MudTextField Label="Each" /> }`)), [
-    '\tEach\tadmins', '\tEverybody', '\tNot Admins\tadmins', '\tOnly Admins\tadmins',
+    '\tEverybody', '\tOnly Admins\tadmins',
   ]);
 });
 
@@ -42,4 +42,35 @@ test('a component brings its own fields, with the words it was given, into the c
 test('a page that is not in the menu has no lines, and broken markup says where', () => {
   assert.deepEqual(lines(page('<label>Name</label>', '@page "/admin/test"\n')), []);
   assert.throws(() => lines(page('<div>\n<p></div>')), /TestPage\.razor:4: /);
+});
+
+test('what is in a closed editor says which button opens it, and is left out when nothing does', () => {
+  const left = [];
+  const found = linesOf([page(`
+    <MudButton OnClick="Open">Add <b>app</b></MudButton><MudButton OnClick="Load">Refresh</MudButton>
+    <MudSwitch T="bool" Label="Limit it" @bind-Value="_settings.Limited" />
+    @if (_form is not null)
+    {
+        <MudTextField Label="Port" />
+        @if (_form.Deep) { <MudTextField Label="Deeper" /> }
+        <MudButton OnClick="() => _form = null">Cancel</MudButton>
+    }
+    @if (_settings.Limited) { <MudTextField Label="Limit" /> }
+    @foreach (var row in _form2.Rows) { <MudTextField Label="Row" /> }
+    <MudButton OnClick="() => _form2!.Rows.Add(new())">Add row</MudButton>
+    @if (_report.Count > 0) { <MudTextField Label="Report" /> }
+    @code { private void Open() => (_form, _error) = (new(), null); private async Task Load() { _report = []; _form = null; } }`)], undefined, left).map(line => line.split('\t').slice(2));
+  assert.deepEqual(found, [
+    ['Deeper', 'admins', 'press', 'Add app'], ['Limit', 'admins', 'turn on', 'Limit it'], ['Limit it'], ['Port', 'admins', 'press', 'Add app'], ['Row', 'admins', 'press', 'Add row'],
+  ]);
+  assert.deepEqual(left.map(({ key }) => key.split('\t')[2]), ['Report']);
+});
+
+test('what folds away says what unfolds it', () => {
+  const found = linesOf([page(`
+    <MudSwitch T="bool" Value="_ldap.Enabled" Label="Use a directory" /><MudCollapse Expanded="_ldap.Enabled"><MudTextField Label="Base DN" /></MudCollapse>
+    @foreach (var i in Enumerable.Range(0, 4)) { <MudExpansionPanel Text="@($"Chart {i}: {Name(i)}")"><MudTextField Label="Size" /></MudExpansionPanel> }
+    <MudExpansionPanel Text="More"><MudTextField Label="Less" /></MudExpansionPanel><MudExpansionPanel Expanded="true"><MudTextField Label="Open" /></MudExpansionPanel>
+    <MudExpansionPanel Text="@Name(1)"><MudTextField Label="Unknown" /></MudExpansionPanel>`)]).map(line => line.split('\t').slice(2));
+  assert.deepEqual(found, [['Base DN', '', 'turn on', 'Use a directory'], ['Less', '', 'unfold', 'More'], ['Open'], ['Use a directory']]);
 });

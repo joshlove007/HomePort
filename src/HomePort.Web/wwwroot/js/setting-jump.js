@@ -1,7 +1,9 @@
 // A setting chosen in Ctrl+K (js/palette.js) opens its page with #find=<label>&in=<card's heading>. This finds it there:
 // the card is scrolled below the header and outlined for two seconds, and its heading gets the focus, so a screen reader says
-// where it is and nothing can be changed by accident. A setting that isn't there now leads to its card, and otherwise the page
-// opens at the top. Anything somebody does themselves meanwhile ends it. Plain JavaScript, no build step.
+// where it is and nothing can be changed by accident. One that isn't there until something else is used (&how=press&by=Add app)
+// leads to that, with a line saying so; any other that isn't there now to its card, or the top of the page, and a line that
+// says that. Only words that are on the page are repeated in it, as anybody can write an address. Anything somebody does
+// themselves meanwhile ends it. Plain JavaScript, no build step.
 (() => {
   'use strict';
 
@@ -22,34 +24,66 @@
     }
     const parts = new URLSearchParams(hash.slice(1));
     const [label, card] = [parts.get('find') ?? '', parts.get('in') ?? ''];
-    return label || card ? { label, card } : null;
+    return label || card ? { label, card, how: parts.get('how') ?? '', by: parts.get('by') ?? '' } : null;
   };
 
   const page = () => document.getElementById('hp-admin-main');
+  // An address changes before its page is there, and the page before it's live: then its parts come again, and its title gets
+  // the focus.
+  const shell = path => {
+    const found = page()?.querySelector('[data-hp-page]');
+    return found?.dataset.hpPage === path ? found : null;
+  };
   const before = (a, b) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
 
   // The heading a field is under: the last one before it.
   const headingOf = (element, headings) => headings.filter(heading => before(heading, element)).at(-1) ?? null;
 
-  const find = ({ label, card }) => {
+  const notes = {
+    press: by => `This is in what \u201c${by}\u201d opens. Choose that to get to it.`,
+    'press or edit': by => `This is in an editor. Choose \u201c${by}\u201d, or edit one in the list.`,
+    unfold: by => `This is in \u201c${by}\u201d. Open that to see it.`,
+    'turn on': by => `Turn on \u201c${by}\u201d to see this.`,
+    choose: by => `Whether you see this depends on what\u2019s chosen for \u201c${by}\u201d.`,
+  };
+  const notThere = 'This isn\u2019t on the page at the moment.';
+
+  // What brings it up, by the name it has on the page.
+  const opener = ({ how, by }, titles) => {
+    if (!by || !Object.hasOwn(notes, how)) {
+      return null;
+    }
+    const name = element => element.getAttribute('aria-label') ?? plain(element);
+    const press = how.startsWith('press');
+    const field = how === 'unfold' ? [...page().querySelectorAll('.mud-expand-panel-header')].find(element => name(element).startsWith(by))
+      : [...page().querySelectorAll(press ? 'button' : 'label, legend, [role="radiogroup"]')].find(element => name(element) === by);
+    return field ? { field, heading: headingOf(field, titles) ?? undefined, note: notes[how](by), button: press } : null;
+  };
+
+  const find = job => {
     const main = page();
     if (!main) {
       return {};
     }
+    const found = locate(job, main);
+    return found.field || (found.heading && !job.label) ? found : opener(job, [...main.querySelectorAll('h1, h2, h3')]) ?? { ...found, missing: true };
+  };
+
+  const locate = ({ label, card }, main) => {
     const titles = [...main.querySelectorAll('h2')];
     const cards = card ? titles.filter(heading => plain(heading) === card) : [];
     if (!label) {
       return { heading: cards[0] };
     }
-    const fields = [...main.querySelectorAll('label, legend')].filter(field => plain(field.querySelector('.hp-choice-name') ?? field) === label);
+    // Not one in a part that only unfolds with the switch or the panel above it.
+    const fields = [...main.querySelectorAll('label, legend')].filter(field => plain(field.querySelector('.hp-choice-name') ?? field) === label &&
+      !field.closest('.mud-collapse-container:not(.mud-collapse-entered, .mud-collapse-entering)'));
     // The same words twice on a page: the one in the right card.
     const field = card ? fields.find(one => cards.includes(headingOf(one, titles))) ?? fields[0] : fields[0];
     if (!field) {
       return { heading: cards[0] };
     }
-    const heading = headingOf(field, [...main.querySelectorAll('h1, h2, h3')]) ?? undefined;
-    // In a part that only unfolds with the switch above it: the card says what to turn on.
-    return field.closest('.mud-collapse-container:not(.mud-collapse-entered, .mud-collapse-entering)') ? { heading } : { field, heading };
+    return { field, heading: headingOf(field, [...main.querySelectorAll('h1, h2, h3')]) ?? undefined };
   };
 
   const open = element => {
@@ -67,6 +101,7 @@
 
   const clear = () => document.querySelectorAll('[data-hp-found]').forEach(element => element.removeAttribute('data-hp-found'));
 
+  let fade = 0;
   const show = (found, job) => {
     clear();
     if (found.field) {
@@ -87,15 +122,33 @@
         control.scrollIntoView({ block: 'center', behavior: 'instant' });
       }
     }
-    job.focus = found.heading ?? page().querySelector('h1');
+    job.focus = found.button ? found.field : found.heading ?? page().querySelector('h1');
     focus(job);
-    clearTimeout(job.fade);
-    job.fade = setTimeout(clear, shownFor);
+    say(found.note);
+    clearTimeout(fade);
+    fade = setTimeout(clear, shownFor);
+  };
+
+  // One line at the bottom of the window, until they do something. Outside the live page, which puts its own parts in place.
+  let line = null;
+  const say = text => {
+    line?.remove();
+    line = null;
+    if (!text) {
+      return;
+    }
+    line = document.createElement('p');
+    line.className = 'hp-found-note';
+    line.setAttribute('role', 'status');
+    document.body.appendChild(line);
+    const mine = line;
+    // A screen reader says what changes in it, not what it came with.
+    setTimeout(() => { mine.textContent = text; }, 50);
   };
 
   const focus = job => {
     if (job.focus && document.activeElement !== job.focus) {
-      if (!job.focus.hasAttribute('tabindex')) {
+      if (job.focus.tagName !== 'BUTTON' && !job.focus.hasAttribute('tabindex')) {
         job.focus.setAttribute('tabindex', '-1');
       }
       job.focus.focus({ preventScroll: true });
@@ -124,21 +177,35 @@
       }
       return;
     }
-    if (!job.arrived) {
+    if (!job.landed) {
       if (job.from !== job.path && !wanted(location.hash)) {
         // They stayed for their unsaved changes, and came here later another way.
         stop();
         return;
       }
-      job.arrived = true;
-      job.until = Date.now() + patience;
+      job.landed = true;
       // Gone from the address, so a reload or a copied link doesn't jump again.
       if (wanted(location.hash)) {
         history.replaceState(history.state, '', location.pathname + location.search);
       }
     }
+    if (!job.arrived) {
+      if (!shell(job.path)) {
+        if (Date.now() > job.until) {
+          stop();
+        }
+        return;
+      }
+      job.arrived = true;
+    }
+    if (!job.live && shell(job.path)?.hasAttribute('data-hp-live')) {
+      // From here, however long the page itself took.
+      job.live = true;
+      job.until = Date.now() + patience;
+    }
     const found = find(job);
     const best = found.field ?? found.heading;
+    job.missing = found.missing ?? !best;
     // Again when the live page has put new elements in place of the first ones.
     if (best && best !== job.shown) {
       job.shown = best;
@@ -151,12 +218,16 @@
       if (!job.shown) {
         top(job);
       }
+      if (job.missing) {
+        say(notThere);
+      }
       stop();
     }
   };
 
   const start = (target, path, wait) => {
     stop();
+    say(null);
     const job = { ...target, path, from: location.pathname, until: Date.now() + wait };
     current = job;
     job.timer = setInterval(() => look(job), step);
@@ -167,6 +238,9 @@
   ['pointerdown', 'wheel', 'touchstart', 'keydown'].forEach(type => document.addEventListener(type, () => {
     if (current?.arrived) {
       stop();
+    }
+    if (line && type !== 'wheel') {
+      say(null);
     }
   }, { capture: true, passive: true }));
 
@@ -191,7 +265,7 @@
   const arrive = () => {
     const target = wanted(location.hash);
     if (target) {
-      start(target, location.pathname, patience);
+      start(target, location.pathname, 60000);
     }
   };
   window.HomePortSettingJump = { arrive, stop };
