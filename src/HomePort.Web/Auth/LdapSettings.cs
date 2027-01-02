@@ -160,6 +160,13 @@ internal sealed class LdapSettings : ReadableWhenDamaged
         // Without one of these three it refuses more people than it was set to as well.
         GroupsLost = IsLost(nameof(Groups)) || missing.Contains(Part + nameof(DirectoryGroupSettings.Enabled)) ||
             missing.Contains(Part + nameof(DirectoryGroupSettings.Mappings)) || missing.Contains(Part + nameof(DirectoryGroupSettings.DenyWhenNoMatch));
+        if (GroupsLost)
+        {
+            // Nobody can tell any more whom a mapping kept out of the default group, or named.
+            Groups.DenyWhenNoMatch = true;
+            Groups.DefaultGroupId = Admin.SettingsRepair.WithoutAdmins(Groups.DefaultGroupId);
+        }
+
         Groups.Unreadable = GroupsLost || (Groups.Unreadable && !missing.Contains(Part + nameof(DirectoryGroupSettings.Unreadable)));
     }
 

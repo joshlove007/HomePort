@@ -361,8 +361,10 @@ else if (_provider is not null)
     {
         _isAdmin = await OidcAdminActions.IsAdminAsync(Scopes, _caller, CancellationToken.None);
         await using var scope = Scopes.CreateAsyncScope();
-        _provider = await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetToRepairAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(_preset!.Id));
-        _stored = _loaded = FormSnapshot.Copy(_provider);
+        var settings = scope.ServiceProvider.GetRequiredService<SettingsStore>();
+        _provider = await settings.GetToRepairAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(_preset!.Id));
+        // As it was read, since a copy doesn't say what couldn't be.
+        _stored = _loaded = await settings.GetToRepairAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(_preset.Id));
         _isShip = await ShipSignIn.IsShipAsync(scope.ServiceProvider, _preset, CancellationToken.None);
         if (!_preset.IsEntra && _provider.UsesCertificate)
         {

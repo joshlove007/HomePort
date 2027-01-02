@@ -40,6 +40,13 @@ public abstract class ReadableWhenDamaged : CheckedSettings
 
     private HashSet<string>? _lost;
 
+    /// <summary>
+    /// The fields that aren't stored or can't be read, so they have a strict choice here. Null when these are the stored settings, or only
+    /// stand in for them: then nothing in here says what was stored.
+    /// </summary>
+    [JsonIgnore]
+    public IReadOnlySet<string>? Missing { get; private set; }
+
     /// <summary>Whether <paramref name="property"/>, or a part of it, is stored and can't be read. Unlike a missing one, it was set to something.</summary>
     protected bool IsLost(string property) =>
         _lost?.Any(name => name.Equals(property, StringComparison.OrdinalIgnoreCase) || name.StartsWith(property + ".", StringComparison.OrdinalIgnoreCase)) == true;
@@ -74,6 +81,7 @@ public abstract class ReadableWhenDamaged : CheckedSettings
     {
         Damaged = true;
         _lost = lost;
+        Missing = missing;
         StayStrict(missing);
     }
 }

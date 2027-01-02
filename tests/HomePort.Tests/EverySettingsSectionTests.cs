@@ -5,8 +5,12 @@ using System.Text.Json.Serialization;
 using HomePort.Data;
 using HomePort.Import;
 using HomePort.Web.Auth;
+using HomePort.Web.Auth.DirectoryGroups;
 using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Backups;
+using HomePort.Web.Components.Admin;
+using HomePort.Web.Mail;
+using HomePort.Web.SelfService;
 using HomePort.Web.Settings;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -71,6 +75,7 @@ public sealed class EverySettingsSectionTests : IDisposable
         [
             "ldap.useStartTls: useSsl", "oidc.defaultGroupId: autoCreateUsers", "oidc.groupMappings: autoCreateUsers",
             "oidc.generic.twoFactor: trustProviderTwoFactor",
+            "oidc.generic.discoveryUrl: trustProviderTwoFactor", "oidc.generic.tenantId: trustProviderTwoFactor", "oidc.generic.clientId: trustProviderTwoFactor",
             "oidc.defaultGroupId: enabled", "oidc.groupMappings: enabled", "oidc.groupClaim: enabled", "oidc.groupMappingMode: enabled", "oidc.updateGroupsOnLogin: enabled",
             "sso.jellyfin.url: enabled", "sso.jellyfin.disableCertCheck: enabled", "sso.jellyfin.useCustomCertificate: enabled",
             "sso.seerr.url: enabled", "sso.seerr.authType: enabled", "sso.seerr.disableCertCheck: enabled", "sso.seerr.useCustomCertificate: enabled",
@@ -98,7 +103,130 @@ public sealed class EverySettingsSectionTests : IDisposable
         Assert.Equal(together.Order(StringComparer.Ordinal), changed.Order(StringComparer.Ordinal));
     }
 
-    /// <summary>As older versions, the import or a cleared text field saved them: with fewer fields, or null for no text.</summary>
+    /// <summary>
+    /// A stored secret only goes on being used when everything that says where it goes, and how, was read and is still the same. For every
+    /// section with one, whatever field is lost, and with the same text typed again: nobody can tell that it's the same.
+    /// </summary>
+    [Fact]
+    public async Task A_stored_secret_stays_only_when_where_it_goes_was_read_and_is_the_same()
+    {
+        // Nobody gets this one, HomePort only compares with it.
+        string[] neverSent = [SelfServiceSettings.Section];
+        var sections = Repairable().Concat(OidcPresets.All.Select(p => (Section: OidcProviderSettings.SectionFor(p.Id), Type: typeof(OidcProviderSettings)))).Distinct()
+            .Where(s => s.Type == typeof(OidcProviderSettings) || s.Type.GetFields(BindingFlags.Public | BindingFlags.Static)
+                .Any(f => f.IsLiteral && f.GetRawConstantValue() is string name && name.StartsWith(s.Section + ".", StringComparison.Ordinal)))
+            .Where(s => !neverSent.Contains(s.Section)).ToList();
+        Assert.Superset(new HashSet<string>([MailSettings.Section, LdapSettings.Section, "sso.jellyfin", "sso.seerr", "oidc.entra", "oidc.generic"]), sections.Select(s => s.Section).ToHashSet());
+
+        var wrong = new List<string>();
+        foreach (var (section, type) in sections)
+        {
+            string[] decides = type == typeof(MailSettings) ? ["host", "port", "security", "useCustomCertificate"]
+                : type == typeof(LdapSettings) ? ["hosts", "useSsl", "useStartTls", "verifyCertificate"]
+                : type == typeof(OidcProviderSettings) ? ["discoveryUrl", "tenantId"]
+                : ["url", "disableCertCheck", "useCustomCertificate"];
+            var stored = Defaults(type);
+            stored[decides[0]] = decides[0] switch { "host" => "smtp.example.com", "hosts" => new JsonArray("ldap://dc.example.com"), _ => "https://app.example.com" };
+            if (section == "oidc.entra")
+            {
+                // The address the provider has by itself.
+                (stored["discoveryUrl"], stored["tenantId"]) = ("", "contoso.example.com");
+            }
+
+            var same = stored.Deserialize(type, JsonSerializerOptions.Web)!;
+            if (!CredentialBindings.NeedsSecretsAgain(section, await LeftAsync(section, type, "{"), same))
+            {
+                wrong.Add($"{section}: kept when nothing can be read");
+            }
+
+            foreach (var field in Fields(type))
+            {
+                var damaged = (JsonObject)stored.DeepClone();
+                damaged[field] = JsonNode.Parse(Unreadable);
+                if (CredentialBindings.NeedsSecretsAgain(section, await LeftAsync(section, type, damaged.ToJsonString()), same) != decides.Contains(field))
+                {
+                    wrong.Add($"{section} without {field}: {(decides.Contains(field) ? "kept" : "asked for again")}");
+                }
+
+                // What stands in until the repair says nothing about what was stored.
+                if (!CredentialBindings.NeedsSecretsAgain(section, await StandInAsync(section, type), same))
+                {
+                    wrong.Add($"{section} without {field}: kept by what stands in");
+                }
+            }
+        }
+
+        Assert.True(wrong.Count == 0, string.Join("\n", wrong));
+    }
+
+    /// <summary>What isn't stored was the default. The strict choice the page shows for it is a change, and where the secret goes changes with it.</summary>
+    [Fact]
+    public async Task A_stored_secret_was_sent_by_the_default_of_a_missing_field()
+    {
+        var left = (LdapSettings)await LeftAsync(LdapSettings.Section, typeof(LdapSettings), """{"enabled":true,"mode":"Both","hosts":["ldap://dc.example.com"],"verifyCertificate":true}""");
+        Assert.True(left.UseSsl);
+        Assert.True(CredentialBindings.NeedsSecretsAgain(LdapSettings.Section, left, FormSnapshot.Copy(left)));
+        var form = FormSnapshot.Copy(left);
+        form.UseSsl = false;
+        Assert.False(CredentialBindings.NeedsSecretsAgain(LdapSettings.Section, left, form));
+    }
+
+    /// <summary>A field that's lost never lets anybody in, or up, who wasn't before.</summary>
+    [Fact]
+    public async Task Nobody_gets_in_or_up_by_a_lost_field()
+    {
+        // Whoever adds a setting about groups says here how it's looked at.
+        var groups = Repairable().DistinctBy(s => s.Type).SelectMany(s => s.Type.GetProperties().Where(p => p.SetMethod?.IsPublic == true && p.Name.Contains("Group", StringComparison.Ordinal)).Select(p => $"{s.Type.Name}.{p.Name}"));
+        Assert.Equal(
+            ["LdapSettings.Groups", "OidcProviderSettings.GroupClaim", "OidcProviderSettings.GroupMappings", "OidcProviderSettings.UpdateGroupsOnLogin",
+                "OidcSettings.DefaultGroupId", "OidcSettings.GroupClaim", "OidcSettings.GroupMappingMode", "OidcSettings.GroupMappings", "OidcSettings.UpdateGroupsOnLogin",
+                "SelfServiceSettings.RegistrationGroupId", "StepUpSettings.Groups"],
+            groups.Order(StringComparer.Ordinal));
+
+        var wrong = new List<string>();
+        LdapGroups none = new([]), staff = new([new LdapGroup("CN=Staff,DC=example,DC=com", ["Staff"])]);
+        foreach (var fallback in new int?[] { null, GroupLevels.Admin, GroupLevels.CoAdmin, GroupLevels.User })
+        {
+            foreach (var deny in new[] { true, false })
+            {
+                var ldap = Defaults(typeof(LdapSettings));
+                (ldap["enabled"], ldap["mode"]) = (true, "both");
+                ldap["groups"] = new JsonObject { ["enabled"] = true, ["mappings"] = new JsonObject { ["Staff"] = GroupLevels.User }, ["nestedGroups"] = true, ["defaultGroupId"] = fallback, ["denyWhenNoMatch"] = deny };
+                foreach (var field in Fields(typeof(DirectoryGroupSettings)).Except(["unreadable"]))
+                {
+                    var damaged = (JsonObject)ldap.DeepClone();
+                    damaged["groups"]![field] = JsonNode.Parse(Unreadable);
+                    var left = ((LdapSettings)await LeftAsync(LdapSettings.Section, typeof(LdapSettings), damaged.ToJsonString())).Groups;
+                    var (outside, inside) = (DirectoryGroupMapper.Decide(left, none), DirectoryGroupMapper.Decide(left, staff));
+                    if (!left.InUse || outside.Outcome != DirectoryGroupOutcome.Deny || inside is not ({ Outcome: DirectoryGroupOutcome.Deny } or { GroupId: GroupLevels.User }) ||
+                        left.DefaultGroupId is GroupLevels.Admin or GroupLevels.CoAdmin)
+                    {
+                        wrong.Add($"ldap.groups.{field}, default {fallback}, deny {deny}: {outside.Outcome}, {inside.Outcome} {inside.GroupId}, default {left.DefaultGroupId}");
+                    }
+                }
+            }
+
+            var oidc = Defaults(typeof(OidcSettings));
+            (oidc["enabled"], oidc["defaultGroupId"], oidc["groupMappings"]) = (true, fallback, new JsonObject { ["Staff"] = GroupLevels.User });
+            foreach (var field in new[] { "groupMappings", "groupClaim", "groupMappingMode", "updateGroupsOnLogin", "defaultGroupId" })
+            {
+                var damaged = (JsonObject)oidc.DeepClone();
+                damaged[field] = JsonNode.Parse(Unreadable);
+                var left = (OidcSettings)await LeftAsync(OidcSettings.Section, typeof(OidcSettings), damaged.ToJsonString());
+                if (left.Enabled || (field is "groupMappings" or "groupClaim" or "defaultGroupId" && left.DefaultGroupId is GroupLevels.Admin or GroupLevels.CoAdmin))
+                {
+                    wrong.Add($"oidc.{field}, default {fallback}: on {left.Enabled}, default {left.DefaultGroupId}");
+                }
+            }
+        }
+
+        var provider = (OidcProviderSettings)await LeftAsync("oidc.generic", typeof(OidcProviderSettings),
+            """{"enabled":true,"clientId":"homeport","discoveryUrl":[],"linkAdmins":true,"trustUsernames":true,"trustProviderTwoFactor":true,"twoFactorAcr":"mfa"}""");
+        Assert.Equal((false, false, false, false, ""), (provider.Enabled, provider.LinkAdmins, provider.TrustUsernames, provider.TrustProviderTwoFactor, provider.TwoFactorAcr));
+        Assert.True(wrong.Count == 0, string.Join("\n", wrong));
+    }
+
+    /// <summary>As older versions, the import or a cleared text field saved them: with fewer fields, or null for no text where that was ever saved.</summary>
     [Fact]
     public void What_was_really_saved_can_be_read()
     {
@@ -116,7 +244,16 @@ public sealed class EverySettingsSectionTests : IDisposable
                 }
             }
 
-            Check("no texts", stored);
+            if (type.IsSubclassOf(typeof(CheckedSettings)))
+            {
+                Check("no texts", stored);
+            }
+            else if (!JsonNode.DeepEquals(stored, Defaults(type)) && SettingsCheck.CanBeRead(section, stored.ToJsonString()))
+            {
+                // Never saved like that, and what reads it doesn't expect it.
+                wrong.Add($"{section} ({type.Name}): texts that are null");
+            }
+
             if (!type.IsSubclassOf(typeof(CheckedSettings)))
             {
                 Check("nothing", []);
@@ -217,6 +354,21 @@ public sealed class EverySettingsSectionTests : IDisposable
         var again = await OrganizrImportTests.RunAsync(_fixture.Factory, organizr, apply: false);
         Assert.DoesNotContain(again.Warnings, w => w.Message.Contains("not imported. HomePort can't read", StringComparison.Ordinal));
     }
+
+    private async Task<ReadableWhenDamaged> LeftAsync(string section, Type type, string json)
+    {
+        await ToRepairAsync(section, type, json);
+        return await ReadAsync(nameof(SettingsStore.GetToRepairAsync), section, type);
+    }
+
+    private Task<ReadableWhenDamaged> StandInAsync(string section, Type type) => ReadAsync(nameof(SettingsStore.GetAsync), section, type);
+
+    private Task<ReadableWhenDamaged> ReadAsync(string method, string section, Type type) => _fixture.WithScopeAsync(async services =>
+    {
+        var task = (Task)typeof(SettingsStore).GetMethod(method)!.MakeGenericMethod(type).Invoke(services.GetRequiredService<SettingsStore>(), [section, Ct])!;
+        await task;
+        return (ReadableWhenDamaged)task.GetType().GetProperty("Result")!.GetValue(task)!;
+    });
 
     private Task<JsonObject> ToRepairAsync(string section, Type type, string json) =>
         (Task<JsonObject>)typeof(EverySettingsSectionTests).GetMethod(nameof(RepairAsync), BindingFlags.NonPublic | BindingFlags.Instance)!.MakeGenericMethod(type).Invoke(this, [section, json])!;

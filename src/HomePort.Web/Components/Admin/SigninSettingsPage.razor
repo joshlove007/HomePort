@@ -358,7 +358,7 @@
 
     internal const string ReenterBindPassword =
         "Enter the lookup account password again, or clear it. You changed the servers or weakened TLS (LDAPS, StartTLS or " +
-        "the certificate check), and HomePort only sends a stored password to the directory it was saved for, as securely as then.";
+        "the certificate check), or they can't be read any more, and HomePort only sends a stored password to the directory it was saved for, as securely as then.";
 
     /// <summary>The form's directory settings now point elsewhere, or with weaker TLS, than the stored password was saved for.</summary>
     private bool DirectoryMoved
@@ -420,7 +420,8 @@
         // Saving turns a mode HomePort doesn't know into the one it stood for.
         _ldap.Mode = _ldap.ModeInUse;
         _damaged = _signin.Damaged || _ldap.Damaged;
-        _storedLdap = FormSnapshot.Copy(_ldap);
+        // As it was read, since a copy doesn't say what couldn't be.
+        _storedLdap = await Settings.GetToRepairAsync<LdapSettings>(LdapSettings.Section);
         _storedSignin = FormSnapshot.Copy(_signin);
         _hasBindPassword = await Secrets.ExistsAsync(LdapSettings.BindPasswordSecret);
         _bindPassword = await Secrets.GetAsync(LdapSettings.BindPasswordSecret) is null ? string.Empty : SecretStore.Masked;

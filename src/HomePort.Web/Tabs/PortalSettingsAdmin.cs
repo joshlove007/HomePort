@@ -25,6 +25,11 @@ internal static class PortalSettingsAdmin
 
         var store = call.Services.GetRequiredService<SettingsStore>();
         var before = await store.GetAsync<PortalSettings>(PortalSettings.Section, cancellationToken);
+        if (before.Damaged && call.Caller.GroupId != GroupLevels.Admin)
+        {
+            return AdminWrite.Damaged;
+        }
+
         // Of what can't be read, the fields that still can are kept.
         var stored = before.Damaged
             ? JsonSerializer.SerializeToNode(await store.GetToRepairAsync<PortalSettings>(PortalSettings.Section, cancellationToken), JsonSerializerOptions.Web)!.Deserialize<Dictionary<string, JsonNode?>>()!

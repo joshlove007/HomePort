@@ -82,7 +82,7 @@ public sealed partial class OrganizrImport
         var passwordKey = MailerPrefix + "smtpHostPassword";
         var password = run.Config.Text(passwordKey);
 
-        // The password HomePort sends is bound to the server it was saved for (MailAdmin.MovesCredential). One the import
+        // The password HomePort sends is bound to the server it was saved for (CredentialBindings). One the import
         // doesn't replace (read from a file, which wins at runtime, or stored while secrets are skipped) must not follow
         // Organizr's server: then HomePort's mail server stays as saved.
         var saved = await SavedMailServerAsync(cancellationToken);

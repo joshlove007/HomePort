@@ -10,6 +10,7 @@ using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Auth.ShipDirectory;
 using HomePort.Web.Backups;
 using HomePort.Web.Components.Admin;
+using HomePort.Web.Mail;
 using HomePort.Web.Settings;
 using HomePort.Web.Sso;
 using HomePort.Web.Sso.Jellyfin;
@@ -560,6 +561,61 @@ public sealed class RepairSettingsTests : IDisposable
         Assert.Single(await RepairsAsync());
     }
 
+    /// <summary>The email password and a client secret are typed again after a repair, when nobody can tell where they went.</summary>
+    [Fact]
+    public async Task A_stored_password_or_client_secret_isnt_sent_by_guesswork()
+    {
+        var caller = await AdminAsync();
+        await _fixture.WithScopeAsync(async services =>
+        {
+            var secrets = services.GetRequiredService<SecretStore>();
+            await secrets.SetAsync(MailSettings.PasswordSecret, "before", Ct);
+            await secrets.SetAsync(OidcProviderSettings.SecretName("entra"), "before", Ct);
+            return true;
+        });
+
+        await StoreAsync(MailSettings.Section, """{"host":"smtp.example.com","port":[2525],"security":"tls","username":"homeport","fromAddress":"homeport@example.com"}""");
+        var (sent, message) = await _fixture.WithScopeAsync(services => MailAdmin.SendTestAsAsync(services, caller, "ada@example.com", "a test", Ct));
+        Assert.Equal((false, MailAdmin.CantBeRead), (sent, message));
+        Assert.Equal(MailAdmin.ReenterPassword, (await SaveMailAsync(SecretStore.Masked))?.Message);
+        Assert.True((await ReadAsync<MailSettings>(MailSettings.Section)).Damaged);
+        Assert.Null(await SaveMailAsync("typed again"));
+        Assert.False((await ReadAsync<MailSettings>(MailSettings.Section)).Damaged);
+
+        // The lost address reads as the provider's own, which is where this form points too.
+        var section = OidcProviderSettings.SectionFor("entra");
+        await StoreAsync(section, """{"enabled":true,"clientId":"homeport","tenantId":"contoso.example.com","discoveryUrl":["https://login.example.com"]}""");
+        await ForgetCodesAsync();
+        Assert.Equal(OidcAdminActions.ReenterClientSecret, (await SaveProviderAsync(SecretStore.Masked))?.Message);
+        Assert.Null(await SaveProviderAsync("typed again"));
+        Assert.False((await ReadAsync<OidcProviderSettings>(section)).Damaged);
+
+        Task<AdminError?> SaveMailAsync(string password) => AdminPage.RunAsCallerAsync(Scopes, caller, TimeProvider.System, async (services, current) =>
+        {
+            var form = FormSnapshot.Copy(await services.GetRequiredService<SettingsStore>().GetToRepairAsync<MailSettings>(MailSettings.Section, Ct));
+            return await MailAdmin.SaveAsync(AdminCall.ForPage(services, current) with { Confirmation = new Confirmation(Code()) }, form, password, Ct);
+        });
+
+        Task<AdminError?> SaveProviderAsync(string secret) => AdminPage.RunAsCallerAsync(Scopes, caller, TimeProvider.System, async (services, current) =>
+        {
+            var form = FormSnapshot.Copy(await services.GetRequiredService<SettingsStore>().GetToRepairAsync<OidcProviderSettings>(section, Ct));
+            return await OidcAdminActions.SaveProviderAsync(AdminCall.ForPage(services, current), "entra", form, secret, new Confirmation(Code()), Ct);
+        });
+    }
+
+    /// <summary>Setting Jellyfin up again has no field to type the key in, so without knowing how it was sent the address goes too.</summary>
+    [Fact]
+    public async Task Jellyfins_address_goes_when_its_certificate_options_cant_be_read()
+    {
+        var caller = await AdminAsync();
+        await StoreAsync(JellyfinSsoSettings.Section, """{"enabled":true,"url":"https://jellyfin.example.com","publicUrl":"https://watch.example.com","disableCertCheck":"no","newer":1}""");
+        Assert.Null(await SetUpAsync<JellyfinSsoSettings>(caller, JellyfinSsoSettings.Section, Code()));
+        var jellyfin = await ReadAsync<JellyfinSsoSettings>(JellyfinSsoSettings.Section);
+        Assert.Equal((false, false, "", "https://watch.example.com"), (jellyfin.Damaged, jellyfin.Enabled, jellyfin.Url, jellyfin.PublicUrl));
+        Assert.Equal(1, jellyfin.Other!["newer"].GetInt32());
+        Assert.Contains("entered again", Assert.Single(await RepairsAsync()), StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task Jellyfin_and_Seerr_are_set_up_again_from_what_is_left()
     {
@@ -595,12 +651,12 @@ public sealed class RepairSettingsTests : IDisposable
         jellyfin.Url = "http://elsewhere.example.com";
         Assert.StartsWith("Enter the API key again", await SsoAdmin.SaveJellyfinAsync(Scopes, caller, jellyfin, SecretStore.Masked, new Confirmation(Code()), Ct), StringComparison.Ordinal);
         Assert.Null(await SsoAdmin.SaveJellyfinAsync(Scopes, caller, jellyfin, "typed", new Confirmation(Code()), Ct));
-
-        Task<AdminError?> SetUpAsync<T>(CurrentUser who, string section, string? code)
-            where T : ReadableWhenDamaged, new() =>
-            AdminPage.RunAsCallerAsync(Scopes, who, TimeProvider.System, (services, current) =>
-                SettingsRepair.SetUpAgainAsync<T>(AdminCall.ForPage(services, current) with { Confirmation = new Confirmation(code) }, section, ConfirmGroup.Apps, Ct));
     }
+
+    private Task<AdminError?> SetUpAsync<T>(CurrentUser who, string section, string? code)
+        where T : ReadableWhenDamaged, new() =>
+        AdminPage.RunAsCallerAsync(Scopes, who, TimeProvider.System, (services, current) =>
+            SettingsRepair.SetUpAgainAsync<T>(AdminCall.ForPage(services, current) with { Confirmation = new Confirmation(code) }, section, ConfirmGroup.Apps, Ct));
 
     /// <summary>What doesn't decide who signs in can be repaired by key, and its secret doesn't go along to an address nobody can compare.</summary>
     [Theory]
@@ -683,6 +739,26 @@ public sealed class RepairSettingsTests : IDisposable
         await StoreAsync(OidcSettings.Section, "{");
         Assert.NotNull(await OidcAdminActions.SaveGlobalAsync(Scopes, coAdmin, new OidcSettings { AutoRedirect = true }, new Confirmation(null), Ct));
         Assert.Equal("{", await JsonAsync(OidcSettings.Section));
+
+        // The same on the other page a Co-Admin has: no look at what's left, and no save over it.
+        await StoreAsync(PortalSettings.Section, """{"title":"Home","mode":[]}""");
+        Assert.Equal(AdminWrite.Damaged, await AdminPage.RunAsCallerAsync(Scopes, coAdmin, TimeProvider.System, (services, current) =>
+            PortalSettingsAdmin.SaveAsync(AdminCall.ForPage(services, current), new PortalSettings(), Ct)));
+        Assert.Equal(AdminWrite.Damaged, await AdminPage.RunAsCallerAsync(Scopes, coAdmin, TimeProvider.System, async (services, _) =>
+        {
+            await PortalMode.SaveAsync(services.GetRequiredService<SettingsStore>(), PortalMode.Full, Ct);
+            return null;
+        }));
+        Assert.Equal("""{"title":"Home","mode":[]}""", await JsonAsync(PortalSettings.Section));
+
+        // Whatever page comes next: the entry every repair writes isn't there for anybody else.
+        Assert.Equal(AdminWrite.Damaged, await AdminPage.RunAsCallerAsync(Scopes, coAdmin, TimeProvider.System, async (services, current) =>
+        {
+            SettingsRepair.Audit(services.GetRequiredService<HomePortDb>(), current, TimeProvider.System, "signin",
+                await services.GetRequiredService<SettingsStore>().GetToRepairAsync<SigninSettings>(SigninSettings.Section, Ct));
+            return null;
+        }));
+        Assert.Empty(await RepairsAsync());
 
         Task<AdminError?> SaveTextAsync() => AdminPage.RunAsCallerAsync(Scopes, coAdmin, TimeProvider.System, (services, _) =>
             SigninSettingsAdmin.SavePageTextAsync(services, new SigninSettings { Title = "Welcome" }, SecretFiles.UnknownCount, Ct));

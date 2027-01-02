@@ -27,7 +27,8 @@ internal static class SettingsCheck
 
     /// <summary>
     /// Whether HomePort can read <paramref name="json"/>, stored as <paramref name="section"/>. The import and the config API write
-    /// over nothing else. A text that's <c>null</c> counts as empty here: a field that's cleared can save one.
+    /// over nothing else. As for a restore (<see cref="Problems"/>), a <c>null</c> where the class has none can't: only <see cref="CheckedSettings"/>
+    /// were ever saved with a <c>null</c> text, and they read it as empty.
     /// </summary>
     public static bool CanBeRead(string section, string json)
     {
@@ -35,7 +36,7 @@ internal static class SettingsCheck
         {
             using var document = JsonDocument.Parse(json);
             return document.RootElement.ValueKind == JsonValueKind.Object && TypesOf(section).All(type =>
-                IsChecked(type) ? !SettingsStore.IsDamaged(json, type) : SettingsStore.Deserialize(json, type) is { } value && MissingValue(value, type.Name, 0, nullTexts: true) is null);
+                IsChecked(type) ? !SettingsStore.IsDamaged(json, type) : SettingsStore.Deserialize(json, type) is { } value && MissingValue(value, type.Name, 0) is null);
         }
         catch (Exception exception) when (exception is JsonException or NotSupportedException or InvalidOperationException)
         {
@@ -116,7 +117,7 @@ internal static class SettingsCheck
 
     // A null where the class says there's always a value (a list, a list entry, a nested settings object): JSON's null
     // gets past the deserializer, and the code reading the section would throw later. Returns the path to it, or null.
-    private static string? MissingValue(object value, string path, int depth, bool nullTexts = false)
+    private static string? MissingValue(object value, string path, int depth)
     {
         if (depth > 8)
         {
@@ -143,7 +144,7 @@ internal static class SettingsCheck
             // break the code that reads it. A property the class leaves null by default isn't one it relies on.
             if (item is null)
             {
-                if (info.ReadState == NullabilityState.NotNull && !(nullTexts && property.PropertyType == typeof(string)) && DefaultOf(value.GetType(), property) is not null)
+                if (info.ReadState == NullabilityState.NotNull && DefaultOf(value.GetType(), property) is not null)
                 {
                     return at;
                 }
@@ -174,7 +175,7 @@ internal static class SettingsCheck
                     }
                 }
             }
-            else if (IsSettingsObject(item.GetType()) && MissingValue(item, at, depth + 1, nullTexts) is { } nested)
+            else if (IsSettingsObject(item.GetType()) && MissingValue(item, at, depth + 1) is { } nested)
             {
                 return nested;
             }
@@ -184,7 +185,7 @@ internal static class SettingsCheck
 
         string? Check(object? element, NullabilityInfo? elementInfo, string elementPath) =>
             element is null ? (elementInfo?.ReadState == NullabilityState.NotNull ? elementPath : null)
-            : IsSettingsObject(element.GetType()) ? MissingValue(element, elementPath, depth + 1, nullTexts)
+            : IsSettingsObject(element.GetType()) ? MissingValue(element, elementPath, depth + 1)
             : null;
     }
 

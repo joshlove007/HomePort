@@ -761,7 +761,9 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   browser's own prompt for a reload or another site). Actions that apply at once (uploads, generating a key, test
   buttons) stay where they are and aren't part of the form. For a `ReadableWhenDamaged` section pass its `Damaged` as
   `Repair`: the bar then says the saved settings can't be read, and saves without a change. Load them, and read them again in the save,
-  with `GetToRepairAsync`, so fields the page doesn't show aren't lost, and add `SettingsRepair.Audit`. To adopt it:
+  with `GetToRepairAsync`, so fields the page doesn't show aren't lost, and add `SettingsRepair.Audit`, which refuses
+  anybody but an Admin. A stored secret stays only if `CredentialBindings.NeedsSecretsAgain` says so: give it the settings as they were
+  read, not a copy, since a copy doesn't say what couldn't be read. To adopt it:
 
   ```razor
   <UnsavedChangesBar Dirty="_saved.IsDirty(_settings)" Busy="_busy" OnSave="SaveAsync" OnDiscard="Discard" />

@@ -46,7 +46,7 @@ internal static class OidcAdminActions
     public const string TooManyPins = "At most 20 pinned signing keys may be saved.";
     public const string ReenterClientSecret =
         "Enter the client secret again, or clear it. You changed where HomePort finds this provider (the discovery URL or tenant), " +
-        "and HomePort only sends a stored secret to the provider it was saved for.";
+        "or that can't be read any more, and HomePort only sends a stored secret to the provider it was saved for.";
 
     /// <summary>The caller's group as it is now, or null when their session is no longer active.</summary>
     internal static async Task<int?> CurrentGroupAsync(HomePortDb db, CurrentUser caller, DateTime now, CancellationToken cancellationToken) =>

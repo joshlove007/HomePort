@@ -483,7 +483,7 @@ internal sealed class ConfigPlan
                     ? ConfigView.ConfigValue(rule, section(binding.Section))
                     : null;
             JsonNode? After(string property) => planned.TryGetValue(property, out var value) ? value : Before(property);
-            if (!CredentialBindings.NeedsSecretsAgain(binding, lost(binding) ? static _ => null : Before, After))
+            if (!CredentialBindings.NeedsSecretsAgain(binding, lost(binding) ? null : Before, After))
             {
                 continue;
             }

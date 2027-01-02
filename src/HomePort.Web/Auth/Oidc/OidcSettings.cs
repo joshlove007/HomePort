@@ -73,6 +73,12 @@ internal sealed class OidcSettings : ReadableWhenDamaged
             (AutoCreateUsers, UpdateGroupsOnLogin) = (false, false);
         }
 
+        // Nor whom a mapping kept out of the default group.
+        if (missing.Contains(nameof(GroupMappings)) || IsLost(nameof(GroupClaim)))
+        {
+            DefaultGroupId = Admin.SettingsRepair.WithoutAdmins(DefaultGroupId);
+        }
+
         // A provider can update the groups by these whatever is chosen here, so it waits until an Admin has looked at them.
         Enabled &= !IsLost(nameof(DefaultGroupId)) && !IsLost(nameof(GroupMappings)) && !IsLost(nameof(GroupClaim)) &&
             !IsLost(nameof(GroupMappingMode)) && !IsLost(nameof(UpdateGroupsOnLogin));
@@ -240,11 +246,21 @@ internal sealed class OidcProviderSettings : ReadableWhenDamaged
             (TwoFactor, TrustProviderTwoFactor) = (TwoFactorEveryone, false);
         }
 
+        // What an Admin trusted was the provider at that address.
+        if (TargetLost)
+        {
+            (TrustProviderTwoFactor, TwoFactorAcr, LinkAdmins, TrustUsernames) = (false, string.Empty, false, false);
+        }
+
         // No pinned keys means any key and no groups means the ones for all providers, and nobody can tell which were there. Nearly
         // all of the rest decides who gets in, as what, or how often that's checked, and empty often allows more there too.
         Enabled &= !missing.Contains(nameof(PinnedKeys)) && !missing.Contains(nameof(GroupMappings)) &&
             Lost!.All(name => name.Equals(nameof(Name), StringComparison.OrdinalIgnoreCase) || name.Equals(nameof(ClientSecretExpires), StringComparison.OrdinalIgnoreCase));
     }
+
+    /// <summary>The address, tenant or client can't be read, so nobody can tell whether another one is the same provider.</summary>
+    [JsonIgnore]
+    public bool TargetLost => Damaged && (Lost is null || IsLost(nameof(DiscoveryUrl)) || IsLost(nameof(TenantId)) || IsLost(nameof(ClientId)));
 
     [JsonIgnore]
     public bool UsesCertificate => ClientAuth == AuthCertificate;

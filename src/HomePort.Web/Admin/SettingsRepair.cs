@@ -1,5 +1,6 @@
 using HomePort.Data;
 using HomePort.Web.Auth;
+using HomePort.Web.Settings;
 
 namespace HomePort.Web.Admin;
 
@@ -13,6 +14,12 @@ internal static class SettingsRepair
     {
         if (before.Damaged)
         {
+            // Every repair comes by here. Whatever the page or route asked, only an Admin decides what to do about what's lost.
+            if (caller.GroupId != GroupLevels.Admin)
+            {
+                throw new DamagedSettingsException($"Only an Admin may repair '{section}'.");
+            }
+
             AdminAudit.Add(db, caller, time, Action, $"Saved '{section}' again, which couldn't be read{Listed(before)}{note}");
         }
     }
@@ -32,6 +39,12 @@ internal static class SettingsRepair
 
         return names.Count == 0 ? null : $"Not readable: {string.Join(", ", names)}.";
     }
+
+    /// <summary>
+    /// The default group for people no mapping matches, while the mappings can't be read: never one with admin rights, since nobody can
+    /// tell any more whom a mapping kept out of it.
+    /// </summary>
+    public static int? WithoutAdmins(int? defaultGroup) => defaultGroup is { } group && GroupLevels.Allows(group, GroupLevels.CoAdmin) ? null : defaultGroup;
 
     /// <summary>
     /// "Set it up again": saves what can still be read of <paramref name="section"/>, with strict settings for the rest. For a
@@ -58,8 +71,10 @@ internal static class SettingsRepair
             return refused;
         }
 
-        Audit(call.Db, call.Caller, call.Time, section, left);
-        await store.SaveWholeAsync(section, left, cancellationToken);
+        // There's no form here to type a key again, so it stays without an address until an Admin enters both.
+        var untied = CredentialBindings.IsUnknown(section, left);
+        Audit(call.Db, call.Caller, call.Time, section, left, untied ? "; its address and credentials have to be entered again" : null);
+        await store.SaveWholeAsync(section, untied ? CredentialBindings.WithoutAddress(section, left) : left, cancellationToken);
         return null;
     }
 }

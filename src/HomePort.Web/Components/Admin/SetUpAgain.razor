@@ -6,7 +6,8 @@
     <p>
         The saved settings for @Name can't be read, so it's off.@(Settings.Lost is { Count: > 0 } ? $" {HomePort.Web.Admin.SettingsRepair.Names(Settings)}" : null)
         Restore a backup from before, or set it up again: that keeps what can still be read and starts with strict choices for the
-        rest. A saved key or password isn't sent to an address that can't be read. You type it again with the new one.
+        rest. A saved key or password isn't sent to an address that can't be read. You type it again
+        with the address, also when only the certificate options can't be read.
     </p>
     @if (Caller.GroupId == GroupLevels.Admin)
     {

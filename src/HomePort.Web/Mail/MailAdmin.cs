@@ -16,10 +16,12 @@ internal static class MailAdmin
     public const string AdminOnly = "Only Admins can change email settings or send a test email.";
     public const string TooManyTests = "That's a lot of test emails. Try again in a few minutes.";
     public const string ReenterPassword =
-        "Enter the mail password again (or clear it) when you change the server, port or security, or trust the uploaded CA.";
+        "Enter the mail password again (or clear it) when you change the server, port or security, or trust the uploaded CA, and when HomePort can't read " +
+        "any more where it was sent.";
     public const string ReenterPasswordFile =
         "The mail password is read from a file. To send it to another server (or trust the uploaded CA), clear the file " +
-        "reference and save, then set it again.";
+        "reference and save, then set it again. That's also needed when HomePort can't read any more where it was sent.";
+    public const string CantBeRead = "HomePort can't read the email settings. An Admin has to check and save them first.";
 
     private const string HighRefusal =
         "Which server and sender address HomePort's email uses, and where its links point, is High risk: changing it needs a token with admin:high, or a person.";
@@ -99,7 +101,7 @@ internal static class MailAdmin
             password = null;
         }
 
-        if (submitted.Host.Length > 0 && MovesCredential(saved, submitted))
+        if (Settings.CredentialBindings.NeedsSecretsAgain(MailSettings.Section, saved, submitted))
         {
             // The stored password, or the file it's read from, would go to another server or with a weaker check.
             if (SecretStore.KeepsStored(password) && await secrets.ExistsAsync(MailSettings.PasswordSecret, cancellationToken))
@@ -128,7 +130,7 @@ internal static class MailAdmin
             changed.Add(password.Length == 0 ? "password removed" : "password changed");
         }
 
-        var where = MovesCredential(saved, submitted) ? $"; server {Server(saved)} to {Server(submitted)}" : string.Empty;
+        var where = ChangesServer(saved, submitted) ? $"; server {Server(saved)} to {Server(submitted)}" : string.Empty;
         if (saved.PasswordFile != submitted.PasswordFile)
         {
             where += Settings.CredentialBindings.FileAuditWords("password", submitted.PasswordFile);
@@ -145,18 +147,12 @@ internal static class MailAdmin
     // Password reset links and security alerts go through this server, and a server may drop mail from a sender it doesn't
     // know. Only the sender's name doesn't matter.
     private static bool Moves(MailSettings before, MailSettings after) =>
-        MovesCredential(before, after) || before.UseCustomCertificate != after.UseCustomCertificate || before.Username != after.Username ||
+        ChangesServer(before, after) || before.UseCustomCertificate != after.UseCustomCertificate || before.Username != after.Username ||
         before.PasswordFile != after.PasswordFile || before.PortalUrl.Trim() != after.PortalUrl ||
         !string.Equals(before.FromAddress.Trim(), after.FromAddress, StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>
-    /// The credential-binding rule (<see cref="Settings.CredentialBindings"/>) for the mail server: the stored password
-    /// only goes to the server, port and kind of connection it was saved for, with at least as strict a certificate
-    /// check. Anything else needs it sent again, so changing settings can't make HomePort hand it to another server.
-    /// </summary>
-    internal static bool MovesCredential(MailSettings before, MailSettings after) =>
-        !string.Equals(before.Host.Trim(), after.Host.Trim(), StringComparison.OrdinalIgnoreCase) ||
-        before.Port != after.Port ||
+    private static bool ChangesServer(MailSettings before, MailSettings after) =>
+        !string.Equals(before.Host.Trim(), after.Host.Trim(), StringComparison.OrdinalIgnoreCase) || before.Port != after.Port ||
         !string.Equals(before.Security, after.Security, StringComparison.Ordinal) ||
         Homepage.CertificateCheck.Weakens((false, before.UseCustomCertificate), (false, after.UseCustomCertificate));
 
@@ -214,6 +210,10 @@ internal static class MailAdmin
             AdminAudit.Add(db, sender, time, "mail.test.failed", $"Test email to {MailAddresses.Mask(to)}: {exception.Message}");
             await db.SaveChangesAsync(cancellationToken);
             return (false, exception.Message);
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return (false, CantBeRead);
         }
     }
 }
