@@ -162,11 +162,11 @@ internal static class ShipSignIn
     }
 
     /// <summary>The settings as <see cref="SaveAsync"/> leaves them, as far as they decide who gets which group (<see cref="OidcAdminRights"/>).</summary>
-    public static OidcConfig After(OidcConfig config, ShipSetupRequest request)
+    public static OidcConfig After(OidcConfig config, ShipSetupRequest request, OidcProviderSettings? loaded = null)
     {
         var (global, stored) = (FormSnapshot.Copy(config.Global), config.GetProvider(OidcPresets.Ship));
         global.Enabled = true;
-        return (config with { Global = global }).With(OidcPresets.Ship, OidcAdminRights.AsSaved(Ship, stored, Submitted(stored, request)));
+        return (config with { Global = global }).With(OidcPresets.Ship, OidcAdminRights.AsSaved(Ship, stored, Submitted(stored, request), loaded));
     }
 
     private static OidcPreset Ship => OidcPresets.Find(OidcPresets.Ship)!;
@@ -213,7 +213,7 @@ internal static class ShipSignIn
     /// must answer first. Settings this page doesn't ask about are kept.
     /// </summary>
     public static async Task<string?> SaveAsync(IServiceScopeFactory scopes, CurrentUser caller, ShipSetupRequest request, CancellationToken cancellationToken, Confirmation? confirmation = null,
-        Action<IReadOnlyList<string>>? forgotten = null, OidcProviderSettings? loaded = null, IReadOnlyList<LetGoMapping>? agreed = null)
+        Action<IReadOnlyList<string>>? forgotten = null, OidcProviderSettings? loaded = null, RightsQuestion? agreed = null)
     {
         if (!await OidcAdminActions.IsAdminAsync(scopes, caller, cancellationToken))
         {

@@ -118,7 +118,7 @@
             var done = false;
             _error = (await ConfirmBox.RunAsync(Dialogs, async () =>
                 {
-                    var error = await HeldMappings.LetGoAsync(Scopes, caller, held, question, new Confirmation(null), CancellationToken.None);
+                    var error = await HeldMappings.LetGoAsync(Scopes, caller, held.ProviderId, question, new Confirmation(null), CancellationToken.None);
                     done = error is null;
                     return error;
                 }, "This lets group mappings count."))?.Message;

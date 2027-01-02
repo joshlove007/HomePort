@@ -144,12 +144,11 @@ internal static class HeldMappings
 
     /// <summary>
     /// Lets go of what <paramref name="question"/> named, after its yes: for when the address was changed without the provider's
-    /// page, where there's nothing to save. Nothing changes when one of them or the provider isn't as in <paramref name="seen"/> any more.
+    /// page, where there's nothing to save. Nothing changes when that would do anything else by now (<see cref="OidcAdminRights.StillMeans"/>).
     /// </summary>
     public static async Task<AdminError?> LetGoAsync(
-        IServiceScopeFactory scopes, CurrentUser caller, HeldMapping seen, RightsQuestion question, Confirmation confirmation, CancellationToken cancellationToken)
+        IServiceScopeFactory scopes, CurrentUser caller, string providerId, RightsQuestion question, Confirmation confirmation, CancellationToken cancellationToken)
     {
-        var providerId = seen.ProviderId;
         var files = await SignInMethods.PrepareAsync(scopes, cancellationToken);
         await using var scope = scopes.CreateAsyncScope();
         var services = scope.ServiceProvider;
@@ -164,9 +163,10 @@ internal static class HeldMappings
             }
 
             var config = await OidcConfig.LoadAsync(store, cancellationToken);
-            var held = await HeldAsync(db, config, providerId, cancellationToken);
+            var stored = config.GetProvider(providerId);
             var named = question.LetGo.Where(m => m.ProviderId == providerId).ToList();
-            if (named.Count == 0 || !named.All(m => held.Any(h => h.Elsewhere && m.Is(h.ProviderId, h.Group) && h.Level == m.Level && (h.At, h.Mappings) == (seen.At, seen.Mappings))))
+            if (named.Count == 0 || !OidcAdminRights.StillMeans(question, config, config.With(providerId, OidcAdminRights.AsSaved(OidcPresets.Find(providerId)!, stored, stored)),
+                    await db.Groups.AsNoTracking().ToListAsync(cancellationToken)))
             {
                 return new AdminError(StatusCodes.Status409Conflict, OidcAdminActions.HeldChanged);
             }
@@ -176,7 +176,7 @@ internal static class HeldMappings
                 return unconfirmed;
             }
 
-            var provider = FormSnapshot.Copy(config.GetProvider(providerId));
+            var provider = FormSnapshot.Copy(stored);
             provider.HeldGroups = [.. (provider.HeldGroups ?? []).Where(g => !named.Exists(m => m.Is(providerId, g)))];
             provider.HeldFor = provider.HeldGroups.Count == 0 ? null : provider.HeldFor;
             await store.SaveAsync(OidcProviderSettings.SectionFor(providerId), provider, cancellationToken);

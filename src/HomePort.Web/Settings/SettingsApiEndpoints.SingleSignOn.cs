@@ -416,7 +416,7 @@ internal static partial class SettingsApiEndpoints
         // The save itself switches off what was trusted at another address, and records it.
         var kept = OidcAdminRights.AsSaved(preset, stored, saved);
         return await SaveSsoAsync(call, now => now.With(preset.Id, kept), body, files,
-            asked => OidcAdminActions.SaveProviderAsync(call, preset.Id, saved, body.ClientSecret ?? SecretStore.Masked, null, cancellationToken, agreed: asked?.LetGo), cancellationToken);
+            asked => OidcAdminActions.SaveProviderAsync(call, preset.Id, saved, body.ClientSecret ?? SecretStore.Masked, null, cancellationToken, agreed: asked), cancellationToken);
     }
 
     /// <summary>What both single sign-on areas check around their save: what it does to who gets in, and what else needs it.</summary>
