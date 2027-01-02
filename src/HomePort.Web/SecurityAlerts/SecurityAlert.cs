@@ -49,7 +49,7 @@ internal sealed record SecurityAlert(
 
     /// <summary>
     /// Raised whatever its event's switch says, like the warning that alerts were switched off, and queued in places of its
-    /// own (<see cref="SecurityAlertSender.AlwaysCapacity"/>).
+    /// own (<see cref="SecurityAlertSender.OwnCapacity"/>).
     /// </summary>
     public bool Always { get; init; }
 
