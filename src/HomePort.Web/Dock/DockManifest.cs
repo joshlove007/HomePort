@@ -106,6 +106,12 @@ public sealed class DockManifest
     /// <summary>The app's pages for people and groups; an entry that breaks the rules is left out (protocol 1.4 §11.5).</summary>
     public DockManage Manage { get; init; } = new();
 
+    /// <summary>
+    /// The app is a SHIP that can be connected in one go (the suite's C29 §2): <c>"ownwatersConnectVersions"</c> is an array with the
+    /// number 1. Any other value is as if it wasn't there. It only decides whether that is offered.
+    /// </summary>
+    public bool Connects { get; init; }
+
     public string EmbedUrl => Origin + EmbedPath;
 
     /// <summary>Parses and checks <paramref name="json"/> for the app on <paramref name="origin"/>; null with the problems when it fails.</summary>
@@ -266,6 +272,8 @@ public sealed class DockManifest
                 BadgesPath = badges,
                 Agent = agent is { Mcp: null, OpenApi: null } ? null : agent,
                 Manage = Manage(root),
+                Connects = root.TryGetProperty("ownwatersConnectVersions", out var connects) && connects.ValueKind == JsonValueKind.Array &&
+                           connects.EnumerateArray().Any(v => v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var version) && version == 1),
             };
         }
 

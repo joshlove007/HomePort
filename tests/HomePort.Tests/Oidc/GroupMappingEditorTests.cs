@@ -168,6 +168,76 @@ public sealed class GroupMappingEditorTests
     }
 
     [Fact]
+    public async Task A_mapping_that_waits_says_so_in_the_preview_and_when_tried()
+    {
+        using var test = new OidcTestApp();
+        await test.ConfigureAsync(global: g => g.GroupMappings = new() { ["Crew"] = GroupLevels.Admin }, provider: p => p.HeldGroups = ["Crew"]);
+        using var client = await test.SignedInClientAsync(await test.AddUserAsync("held-preview", GroupLevels.Admin));
+
+        var own = await client.GetStringAsync(new Uri("/admin/oidc/keycloak", UriKind.Relative), Ct);
+        Assert.Contains("&quot;Crew&quot; waits for an Admin: it gives nobody its level yet", own, StringComparison.Ordinal);
+        Assert.DoesNotContain("of &quot;Crew&quot; join", own, StringComparison.Ordinal);
+        Assert.Contains("&quot;Crew&quot; waits for an Admin for people signing in with", await client.GetStringAsync(new Uri("/admin/oidc", UriKind.Relative), Ct), StringComparison.Ordinal);
+
+        // Another way to write it, for an ordinary group: saved without a question, and the page says why it gives nobody that group.
+        await test.ConfigureAsync(global: g => g.GroupMappings = new() { ["/Crew"] = GroupLevels.User }, provider: p => p.HeldGroups = ["Crew", "/Crew"]);
+        Assert.Contains("&quot;/Crew&quot; waits for an Admin together with &quot;Crew&quot;, the same name written another way: it gives nobody its level yet",
+            await client.GetStringAsync(new Uri("/admin/oidc/keycloak", UriKind.Relative), Ct), StringComparison.Ordinal);
+
+#pragma warning disable BL0005 // Not rendered: only what it says is looked at.
+        var editor = new GroupMappingEditor
+        {
+            Rows = [new() { Source = "Crew", GroupId = GroupLevels.Admin }, new() { Source = "Family", GroupId = GroupLevels.PowerUser }],
+            Groups = [new() { Id = GroupLevels.Admin, Name = "Admin" }, new() { Id = GroupLevels.PowerUser, Name = "Power User" }, new() { Id = GroupLevels.User, Name = "User", IsDefault = true }],
+            Held = ["crew"],
+            UpdateGroups = true,
+            Sample = "Crew, Family",
+        };
+        Assert.Equal("\"Crew\" waits for an Admin and gives nothing yet. A new account would join Power User. An account they already have loses nothing.", editor.SampleResult);
+        editor.HeldBy = [new("SHIP", ["crew"])];
+        Assert.EndsWith("Anywhere else: They'd join Admin, also if they already have an account.", editor.SampleResult, StringComparison.Ordinal);
+        editor.HeldBy = null;
+        editor.Rows.Add(new() { Source = "Owners", GroupId = GroupLevels.User });
+        editor.Sample = "Crew@example.test/Owners";
+        Assert.StartsWith("\"Crew\" waits for an Admin and gives nothing yet.", editor.SampleResult, StringComparison.Ordinal);
+        editor.Rows.RemoveAt(2);
+        editor.HeldBy = [new("SHIP", ["crew"])];
+#pragma warning restore BL0005
+        editor.Sample = "Family";
+        Assert.Equal("They'd join Power User, also if they already have an account.", editor.SampleResult);
+    }
+
+    [Fact]
+    public void Each_provider_goes_by_what_waits_there()
+    {
+#pragma warning disable BL0005 // Not rendered: only what it says is looked at.
+        var editor = new GroupMappingEditor
+        {
+            Rows = [new() { Source = "Crew", GroupId = GroupLevels.Admin }, new() { Source = "Owners", GroupId = GroupLevels.Admin }],
+            Groups = [new() { Id = GroupLevels.Admin, Name = "Admin" }, new() { Id = GroupLevels.User, Name = "User", IsDefault = true }],
+            HeldBy = [new("SHIP", ["Crew"]), new("Microsoft", ["Owners"])],
+            UpdateGroups = true,
+            Sample = "Crew, Owners",
+        };
+        // The other one of the two counts at each, so either way in gives Admin.
+        Assert.Equal("With SHIP: \"Crew\" waits for an Admin and gives nothing yet. A new account would join Admin. An account they already have loses nothing. " +
+            "With Microsoft: \"Owners\" waits for an Admin and gives nothing yet. A new account would join Admin. An account they already have loses nothing. " +
+            "Anywhere else: They'd join Admin, also if they already have an account.", editor.SampleResult);
+
+        editor.Sample = "Crew";
+        Assert.StartsWith("With SHIP: \"Crew\" waits for an Admin and gives nothing yet. For a new account no other mapping matches:", editor.SampleResult, StringComparison.Ordinal);
+        Assert.DoesNotContain("Microsoft", editor.SampleResult, StringComparison.Ordinal);
+        Assert.EndsWith("Anywhere else: They'd join Admin, also if they already have an account.", editor.SampleResult, StringComparison.Ordinal);
+
+        editor.HeldBy = [new("SHIP", ["Crew"]), new("Microsoft", ["crew"])];
+        Assert.StartsWith("With SHIP or Microsoft: \"Crew\" waits", editor.SampleResult, StringComparison.Ordinal);
+
+        editor.HeldBy = [];
+#pragma warning restore BL0005
+        Assert.Equal("They'd join Admin, also if they already have an account.", editor.SampleResult);
+    }
+
+    [Fact]
     public void Blank_keys_are_kept_in_storage_but_never_listed()
     {
         var rows = GroupMappingRows.From(Legacy);
@@ -272,7 +342,8 @@ public sealed class GroupMappingEditorTests
 
         var global = await GlobalAsync(test);
         global.GroupMappings = mappings;
-        Assert.Null(await OidcAdminActions.SaveGlobalAsync(test.Scopes, caller, global, new Confirmation(null), Ct));
+        Assert.Equal(OidcAdminActions.HeldChanged, await OidcAdminActions.SaveGlobalAsync(test.Scopes, caller, global, new Confirmation(null), Ct));
+        Assert.Null(await Asked.SaveGlobalAsync(test.Scopes, caller, global, new Confirmation(null), Ct));
 
         using var client = await Confirmed.ClientAsync(test.App, admin);
         Assert.Equal("""{"Family":4,"HomePort Admins":0}""", (await GetAsync(client, "/api/v2/config/oidcGroupMappings")).Data.GetString());

@@ -69,7 +69,7 @@ internal static class ConfirmedChanges
                 new("Loosening how passwords are checked, the directory, how long sessions last, where the sign-in page's links lead, and a new Organizr API key",
                     "PAGE /admin/signin", "PUT /api/v2/config", "PATCH /api/admin/v1/settings/sign-in", "PATCH /api/admin/v1/settings/directory"),
                 new("Directory groups that make people Admins or Co-Admins, or let more people sign in", "PAGE /admin/signin/directory-groups", "PATCH /api/admin/v1/settings/directory-groups"),
-                new("Single sign-on: its providers, who it lets in, and following SHIP", "PAGE /admin/oidc", "PAGE /admin/oidc/{Provider}", "PAGE /admin/oidc/ship/setup", "PAGE /admin/oidc/ship/people",
+                new("Single sign-on: its providers, who it lets in, and following SHIP", "PAGE /admin/oidc", "PAGE /admin/oidc/{Provider}", "PAGE /admin/oidc/ship/setup", "PAGE /admin/oidc/ship/people", "PAGE /admin/connect/ship",
                     "PATCH /api/admin/v1/settings/single-sign-on", "PATCH /api/admin/v1/settings/single-sign-on/{provider}"),
                 new("Recovery and sign-up that let more people do something", "PAGE /admin/recovery", "PATCH /api/admin/v1/settings/recovery"),
             ]),
@@ -107,7 +107,7 @@ internal static class ConfirmedChanges
         new(ConfirmGroup.Apps, "Tabs and apps", ConfirmChoice.Follow,
             [
                 new("A tab that leads to a new site, connecting an app, and other sites the portal may show in a frame",
-                    "PAGE /admin/tabs", "PAGE /admin/tabs/import", "POST /api/admin/v1/tabs", "PATCH /api/admin/v1/tabs/{id:int}", "PUT /api/admin/v1/tabs/by-name/{name}",
+                    "PAGE /admin/tabs", "PAGE /admin/tabs/import", "PAGE /admin/connect/ship", "POST /api/admin/v1/tabs", "PATCH /api/admin/v1/tabs/{id:int}", "PUT /api/admin/v1/tabs/by-name/{name}",
                     "POST /api/v2/tabs", "PUT /api/v2/tabs/{id:int}", "PAGE /admin/portal", "PATCH /api/admin/v1/settings/portal"),
                 new("App sign-on for Jellyfin and Seerr", "PAGE /admin/sso/apps", "PAGE /admin/sso/jellyfin", "PAGE /admin/sso/seerr"),
                 new("Where HomePort reads SHIP's metrics, and with which token", "PAGE /admin/homepage/ship"),

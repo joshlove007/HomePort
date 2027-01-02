@@ -14,6 +14,7 @@
 
 <BrowserZone>
 <AdminPageShell Title="Single sign-on" Description="Let people sign in with an identity provider such as Microsoft Entra ID or Synology, and choose which HomePort group they get.">
+    <HeldMappingsPanel />
 <OidcExpiryAlerts />
 
 @if (_settings is null)
@@ -113,7 +114,7 @@ else
                 Give people a HomePort group from the groups their identity provider says they're in. A provider can have mappings of its own instead.
             </MudText>
             <GroupMappingEditor Rows="_mappingRows" RowsChanged="StateHasChanged" Groups="_groups" Mode="@_settings.GroupMappingMode" ReadOnly="@(!_isAdmin)"
-                                DefaultGroupId="_settings.DefaultGroupId" UpdateGroups="_settings.UpdateGroupsOnLogin"
+                                DefaultGroupId="_settings.DefaultGroupId" UpdateGroups="_settings.UpdateGroupsOnLogin" HeldBy="_heldBy"
                                 EmptyText="No mappings yet: everyone gets the group above." />
             <MudSelect T="string" @bind-Value="_settings.GroupMappingMode" Label="When several groups match" Class="mt-4" Disabled="@(!_isAdmin)" Variant="Variant.Outlined" Margin="Margin.Dense">
                 <MudSelectItem Value="@OidcSettings.ModeFirst">Use the first match</MudSelectItem>
@@ -180,6 +181,7 @@ else
     private OidcPreset? _ship;
     private string _layout = SigninSettings.LayoutSsoFirst;
     private bool _busy;
+    private IReadOnlyList<HeldAtProvider> _heldBy = [];
     private readonly FormSnapshot _saved = new();
 
     // What the unsaved-changes bar compares; Discard reads the saved settings again.
@@ -277,6 +279,10 @@ else
         _settings = await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetToRepairAsync<OidcSettings>(OidcSettings.Section);
         _loadedOff = !_settings.Enabled;
         _stored = await ReadStoredAsync();
+        // Providers with mappings of their own don't use these.
+        _heldBy = [.. OidcPresets.All.Select(p => (Preset: p, Provider: _config.GetProvider(p.Id)))
+            .Where(p => p.Provider is { HeldGroups.Count: > 0, GroupMappings: not { Count: > 0 } })
+            .Select(p => new HeldAtProvider(p.Preset.NameFor(p.Provider), p.Provider.HeldGroups))];
         _mappingRows = GroupMappingRows.From(_settings.GroupMappings);
         _expiry = OidcExpiry.All(_config, Certificates.Current, Time.GetUtcNow().UtcDateTime);
         _tried = await OidcTried.ReadAsync(db, CancellationToken.None);
@@ -339,13 +345,15 @@ else
         _busy = true;
         try
         {
-            if (_isAdmin && await OidcAdminRights.QuestionAsync(Scopes, now => now with { Global = _settings! }, CancellationToken.None) is { } question &&
-                !await UserConfirmDialog.AskAsync(Dialogs, new("Give admin rights?", question, "Confirm")))
+            var question = _isAdmin
+                ? await OidcAdminRights.QuestionAsync(Scopes, now => OidcAdminRights.WithShared(now, OidcAdminActions.SharedAsSaved(now.Global, _settings!, _stored)), CancellationToken.None)
+                : null;
+            if (question is not null && !await UserConfirmDialog.AskAsync(Dialogs, new("Give admin rights?", question.Text, "Confirm")))
             {
                 return;
             }
 
-            if (await ConfirmBox.RunAsync(Dialogs, confirmation => OidcAdminActions.SaveGlobalAsync(Scopes, _caller, _settings!, _stored, confirmation, CancellationToken.None)) is { } refused)
+            if (await ConfirmBox.RunAsync(Dialogs, confirmation => OidcAdminActions.SaveGlobalAsync(Scopes, _caller, _settings!, _stored, confirmation, CancellationToken.None, question)) is { } refused)
             {
                 // Keep what was typed: a wrong code or a change made elsewhere shouldn't cost the edits. Compare with the
                 // settings as they're stored now, so the confirmation shows when the server will ask for it.

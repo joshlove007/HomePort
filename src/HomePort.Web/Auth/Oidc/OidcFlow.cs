@@ -539,7 +539,7 @@ internal static partial class OidcFlow
     }
 
     /// <summary>What the callback learned from the provider: tokens, claims, who it is and the group mapping says.</summary>
-    internal sealed record Redeemed(OidcDiscovery Discovery, OidcTokens Tokens, JsonElement IdClaims, JsonElement Claims, OidcIdentity Identity, int? MappedGroup)
+    internal sealed record Redeemed(OidcDiscovery Discovery, OidcTokens Tokens, JsonElement IdClaims, JsonElement Claims, OidcIdentity Identity, MappedLevel MappedGroup)
     {
         // The generated ToString would print the tokens' claims.
         public override string ToString() => "Redeemed { *** }";
@@ -583,6 +583,12 @@ internal static partial class OidcFlow
         var config = snapshot.Config;
         var cancellationToken = http.RequestAborted;
         Task<OidcSender> WhoAsync() => OidcRefusals.WhoAsync(http, config, preset, provider);
+        if (snapshot.ConnectedUnreadable)
+        {
+            // SHIP would only see a request without a secret, and its answer would blame the wrong side.
+            throw OidcErrors.UnreadableSecret((await WhoAsync()).Name);
+        }
+
         var client = Client(http);
         OidcDiscovery discovery;
         try
@@ -612,7 +618,19 @@ internal static partial class OidcFlow
 
         // Once more before anything secret leaves: an address HomePort no longer uses doesn't get its old secret or the code either.
         await checkConnection();
-        var tokens = await client.ExchangeCodeAsync(discovery.TokenEndpoint!, form, preset.IsEntra && provider.UsesCertificate, WhoAsync, cancellationToken);
+        var connected = http.RequestServices.GetRequiredService<Connect.ConnectedSecrets>();
+        OidcTokens tokens;
+        try
+        {
+            tokens = await client.ExchangeCodeAsync(discovery.TokenEndpoint!, form, preset.IsEntra && provider.UsesCertificate, WhoAsync, cancellationToken);
+        }
+        catch (OidcSignInException exception) when (exception.ClientRefused)
+        {
+            await connected.RefusedAsync(preset.Id, snapshot.Connected);
+            throw;
+        }
+
+        await connected.WorkedAsync(preset.Id, snapshot.Connected);
         var idClaims = await IdTokenValidator.ValidateAsync(client, discovery, clientId, tokens.IdToken, pending.Nonce, provider.PinnedKeys, cancellationToken);
         await KnownIssuers.RememberAsync(http.RequestServices, http.RequestServices.GetRequiredService<HomePortDb>(), preset, provider, discovery.Issuer, cancellationToken);
         var claims = idClaims;
@@ -641,7 +659,7 @@ internal static partial class OidcFlow
         }
 
         var settings = config.Global;
-        var mapped = GroupMapper.Map(groups, provider.GroupMappings is { Count: > 0 } own ? own : settings.GroupMappings ?? [], settings.GroupMappingMode);
+        var mapped = MappedLevel.Of(groups, provider.MappingTable(settings), provider.Holds, settings.GroupMappingMode);
         return new Redeemed(discovery, tokens, idClaims, claims, identity, mapped);
     }
 

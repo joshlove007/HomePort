@@ -699,6 +699,13 @@ a.hp-list-title {
   font-weight: 600;
 }
 
+/* Connect SHIP: the address the admin is about to trust, large. */
+.hp-connect-address {
+  font-size: 1.5rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
 .hp-dock-origin {
   font-family: var(--hp-font-mono);
   font-size: 1rem;

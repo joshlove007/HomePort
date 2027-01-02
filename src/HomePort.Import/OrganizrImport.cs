@@ -12,12 +12,12 @@ namespace HomePort.Import;
 /// id, so it can be repeated right before the switch. Everything happens in one transaction: a dry run rolls it back,
 /// so its report shows exactly what an apply would do, conflicts included. <paramref name="keepCredentialAddresses"/>
 /// keeps a credential HomePort keeps (skipped secrets, or one read from a file) from following an address the import changes, and <paramref name="forgetProviderTrust"/>
-/// what an Admin trusted a sign-in provider with.
+/// what an Admin trusted a sign-in provider with. <paramref name="holdBackMappings"/> lets no group mapping count that has to wait for an Admin.
 /// <paramref name="serverAddresses"/> and <paramref name="secretAddresses"/> say which addresses HomePort's server calls,
 /// for the report's loopback warnings. Saved settings that <paramref name="canRead"/> turns down stay as they are.
 /// </summary>
 public sealed partial class OrganizrImport(
-    HomePortDb db, SecretStore secrets, TimeProvider time, KeepCredentialAddresses keepCredentialAddresses, ForgetProviderTrust forgetProviderTrust, ServerAddresses serverAddresses, SecretAddresses secretAddresses, CanReadSettings canRead)
+    HomePortDb db, SecretStore secrets, TimeProvider time, KeepCredentialAddresses keepCredentialAddresses, ForgetProviderTrust forgetProviderTrust, HoldBackMappings holdBackMappings, ServerAddresses serverAddresses, SecretAddresses secretAddresses, CanReadSettings canRead)
 {
     /// <summary>Folder under the data path for the database snapshot and uploads; everything in it is temporary.</summary>
     public const string WorkFolderName = "import";

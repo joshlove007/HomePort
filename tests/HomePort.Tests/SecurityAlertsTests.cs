@@ -375,6 +375,39 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
     }
 
     [Fact]
+    public async Task A_swapped_or_reused_ship_approval_alerts_whatever_the_switches_say()
+    {
+        await UseSettingsAsync(s => s.ProtectionOff = false);
+        var admin = await Factory.AddUserAsync("alerts-connect-admin", GroupLevels.Admin);
+        await ScanAsync();
+
+        await AuditAsync(HomePort.Web.Connect.ShipConnect.OtherShipAction, "Asked https://ship.example.test, and the answer names \"https://evil.example.test\"", admin);
+        await AuditAsync(HomePort.Web.Connect.ShipConnect.OtherIssuerAction, "https://ship.example.test: its sign-in details named it first, and then another address or none", admin);
+        await AuditAsync(HomePort.Web.Connect.ShipConnect.ReusedAction, "https://ship.example.test: already_used", admin);
+
+        var raised = await ScanAsync();
+        Assert.Equal(["Another SHIP answered", "Another SHIP answered", "SHIP's approval was used twice"], raised.Select(a => a.Title));
+        // What the other side wrote stays in the audit log.
+        Assert.All(raised, a => Assert.DoesNotContain("evil", a.Text, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_secret_from_connecting_that_ship_refuses_alerts_whatever_the_switches_say()
+    {
+        await UseSettingsAsync(s => s.AlertsFromShip = false);
+        await ScanAsync();
+
+        await AuditAsync(HomePort.Web.Connect.ConnectedSecrets.RefusedAction, "https://ship.example.test: invalid_client", null);
+
+        var alert = Assert.Single(await ScanAsync(), a => a.Title == "SHIP no longer accepts HomePort");
+        Assert.Equal((SecurityEvent.ShipAlert, true, true), (alert.Event, alert.Always, alert.Privileged));
+        Assert.Contains("connect SHIP again", alert.Text, StringComparison.Ordinal);
+        // Not every install has one.
+        Assert.DoesNotContain("Local account", alert.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("example.test", alert.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_sign_in_linked_to_an_admin_alerts_and_to_someone_else_doesnt()
     {
         await UseSettingsAsync();

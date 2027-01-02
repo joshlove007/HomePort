@@ -229,6 +229,45 @@ public sealed class DamagedSettingsTests : IDisposable
         });
     }
 
+    /// <summary>Whichever way sign-in's settings are read, what waits for an Admin comes out the same, also from what stands in for damaged ones.</summary>
+    [Theory]
+    [InlineData("""{"enabled":true}""", false, "")]
+    [InlineData("""{"enabled":true,"heldGroups":[]}""", false, "")]
+    [InlineData("""{"enabled":true,"heldGroups":["Crew"],"heldFor":"https://ship.example.test","connectedShip":"https://ship.example.test"}""", false, "Crew")]
+    [InlineData("""{"enabled":true,"heldGroups":["Crew"],"heldFor":null}""", false, "Crew")]
+    [InlineData("""{"enabled":true,"heldGroups":null}""", true, "")]
+    [InlineData("""{"enabled":true,"heldGroups":[null]}""", true, "")]
+    [InlineData("""{"enabled":true,"heldGroups":"Crew"}""", true, "")]
+    [InlineData("""{"enabled":true,"heldGroups":["Crew"],"scopes":5,"heldFor":"https://ship.example.test","connectedShip":"https://ship.example.test"}""", true, "Crew")]
+    [InlineData("""{"enabled":true,"heldGroups":["Crew"],"heldFor":5}""", true, "Crew")]
+    [InlineData("""{"enabled":true,"heldGroups":["Crew"],"connectedShip":5}""", true, "Crew")]
+    [InlineData("""{"enabled":true,"heldGroups":["Crew"],"clientId":null}""", true, "Crew")]
+    [InlineData("{", true, "")]
+    [InlineData("null", true, "")]
+    [InlineData("{}", true, "")]
+    public async Task What_waits_is_the_same_read_alone_or_together(string json, bool damaged, string held)
+    {
+        foreach (var shared in new[] { """{"enabled":true,"groupMappings":{"Crew":0}}""", """{"enabled":true,"groupMappings":5}""", "{" })
+        {
+            await StoreAsync(OidcSettings.Section, shared);
+            await StoreAsync(OidcProviderSettings.SectionFor("ship"), json);
+            await _fixture.WithScopeAsync(async services =>
+            {
+                var store = services.GetRequiredService<SettingsStore>();
+                var together = await OidcConfig.LoadAsync(store, Ct);
+                var (global, alone) = (await store.GetAsync<OidcSettings>(OidcSettings.Section, Ct), await store.GetAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor("ship"), Ct));
+                Assert.Equal((Text(global), global.Damaged, Names(global.Lost)), (Text(together.Global), together.Global.Damaged, Names(together.Global.Lost)));
+                var ship = together.GetProvider("ship");
+                Assert.Equal((Text(alone), alone.Damaged, Names(alone.Lost)), (Text(ship), ship.Damaged, Names(ship.Lost)));
+                Assert.Equal((damaged, held), (ship.Damaged, string.Join(',', ship.HeldGroups)));
+                return true;
+            });
+        }
+
+        static string Text<T>(T settings) => JsonSerializer.Serialize(settings);
+        static string? Names(IReadOnlyCollection<string>? lost) => lost is null ? null : string.Join(',', lost.Order(StringComparer.Ordinal));
+    }
+
     private async Task StoreAsync(string section, string json) => await _fixture.Factory.UpdateAsync(async db =>
     {
         await db.Settings.Where(s => s.Name == section).ExecuteDeleteAsync(Ct);

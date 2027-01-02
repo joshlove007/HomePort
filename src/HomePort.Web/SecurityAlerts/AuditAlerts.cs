@@ -327,6 +327,36 @@ internal static partial class AuditAlerts
                     entry.Time, "protection-off:oidc-admin-groups:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username)
                 { Always = true });
                 break;
+            case Connect.ShipConnect.OtherShipAction:
+                scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "Another SHIP answered",
+                    $"{By(entry)} was connecting SHIP, and the answer came from another SHIP than the one HomePort asked. HomePort sent it nothing and saved nothing. " +
+                    "Somebody may have tried to trick them: the audit log names both addresses.",
+                    entry.Time, "protection-off:connect-other-ship:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username)
+                { Always = true });
+                break;
+            case Connect.ShipConnect.OtherIssuerAction:
+                scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "Another SHIP answered",
+                    $"{By(entry)} was connecting SHIP. SHIP's sign-in details named the SHIP that HomePort asked at first, and then another address or none. HomePort threw the secret away and didn't set up sign-in. " +
+                    "Somebody may have changed SHIP or its address: check both apps' audit logs, and the SHIP tab under Admin > Tabs.",
+                    entry.Time, "protection-off:connect-other-issuer:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username)
+                { Always = true });
+                break;
+            case Connect.ShipConnect.ReusedAction:
+                scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "SHIP's approval was used twice",
+                    $"{By(entry)} was connecting SHIP, and SHIP says the one-time approval was used before. Somebody else may have had it, so SHIP ended the secret it gave. " +
+                    "Connect SHIP again, and check the audit log in both apps.",
+                    entry.Time, "protection-off:connect-reused:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username)
+                { Always = true });
+                break;
+            // No person in it: SHIP said so, at a sign-in or while HomePort read its people.
+            case Connect.ConnectedSecrets.RefusedAction:
+                scan.Raise(new SecurityAlert(SecurityEvent.ShipAlert, "SHIP no longer accepts HomePort",
+                    "SHIP refuses the secret HomePort got when you connected the two. Until that's fixed nobody can sign in with SHIP, and HomePort can't read SHIP's people. " +
+                    "Nobody's account or level changed, and other ways to sign in aren't affected. " +
+                    "Somebody may have changed or removed HomePort in SHIP: check SHIP's audit log, then connect SHIP again from its page under Admin > Single sign-on.",
+                    entry.Time, "ship-alert:connect-secret-refused:" + entry.Id.ToString(CultureInfo.InvariantCulture))
+                { Always = true, Privileged = true });
+                break;
             case "config.update" when ConfigKeys(entry.Detail).Contains(ConfigUpdate.ApiKeyKey, StringComparer.OrdinalIgnoreCase):
                 ApiKey(scan, entry);
                 break;

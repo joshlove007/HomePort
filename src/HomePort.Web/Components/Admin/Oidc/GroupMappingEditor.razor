@@ -55,8 +55,14 @@
                 <li>@InheritedText</li>
             }
             @{ var (destinations, ignored) = Preview; }
-            @foreach (var (groupId, sources) in destinations)
+            @foreach (var (groupId, all) in destinations)
             {
+                var sources = HeldBy is null ? [.. all.Where(source => !IsHeld(Held, source))] : all;
+                if (sources.Count == 0)
+                {
+                    continue;
+                }
+
                 var gives = GroupMappingRows.GroupSignInGives(groupId, DefaultGroupId, Groups);
                 <li>
                     @(UpdateGroups ? "Members of" : "New accounts for members of") @Join(sources) join <strong>@GroupName(gives)</strong>@(gives == groupId ? null : ", since the group they're mapped to no longer exists")
@@ -72,13 +78,17 @@
             {
                 <li>"@source" is ignored: already mapped above (names are compared without case or surrounding spaces)</li>
             }
+            @foreach (var (source, with, at) in Waiting())
+            {
+                <li>"@source" waits for an Admin@(with)@(at): it gives nobody its level yet</li>
+            }
             <li>Everyone else: @Fallback</li>
         </ul>
         @if (ShowTry)
         {
-            <MudTextField T="string" @bind-Value="_sample" Label="Try someone's groups" Placeholder="Comma-separated, for example Family, Staff"
+            <MudTextField T="string" @bind-Value="Sample" Label="Try someone's groups" Placeholder="Comma-separated, for example Family, Staff"
                           Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" Clearable="true" Class="hp-access-try" />
-            @if (!string.IsNullOrWhiteSpace(_sample))
+            @if (!string.IsNullOrWhiteSpace(Sample))
             {
                 <MudText Typo="Typo.body2" Class="mt-1">@SampleResult</MudText>
             }
@@ -89,7 +99,7 @@
 @code {
     private const string MissingGroup = "A group that no longer exists";
 
-    private string? _sample;
+    internal string? Sample { get; set; }
 
     [Parameter, EditorRequired]
     public List<GroupMappingRow> Rows { get; set; } = [];
@@ -149,32 +159,81 @@
     [Parameter]
     public IReadOnlyDictionary<string, int>? Inherited { get; set; }
 
+    /// <summary>Mapped groups that wait for an Admin (<c>OidcProviderSettings.HeldGroups</c>).</summary>
+    [Parameter]
+    public IReadOnlyCollection<string>? Held { get; set; }
+
+    /// <summary>Instead of <see cref="Held"/> where these mappings are shared: what waits at each provider, since a sign-in only goes by its own.</summary>
+    [Parameter]
+    public IReadOnlyList<HeldAtProvider>? HeldBy { get; set; }
+
     [Parameter]
     public string InheritedText { get; set; } = "No mappings of its own, so the global ones apply:";
 
     // The preview and the try-it box use exactly what sign-in would: stored keys as they are, the first match winning.
     private IReadOnlyDictionary<string, int> Effective => GroupMappingRows.Effective(Rows, Inherited);
 
+    private static bool IsHeld(IReadOnlyCollection<string>? held, string key) => held?.Contains(key.Trim(), StringComparer.OrdinalIgnoreCase) == true;
+
+    // What waits, and the providers it waits at: those where it waits for the same reason in one line.
+    private IEnumerable<(string Source, string? With, string? At)> Waiting() => HeldBy is null
+        ? Effective.Keys.Where(key => IsHeld(Held, key)).Select(key => (key, WaitsWith(Held!, key), (string?)null))
+        : Effective.Keys.SelectMany(key => HeldBy.Where(p => IsHeld(p.Groups, key)).GroupBy(p => WaitsWith(p.Groups, key), p => p.Name)
+            .Select(same => (key, same.Key, (string?)$" for people signing in with {string.Join(" or ", same)}")));
+
+    // A new mapping for an ordinary group asks nothing when it's saved, so this says why it gives nobody that group.
+    private static string? WaitsWith(IReadOnlyCollection<string> held, string source) =>
+        held.FirstOrDefault(name => !name.Equals(source.Trim(), StringComparison.OrdinalIgnoreCase) && HomePort.Web.Auth.Oidc.GroupMapper.CanMatchTheSame(name, source)) is { } other
+            ? $" together with \"{other}\", the same name written another way" : null;
+
     private bool UsesInherited => Inherited is { Count: > 0 } inherited && ReferenceEquals(Effective, inherited);
 
     private (List<(int GroupId, List<string> Sources)> Destinations, List<string> Ignored) Preview => GroupMappingRows.Destinations(Effective, FirstKeyWins);
 
-    private string SampleResult
+    internal string SampleResult
     {
         get
         {
-            var groups = (_sample ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            if (HomePort.Web.Auth.Oidc.GroupMapper.Map(groups, Effective, Mode) is not { } id)
+            var groups = (Sample ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            if (HeldBy is null)
             {
-                return $"No mapping matches: {Fallback}";
+                return WithHeld(groups, Held ?? []) ?? Ordinary(groups);
             }
 
-            var gives = GroupMappingRows.GroupSignInGives(id, DefaultGroupId, Groups);
-            var stale = gives == id ? null : " (the group they're mapped to no longer exists)";
-            return UpdateGroups
-                ? $"They'd join {GroupName(gives)}{stale}, also if they already have an account."
-                : $"A new account would join {GroupName(gives)}{stale}; an account they already have keeps its group.";
+            // Somebody signs in with one provider, and only what waits there waits for them.
+            var at = HeldBy.Select(p => (p.Name, Result: WithHeld(groups, p.Groups))).Where(p => p.Result is not null).GroupBy(p => p.Result, p => p.Name).ToList();
+            return at.Count == 0 ? Ordinary(groups)
+                : string.Join(" ", at.Select(same => $"With {string.Join(" or ", same)}: {same.Key}")) + $" Anywhere else: {Ordinary(groups)}";
         }
+    }
+
+    // What they'd get where held waits, by sign-in's own lookup; null when none of their groups waits there.
+    private string? WithHeld(string[] groups, IReadOnlyCollection<string> held)
+    {
+        var level = HomePort.Web.Auth.Oidc.MappedLevel.Of(groups, HomePort.Web.Auth.Oidc.GroupMapper.Table(Effective), key => IsHeld(held, key), Mode);
+        var waiting = level.Matches!.SelectMany(m => m.Keys.Where(key => IsHeld(held, key))).Select(key => $"\"{key}\"").Distinct().ToList();
+        if (waiting.Count == 0)
+        {
+            return null;
+        }
+
+        // Nobody who has an account loses anything by it (MappedLevel.For).
+        var account = level.Group is { } other ? $"A new account would join {GroupName(GroupMappingRows.GroupSignInGives(other, DefaultGroupId, Groups))}" : $"For a new account no other mapping matches: {Fallback}";
+        return $"{string.Join(", ", waiting)} {(waiting.Count == 1 ? "waits" : "wait")} for an Admin and {(waiting.Count == 1 ? "gives" : "give")} nothing yet. {account}. An account they already have loses nothing.";
+    }
+
+    private string Ordinary(string[] groups)
+    {
+        if (HomePort.Web.Auth.Oidc.GroupMapper.Map(groups, Effective, Mode) is not { } id)
+        {
+            return $"No mapping matches: {Fallback}";
+        }
+
+        var gives = GroupMappingRows.GroupSignInGives(id, DefaultGroupId, Groups);
+        var stale = gives == id ? null : " (the group they're mapped to no longer exists)";
+        return UpdateGroups
+            ? $"They'd join {GroupName(gives)}{stale}, also if they already have an account."
+            : $"A new account would join {GroupName(gives)}{stale}; an account they already have keeps its group.";
     }
 
     private string Fallback => FallbackText ?? GroupMappingRows.Fallback(DefaultGroupId, Groups);

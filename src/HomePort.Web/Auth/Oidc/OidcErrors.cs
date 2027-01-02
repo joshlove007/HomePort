@@ -38,6 +38,9 @@ internal class OidcSignInException(string message) : Exception(message)
     /// <summary>The path on HomePort that starts this sign-in again, when that's more use than the sign-in page.</summary>
     public string? SignInAgain { get; init; }
 
+    /// <summary>The provider itself answered <c>invalid_client</c> where HomePort redeems codes: it refuses the client or its secret, whoever is signing in.</summary>
+    public bool ClientRefused { get; set; }
+
     /// <summary>Nobody gets in with the provider right now. While HomePort follows SHIP, the page offers the Local account then.</summary>
     public bool StopsEverybody => Kind != OidcErrorKind.Refused;
 
@@ -155,6 +158,15 @@ internal static partial class OidcErrors
                     cause is OidcConfigurationException ? cause.Message : "HomePort's log has the error.",
                     OidcErrorKind.SetUp),
             detail: cause.Message, signInAgain: signInAgain);
+
+    /// <summary>HomePort can't read the secret Connect SHIP stored, so it asks <paramref name="provider"/> nothing.</summary>
+    public static OidcSignInException UnreadableSecret(string provider) => OidcSignInException.For(new(
+        $"HomePort can't read its stored secret for {provider}, so signing in with it doesn't work right now. Ask an Admin to fix it.",
+        ConnectAgain,
+        OidcErrorKind.SetUp));
+
+    /// <summary>What mends a secret from Connect SHIP that can't be read.</summary>
+    public const string ConnectAgain = "This can happen after a restore. Connect SHIP again from its page under Admin > Single sign-on, and HomePort gets a new secret.";
 
     // Microsoft Entra's own codes (AADSTS...), where they say more than the standard one next to them.
     private static OidcProblem? ForMicrosoft(string provider, Func<long, bool> has) =>

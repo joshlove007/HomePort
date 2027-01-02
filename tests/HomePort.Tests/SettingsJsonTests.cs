@@ -59,6 +59,7 @@ public sealed partial class SettingsJsonTests
         ["HomePort.Web/Compat/CompatBody.cs"] = (1, "a request"),
         ["HomePort.Web/Compat/ConfigCompatEndpoints.cs"] = (1, "a request"),
         ["HomePort.Web/Components/Admin/LogbookPage.razor"] = (2, "a logbook entry"),
+        ["HomePort.Web/Connect/ShipExchange.cs"] = (1, "SHIP's answer"),
         ["HomePort.Web/Dock/DockManifest.cs"] = (1, "an app's manifest"),
         ["HomePort.Web/Gate/Proxy/GateApiEndpoints.cs"] = (1, "a request"),
         ["HomePort.Web/Health/UpdateCheck.cs"] = (1, "the release list"),

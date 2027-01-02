@@ -161,11 +161,11 @@ internal static class SignInMethods
     /// </summary>
     private static async Task<int> StrictestGroupAsync(HomePortDb db, OidcSettings global, OidcProviderSettings provider, User user, CancellationToken cancellationToken)
     {
-        var mappings = provider.GroupMappings is { Count: > 0 } own ? own : global.GroupMappings;
+        var mappings = provider.MappingTable(global).Where(row => !provider.Holds(row.Key)).ToList();
         var strictest = user.GroupId;
-        if (provider.ShouldUpdateGroups(global) && mappings is { Count: > 0 })
+        if (provider.ShouldUpdateGroups(global))
         {
-            foreach (var group in mappings.Values.Distinct())
+            foreach (var group in mappings.Select(row => row.Value).Distinct())
             {
                 strictest = Math.Min(strictest, await OidcAccounts.GroupAfterMappingAsync(db, global, user, group, true, cancellationToken));
             }

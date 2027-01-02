@@ -90,6 +90,9 @@ internal static class ConfigUpdate
     private const string PasswordField = "current_password";
     private const string CodeField = "code";
 
+    /// <summary>Says that giving people admin rights is meant, as in the admin API; never a config key either.</summary>
+    private const string RightsField = "giveAdminRights";
+
     // A config:write API token rotates credentials; it never decides who can sign in, who sees what, where HomePort
     // connects or what it trusts. Everything it may write is listed here (default deny): these secrets (behind
     // CredentialBindings like any other caller, so only for the address already saved), Entra's client secret expiry,
@@ -132,7 +135,8 @@ internal static class ConfigUpdate
     /// <summary>Validates and applies <paramref name="body"/> for <paramref name="caller"/>; null when it was saved.</summary>
     public static async Task<AdminError?> ApplyAsync(HttpContext http, CurrentUser caller, IReadOnlyDictionary<string, JsonNode?> body, CancellationToken cancellationToken)
     {
-        var values = body.Where(entry => !entry.Key.Equals("formKey", StringComparison.OrdinalIgnoreCase) && !entry.Key.Equals(PasswordField, StringComparison.OrdinalIgnoreCase) && !entry.Key.Equals(CodeField, StringComparison.OrdinalIgnoreCase)).ToList();
+        var values = body.Where(entry => !entry.Key.Equals("formKey", StringComparison.OrdinalIgnoreCase) && !entry.Key.Equals(PasswordField, StringComparison.OrdinalIgnoreCase) && !entry.Key.Equals(CodeField, StringComparison.OrdinalIgnoreCase) &&
+            !entry.Key.Equals(RightsField, StringComparison.OrdinalIgnoreCase)).ToList();
         if (values.Count == 0)
         {
             return new AdminError(StatusCodes.Status409Conflict, "No data submitted");
@@ -184,6 +188,8 @@ internal static class ConfigUpdate
         var saved = await AdminWrite.RunAsync(db, () => SignInMethods.KeepAnAdminWayInAsync(services, files, async () =>
         {
             var now = time.GetUtcNow().UtcDateTime;
+            var store = services.GetRequiredService<SettingsStore>();
+            var before = person && values.Any(entry => SendsToProvider(entry.Key)) ? await OidcConfig.LoadAsync(store, cancellationToken) : null;
             if (await plan.ApplyAsync(db, services.GetRequiredService<SecretStore>(), now, cancellationToken) is { } error)
             {
                 return error;
@@ -201,6 +207,11 @@ internal static class ConfigUpdate
                 (confirmation.Error ?? await SignInProof.StillAsync(db, caller, confirmation.Stamp, cancellationToken)) is { } unconfirmed)
             {
                 return unconfirmed;
+            }
+
+            if (before is not null && await RightsProblemAsync(db, store, before, Field(body, RightsField), cancellationToken) is { } rights)
+            {
+                return rights;
             }
 
             if (plan.Changed.Count > 0)
@@ -228,6 +239,27 @@ internal static class ConfigUpdate
         }
 
         return saved;
+    }
+
+    /// <summary>As the single sign-on pages and the admin API: who would get admin rights is said first, and what has to wait for an Admin waits.</summary>
+    private static async Task<AdminError?> RightsProblemAsync(HomePortDb db, SettingsStore store, OidcConfig before, string? meant, CancellationToken cancellationToken)
+    {
+        var saved = await OidcConfig.LoadAsync(store, cancellationToken);
+        var after = OidcAdminRights.Holding(before, saved);
+        foreach (var (id, provider) in after.Providers.Where(p => p.Value != saved.Providers[p.Key]))
+        {
+            if (saved.Providers[id].Damaged)
+            {
+                // As the shared settings' page: a copy no longer says that it only stands in, and would be saved over what can still be read.
+                return AdminWrite.Damaged;
+            }
+
+            await store.SaveAsync(OidcProviderSettings.SectionFor(id), provider, cancellationToken);
+        }
+
+        return await OidcAdminRights.QuestionAsync(db, before, after, cancellationToken) is { } question && !(bool.TryParse(meant, out var yes) && yes)
+            ? new AdminError(StatusCodes.Status409Conflict, $"{question.Text} Send {RightsField}: true with the change if that's meant.", Code: "signin.gives-admin-rights")
+            : null;
     }
 
     private static string? Field(IReadOnlyDictionary<string, JsonNode?> body, string name) => body.TryGetValue(name, out var value) ? Text(value) : null;

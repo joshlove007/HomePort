@@ -447,7 +447,7 @@ internal sealed partial class DockFetch(DockFetchSettings settings, ILogger<Dock
     }
 
     /// <summary>The body, or null when it's longer than <paramref name="limit"/> bytes (reading stops there).</summary>
-    private static async Task<byte[]?> ReadAsync(HttpResponseMessage response, int limit, CancellationToken cancellationToken)
+    internal static async Task<byte[]?> ReadAsync(HttpResponseMessage response, int limit, CancellationToken cancellationToken)
     {
         if (response.Content.Headers.ContentLength > limit)
         {

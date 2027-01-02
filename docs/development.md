@@ -1247,6 +1247,41 @@ summary and pairing under the cards. A docked tab keeps that answer (the other c
   when the person turned it off, `UserPortalSettings.NoAppSearch`, `data-hp-app-search="off"`). `dock:shortcut` opens
   the switcher (`hp:paletteopen`), and focus goes back to the frame when it closes.
 
+### Connect SHIP
+
+`Connect/` is HomePort's half of C29 (`docs/suite/connect-exchange.md` in the OwnWaters repo): `connect_*` parameters in
+an ordinary Dock pairing, and one call from server to server for the sign-in registration.
+
+- `ShipConnect` has the steps: `LookAsync` (contacts nobody), `StartAsync` (confirm, ask SHIP, work out what's missing),
+  `Accept` (the return) and `Run` (exchange, save, dock, read people, in the background). `ShipConnectAttempts` keeps
+  attempts in memory, each for one admin and session; there's no table for them, and a restart ends them.
+- `UseShipConnect` takes SHIP's return directly after `UseAuthentication`, before anything can copy the address with the
+  code into a `returnUrl`. It redirects to `/admin/connect/ship?attempt=<id>`.
+- `ShipExchange` sends the code. `ExchangeResult` says what the contract allows next: only `NotReached` and `Busy` may
+  send the same code again. Don't log an answer, a request or an attempt's values; their `ToString` leaves the secrets out.
+- SHIP says it has the exchange in its Dock manifest: `"ownwatersConnectVersions": [1]` (`DockManifest.Connects`). Nothing
+  offers Connect SHIP before that, and the exchange is never called to find out.
+- Sending the code may end the secret that works now. So `CanSaveAsync` first does the whole save with a made-up
+  registration and takes it back. After that, whatever fails says so with `ShipConnectAttempt.OldSecret`.
+- Group mappings that would make Admins or Co-Admins go into the provider's `heldGroups` and count for nothing until an
+  Admin allows each (`Auth/Oidc/HeldMappings`). Sign-in applies that to whatever groups SHIP
+  sends, asked for or not, and neither saving the provider nor removing the mapping lets one go. While one matches somebody,
+  sign-in lowers nobody and makes no change to an Admin or Co-Admin (`MappedLevel`). `heldFor` is the address they were held
+  for, whatever the client. At any other, the ordinary question names each with its level (`RightsQuestion.LetGo`). The save
+  lets go of exactly those, and of none when a level changed meanwhile.
+- `Auth/Oidc/ShipClaimValues` is the only place that says which texts SHIP's `groups` claim sends for a group of its feed.
+  The feed doesn't have them yet, so it answers null and nothing can be allowed. Never compare names instead.
+  The list of people uses the same matching as sign-in (`GroupMapper.Find`).
+- Taking a held mapping away, or giving it another group, asks when other mappings give admin rights: they count again for
+  whoever it held back (`OidcAdminRights.RaisesNobody`).
+- The provider's `connectedShip` is the SHIP Connect set it up for, so a provider with another name is known as SHIP without
+  the docked tab (`ShipSignIn.Find`). It counts only while the provider still points there.
+- `ConnectedSecrets` audits once, which alerts, when SHIP answers `invalid_client` to a secret Connect got: at a sign-in
+  (`OidcFlow.AskAsync`) or a people read (`ShipFeed`). `OidcProviderSettings.SecretConnected` says it's Connect's: the time
+  the stored secret was written, so any later write of the secret makes it somebody's own. What was told is in the settings section
+  `connect-refused.<provider>`, until a token comes again. A status alone (a proxy's 401) never counts.
+- `tests/HomePort.Tests/Connect/FakeShip.cs` is SHIP's half for tests.
+
 ### Using HomePort counts as using SHIP
 
 `ShipActivity` (`Auth/ShipDirectory`) is HomePort's side of the suite's contract C30. Once a minute it names the SHIP

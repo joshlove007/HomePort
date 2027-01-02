@@ -93,8 +93,8 @@ public sealed class OidcAdminActionsTests : IDisposable
 
         // Letting it link admins is recorded once, for the security alert.
         evil.LinkAdmins = true;
-        Assert.Null(await OidcAdminActions.SaveProviderAsync(scopes, admin, "keycloak", evil, SecretStore.Masked, new Confirmation(null), Ct));
-        Assert.Null(await OidcAdminActions.SaveProviderAsync(scopes, admin, "keycloak", evil, SecretStore.Masked, new Confirmation(null), Ct));
+        Assert.Null(await Asked.SaveProviderAsync(scopes, admin, "keycloak", evil, SecretStore.Masked, new Confirmation(null), Ct));
+        Assert.Null(await Asked.SaveProviderAsync(scopes, admin, "keycloak", evil, SecretStore.Masked, new Confirmation(null), Ct));
         Assert.Equal(1, await _test.WithDbAsync(db => db.AuditLog.CountAsync(a => a.Action == OidcAdminActions.LinkAdminsAction, Ct)));
         Assert.Null(await OidcAdminActions.RemoveLinkAsync(scopes, admin, links.Theirs, Ct));
         Assert.False(await _test.WithDbAsync(db => db.ExternalLogins.AnyAsync(Ct)));
@@ -673,7 +673,7 @@ public sealed class OidcAdminActionsTests : IDisposable
         Assert.Empty(heard!);
         Assert.Equal((true, true, true, "strong"), Trust(await StoredProviderAsync()));
 
-        Task<string?> SaveAsync() => OidcAdminActions.SaveProviderAsync(_test.Scopes, admin, "keycloak", form, "synthetic-new", Confirmed.Passed, Ct, off => heard = off);
+        Task<string?> SaveAsync() => Asked.SaveProviderAsync(_test.Scopes, admin, "keycloak", form, "synthetic-new", Confirmed.Passed, Ct, off => heard = off);
         static (bool, bool, bool, string) Trust(OidcProviderSettings p) => (p.TrustProviderTwoFactor, p.LinkAdmins, p.TrustUsernames, p.TwoFactorAcr);
     }
 
@@ -705,7 +705,7 @@ public sealed class OidcAdminActionsTests : IDisposable
         Assert.True((await StoredProviderAsync()).LinkAdmins);
 
         Task<string?> SaveAsync(OidcProviderSettings form, OidcProviderSettings from) =>
-            OidcAdminActions.SaveProviderAsync(_test.Scopes, admin, "keycloak", form, "synthetic-new", Confirmed.Passed, Ct, off => heard = off, from);
+            Asked.SaveProviderAsync(_test.Scopes, admin, "keycloak", form, "synthetic-new", Confirmed.Passed, Ct, off => heard = off, from);
     }
 
     [Fact]
@@ -906,7 +906,7 @@ public sealed class OidcAdminActionsTests : IDisposable
     {
         var submitted = await GlobalAsync();
         change(submitted);
-        return await OidcAdminActions.SaveGlobalAsync(_test.Scopes, caller, submitted, new Confirmation(null), Ct);
+        return await Asked.SaveGlobalAsync(_test.Scopes, caller, submitted, new Confirmation(null), Ct);
     }
 
     private async Task<OidcSettings> GlobalAsync()

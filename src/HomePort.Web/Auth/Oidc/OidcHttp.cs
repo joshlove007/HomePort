@@ -53,11 +53,14 @@ internal sealed record OidcDiscovery(
 }
 
 /// <summary>A provider set up in a way HomePort refuses to use. The message says what to fix.</summary>
-internal sealed class OidcConfigurationException(string message) : InvalidOperationException(message)
+internal class OidcConfigurationException(string message) : InvalidOperationException(message)
 {
     /// <summary>The provider answers, but its discovery document has no <paramref name="field"/>.</summary>
     public static OidcConfigurationException Missing(string field) => new($"The provider's discovery document is missing {field}.");
 }
+
+/// <summary>The discovery document names another issuer than the one that was asked for.</summary>
+internal sealed class OidcOtherIssuerException() : OidcConfigurationException("The discovery document is another provider's.");
 
 /// <summary>What the token endpoint returned. Never log it.</summary>
 internal sealed record OidcTokens(string IdToken, string? AccessToken)
@@ -96,7 +99,10 @@ internal sealed partial class OidcHttp(HttpClient http, IMemoryCache cache, ILog
     /// Throws <see cref="OidcConfigurationException"/> when the URL or an endpoint the document names isn't HTTPS, and
     /// <see cref="HttpRequestException"/> or <see cref="JsonException"/> when the document can't be read.
     /// </summary>
-    public async Task<OidcDiscovery> GetDiscoveryAsync(string url, bool fresh, CancellationToken cancellationToken)
+    /// <param name="issuer">Whose document it has to be, or <see cref="OidcOtherIssuerException"/>; null takes any.</param>
+    /// <param name="read">Gets the document instead of this client, which goes wherever an Admin's address leads; throws the same.</param>
+    public async Task<OidcDiscovery> GetDiscoveryAsync(string url, bool fresh, CancellationToken cancellationToken, string? issuer = null,
+        Func<string, CancellationToken, Task<OidcDiscovery?>>? read = null)
     {
         if (!IsSecureUrl(url))
         {
@@ -109,8 +115,15 @@ internal sealed partial class OidcHttp(HttpClient http, IMemoryCache cache, ILog
             return cached;
         }
 
-        var discovery = await FetchAsync(url, fresh, () => http.GetFromJsonAsync<OidcDiscovery>(url, cancellationToken), cancellationToken)
+        var discovery = await FetchAsync(
+                url, fresh, () => read is not null ? read(url, cancellationToken) : http.GetFromJsonAsync<OidcDiscovery>(url, cancellationToken), cancellationToken)
             ?? throw new JsonException("The discovery document is empty.");
+        // Before anything else about it: whose it is counts more than what's wrong with it.
+        if (issuer is not null && discovery.Issuer != issuer)
+        {
+            throw new OidcOtherIssuerException();
+        }
+
         if (discovery.InsecureField() is { } insecure)
         {
             throw new OidcConfigurationException($"The discovery document's {insecure} must be an https address {HttpsOnly}.");
@@ -214,6 +227,10 @@ internal sealed partial class OidcHttp(HttpClient http, IMemoryCache cache, ILog
         return OidcKeyPins.Describe(await http.GetStringAsync(jwksUri, cancellationToken));
     }
 
+    /// <summary>A token endpoint's own word that it refuses the client or its secret (RFC 6749 §5.2), and not a proxy's 401 or a server in trouble.</summary>
+    public static bool IsClientRefusal(HttpStatusCode status, string? error) =>
+        error == "invalid_client" && status is HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized;
+
     /// <summary>Redeems the authorization code. Failures become a readable <see cref="OidcSignInException"/>.</summary>
     /// <param name="who">Who the provider is, asked only when something goes wrong.</param>
     public async Task<OidcTokens> ExchangeCodeAsync(string tokenEndpoint, IEnumerable<KeyValuePair<string, string>> form, bool usesCertificate, Func<Task<OidcSender>> who, CancellationToken cancellationToken)
@@ -245,7 +262,9 @@ internal sealed partial class OidcHttp(HttpClient http, IMemoryCache cache, ILog
                 // that isn't JSON at all is a maintenance or proxy page, not the provider's verdict.
                 var trouble = (int)response.StatusCode >= 500 || response.StatusCode == HttpStatusCode.TooManyRequests ||
                               body is not { ValueKind: JsonValueKind.Object };
-                throw OidcErrors.Answered(OidcErrorPlace.Token, await who(), code, description, CodesOf(error), usesCertificate, trouble);
+                var refused = OidcErrors.Answered(OidcErrorPlace.Token, await who(), code, description, CodesOf(error), usesCertificate, trouble);
+                refused.ClientRefused = IsClientRefusal(response.StatusCode, code);
+                throw refused;
             }
 
             var idToken = StringOf(json, "id_token");

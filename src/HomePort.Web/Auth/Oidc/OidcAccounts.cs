@@ -16,7 +16,7 @@ namespace HomePort.Web.Auth.Oidc;
 /// that sign-in's claims for the attribute preview.
 /// </summary>
 internal sealed record OidcAccountUpdate(
-    string Issuer, string Subject, string Connection, int? MappedGroup, bool UpdateGroups, DateTimeOffset Started, HomePort.Web.Users.Identity.IdentityValues? Attributes = null,
+    string Issuer, string Subject, string Connection, MappedLevel MappedGroup, bool UpdateGroups, DateTimeOffset Started, HomePort.Web.Users.Identity.IdentityValues? Attributes = null,
     bool? LinkAdminVouched = null, System.Text.Json.JsonElement? PreviewClaims = null);
 
 /// <summary>
@@ -40,7 +40,7 @@ internal static partial class OidcAccounts
     /// (<see cref="OidcConnection.IdOf"/>): with another one by the time of the write, nothing is saved.
     /// </summary>
     public static Task<User?> FindOrLinkAsync(
-        HomePortDb db, OidcSettings settings, string providerId, string connection, string providerName, OidcIdentity identity, int? mappedGroup, bool updateGroups, bool linkAdmins,
+        HomePortDb db, OidcSettings settings, string providerId, string connection, string providerName, OidcIdentity identity, MappedLevel mappedGroup, bool updateGroups, bool linkAdmins,
         DateTime now, ILogger logger, CancellationToken cancellationToken, Action<User>? onLinked = null) =>
         InWriteLockAsync(db, providerId, connection, () => FindOrLinkLockedAsync(db, settings, providerId, providerName, identity, mappedGroup, updateGroups, linkAdmins, now, logger, onLinked, cancellationToken), cancellationToken);
 
@@ -49,7 +49,7 @@ internal static partial class OidcAccounts
     /// judged on. Throws when it couldn't be made (the name or address belongs to another account).
     /// </summary>
     public static async Task<User> NewAccountAsync(
-        HomePortDb db, OidcSettings settings, string providerName, OidcIdentity identity, int? mappedGroup, DateTime now, CancellationToken cancellationToken)
+        HomePortDb db, OidcSettings settings, string providerName, OidcIdentity identity, MappedLevel mappedGroup, DateTime now, CancellationToken cancellationToken)
     {
         // Every check below is on the name exactly as it will be stored (cut to the column's length).
         var username = StoredUsername(identity.Username);
@@ -79,7 +79,7 @@ internal static partial class OidcAccounts
         {
             Username = username,
             Email = email,
-            GroupId = await ExistingGroupAsync(db, mappedGroup, settings, cancellationToken),
+            GroupId = await ExistingGroupAsync(db, mappedGroup.Group, settings, cancellationToken),
             Image = identity.Picture is { Length: <= 1000 } picture && Uri.TryCreate(picture, UriKind.Absolute, out var url) && url.Scheme == Uri.UriSchemeHttps ? picture : null,
             Created = now,
             LastLogin = now,
@@ -95,7 +95,7 @@ internal static partial class OidcAccounts
     /// made once the provider logged this sign-in out (<paramref name="loggedOut"/>).
     /// </summary>
     public static Task<User> CreateAsync(
-        HomePortDb db, OidcSettings settings, string providerId, string connection, string providerName, OidcIdentity identity, int? mappedGroup, User planned, DateTime now,
+        HomePortDb db, OidcSettings settings, string providerId, string connection, string providerName, OidcIdentity identity, MappedLevel mappedGroup, User planned, DateTime now,
         Func<bool> loggedOut, CancellationToken cancellationToken) =>
         InWriteLockAsync(db, providerId, connection, async () =>
         {
@@ -112,7 +112,7 @@ internal static partial class OidcAccounts
                 throw tryAgain;
             }
 
-            var user = await NewAccountAsync(db, settings, providerName, identity, mappedGroup, now, cancellationToken);
+            var user = await NewAccountAsync(db, settings, providerName, identity, await HoldingAsync(db, providerId, mappedGroup, cancellationToken), now, cancellationToken);
             if (user.Username != planned.Username || user.Email != planned.Email || user.GroupId != planned.GroupId)
             {
                 throw tryAgain;
@@ -187,7 +187,7 @@ internal static partial class OidcAccounts
     /// <see cref="OidcSignInException"/> otherwise, having changed nothing.
     /// </summary>
     public static Task<(int Group, string Stamp)> RefreshAsync(
-        HomePortDb db, OidcSettings settings, string providerId, string connection, string providerName, string issuer, string subject, int? mappedGroup, bool updateGroups, int userId, DateTime now, ILogger logger, CancellationToken cancellationToken,
+        HomePortDb db, OidcSettings settings, string providerId, string connection, string providerName, string issuer, string subject, MappedLevel mappedGroup, bool updateGroups, int userId, DateTime now, ILogger logger, CancellationToken cancellationToken,
         string? expectedStamp = null, string? liveSessionId = null, Func<bool>? loggedOut = null, bool? linkAdminVouched = null, Action<User>? onLinked = null) =>
         InWriteLockAsync(db, providerId, connection, async () =>
         {
@@ -220,7 +220,7 @@ internal static partial class OidcAccounts
             await db.Entry(user).ReloadAsync(cancellationToken);
             CheckCanSignIn(user);
             // While HomePort follows SHIP, only the level links decide.
-            if (updateGroups && mappedGroup is { } group && !await ShipDirectory.ShipMode.IsOnAsync(db, cancellationToken))
+            if (updateGroups && (await HoldingAsync(db, providerId, mappedGroup, cancellationToken)).For(user.GroupId) is { } group && !await ShipDirectory.ShipMode.IsOnAsync(db, cancellationToken))
             {
                 await ApplyMappedGroupAsync(db, user, await ExistingGroupAsync(db, group, settings, cancellationToken), providerId, providerName, now, logger, cancellationToken, liveSessionId);
                 await db.SaveChangesAsync(cancellationToken);
@@ -233,9 +233,9 @@ internal static partial class OidcAccounts
     /// The group <see cref="RefreshAsync"/> would leave <paramref name="user"/> in, last-Admin rule included, without
     /// changing anything: the two-factor rules are judged on it before the mapping is saved.
     /// </summary>
-    public static async Task<int> GroupAfterMappingAsync(HomePortDb db, OidcSettings settings, User user, int? mappedGroup, bool updateGroups, CancellationToken cancellationToken)
+    public static async Task<int> GroupAfterMappingAsync(HomePortDb db, OidcSettings settings, User user, MappedLevel mappedGroup, bool updateGroups, CancellationToken cancellationToken)
     {
-        if (!updateGroups || mappedGroup is not { } mapped || await ShipDirectory.ShipMode.IsOnAsync(db, cancellationToken))
+        if (!updateGroups || mappedGroup.For(user.GroupId) is not { } mapped || await ShipDirectory.ShipMode.IsOnAsync(db, cancellationToken))
         {
             return user.GroupId;
         }
@@ -255,10 +255,19 @@ internal static partial class OidcAccounts
         return result;
     }
 
+    // Every level a sign-in saves goes through here, inside the write lock: a mapping held since the provider answered doesn't count.
+    private static async Task<MappedLevel> HoldingAsync(HomePortDb db, string providerId, MappedLevel mapped, CancellationToken cancellationToken)
+    {
+        var store = new SettingsStore(db, TimeProvider.System);
+        var provider = await store.GetAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(providerId), cancellationToken);
+        return mapped.Holding(provider.Holds, provider.MappingTable(await store.GetAsync<OidcSettings>(OidcSettings.Section, cancellationToken)));
+    }
+
     private static async Task<User?> FindOrLinkLockedAsync(
-        HomePortDb db, OidcSettings settings, string providerId, string providerName, OidcIdentity identity, int? mappedGroup, bool updateGroups, bool linkAdmins,
+        HomePortDb db, OidcSettings settings, string providerId, string providerName, OidcIdentity identity, MappedLevel mappedGroup, bool updateGroups, bool linkAdmins,
         DateTime now, ILogger logger, Action<User>? onLinked, CancellationToken cancellationToken)
     {
+        mappedGroup = await HoldingAsync(db, providerId, mappedGroup, cancellationToken);
         var link = await db.ExternalLogins.Include(l => l.User)
             .FirstOrDefaultAsync(l => l.Provider == providerId && l.Issuer == identity.Issuer && l.Subject == identity.Subject, cancellationToken);
 
@@ -270,7 +279,7 @@ internal static partial class OidcAccounts
             CheckCanSignIn(user);
             // Whether this sign-in vouched for its names decides what the provider may manage (an Entra guest doesn't).
             link.IdentifiersVouched = identity.IdentifiersVouched;
-            if (updateGroups && mappedGroup is { } group)
+            if (updateGroups && mappedGroup.For(user.GroupId) is { } group)
             {
                 await ApplyMappedGroupAsync(db, user, await ExistingGroupAsync(db, group, settings, cancellationToken), providerId, providerName, now, logger, cancellationToken);
             }
@@ -314,7 +323,7 @@ internal static partial class OidcAccounts
 
             user = candidate;
             CheckCanSignIn(user);
-            if (updateGroups && mappedGroup is { } group)
+            if (updateGroups && mappedGroup.For(user.GroupId) is { } group)
             {
                 await ApplyMappedGroupAsync(db, user, await ExistingGroupAsync(db, group, settings, cancellationToken), providerId, providerName, now, logger, cancellationToken);
             }

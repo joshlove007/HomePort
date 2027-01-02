@@ -85,6 +85,45 @@ public sealed class OidcAdminRightsTests
         Assert.Null(Ask(after, after));
     }
 
+    /// <summary>A group that a waiting mapping finds gives nothing by another one either, so taking the waiting one away can give more.</summary>
+    [Theory]
+    [InlineData("taken away", GroupLevels.Admin, true)]
+    [InlineData("taken away, shared", GroupLevels.Admin, true)]
+    [InlineData("given another group", GroupLevels.Admin, true)]
+    [InlineData("taken away", GroupLevels.User, false)]
+    [InlineData("its name written another way", GroupLevels.Admin, false)]
+    [InlineData("nothing", GroupLevels.Admin, false)]
+    public void Taking_a_waiting_mapping_away_asks_when_another_gives_admin_rights(string what, int others, bool asks)
+    {
+        OidcConfig With(Dictionary<string, int> mappings) => Config((shared, provider) =>
+        {
+            shared.UpdateGroupsOnLogin = true;
+            provider.HeldGroups = ["Crew"];
+            if (what == "taken away, shared")
+            {
+                shared.GroupMappings = mappings;
+            }
+            else
+            {
+                provider.GroupMappings = mappings;
+            }
+        });
+
+        var question = Ask(With(new() { ["Crew"] = GroupLevels.User, ["Owners"] = others }), With(what switch
+        {
+            "nothing" => new() { ["Crew"] = GroupLevels.User, ["Owners"] = others },
+            "its name written another way" => new() { [" crew"] = GroupLevels.User, ["Owners"] = others },
+            "given another group" => new() { ["Crew"] = GroupLevels.Admin, ["Owners"] = others },
+            _ => new() { ["Owners"] = others },
+        }));
+
+        Assert.Equal(asks, question is not null);
+        if (asks)
+        {
+            Assert.StartsWith("With these settings, everyone in \"Owners\" becomes an Admin at their next single sign-on. Admins control", question, StringComparison.Ordinal);
+        }
+    }
+
     [Fact]
     public void Every_setting_is_asked_about_or_known_to_give_nobody_rights()
     {
@@ -96,8 +135,8 @@ public sealed class OidcAdminRightsTests
         Assert.Equal(
             [
                 nameof(OidcProviderSettings.BackChannelChosen), nameof(OidcProviderSettings.BackChannelLogout), nameof(OidcProviderSettings.ClientAuth),
-                nameof(OidcProviderSettings.ClientSecretExpires), nameof(OidcProviderSettings.ClientSecretFile), nameof(OidcProviderSettings.ConnectionChanged), nameof(OidcProviderSettings.FrontChannelLogout), nameof(OidcProviderSettings.Name), nameof(OidcProviderSettings.Other),
-                nameof(OidcProviderSettings.RecheckHours), nameof(OidcProviderSettings.SignOutAtProvider), nameof(OidcProviderSettings.SignOutChosen), nameof(OidcProviderSettings.TrustProviderTwoFactor),
+                nameof(OidcProviderSettings.ClientSecretExpires), nameof(OidcProviderSettings.ClientSecretFile), nameof(OidcProviderSettings.ConnectedShip), nameof(OidcProviderSettings.ConnectionChanged), nameof(OidcProviderSettings.FrontChannelLogout), nameof(OidcProviderSettings.HeldFor), nameof(OidcProviderSettings.Name),
+                nameof(OidcProviderSettings.Other), nameof(OidcProviderSettings.RecheckHours), nameof(OidcProviderSettings.SecretConnected), nameof(OidcProviderSettings.SignOutAtProvider), nameof(OidcProviderSettings.SignOutChosen), nameof(OidcProviderSettings.TrustProviderTwoFactor),
                 nameof(OidcProviderSettings.TwoFactor), nameof(OidcProviderSettings.TwoFactorAcr),
             ],
             Silent((_, provider) => provider));
@@ -128,6 +167,7 @@ public sealed class OidcAdminRightsTests
             IdentityMapping => new IdentityMapping { Email = "other" },
             _ when name == nameof(OidcProviderSettings.UpdateGroupsOnLogin) => OidcProviderSettings.UpdateOn,
             _ when type == typeof(string) => "other",
+            _ when name == nameof(OidcProviderSettings.HeldGroups) => new List<string> { "Owners" },
             _ when type == typeof(List<string>) => new List<string> { "other" },
             _ when type == typeof(DateOnly?) => new DateOnly(2030, 1, 1),
             _ when type == typeof(DateTime?) => new DateTime(2030, 1, 1, 0, 0, 0, DateTimeKind.Utc),

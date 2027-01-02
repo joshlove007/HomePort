@@ -74,8 +74,18 @@ public abstract class ReadableWhenDamaged : CheckedSettings
         BeStrict();
     }
 
-    /// <summary>So that the ones that stand in can say it too.</summary>
-    internal void NameLost(ReadableWhenDamaged left) => _lost = left._lost;
+    /// <summary>For settings that only ever hold something back: those that stand in hold it back too, when it can still be read.</summary>
+    /// <param name="left">What can still be read.</param>
+    protected virtual void KeepHeld(ReadableWhenDamaged left)
+    {
+    }
+
+    /// <summary>So that the ones that stand in can say what's lost too.</summary>
+    internal void KeepFrom(ReadableWhenDamaged left)
+    {
+        _lost = left._lost;
+        KeepHeld(left);
+    }
 
     internal void PutTogether(IReadOnlySet<string> missing, HashSet<string> lost)
     {

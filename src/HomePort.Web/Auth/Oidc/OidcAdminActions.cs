@@ -1,8 +1,10 @@
 using System.Data;
 using System.Text.Json;
 using HomePort.Data;
+using HomePort.Import;
 using HomePort.Web.Admin;
 using HomePort.Web.Components.Admin;
+using HomePort.Web.Dock;
 using HomePort.Web.Settings;
 using HomePort.Web.Users;
 using Microsoft.EntityFrameworkCore;
@@ -74,7 +76,7 @@ internal static class OidcAdminActions
     /// </summary>
     public static Task<string?> SaveGlobalAsync(
         IServiceScopeFactory scopes, CurrentUser caller, OidcSettings submitted, OidcSettings? loaded, Confirmation confirmation,
-        CancellationToken cancellationToken) =>
+        CancellationToken cancellationToken, RightsQuestion? agreed = null) =>
         InScopeAsync(scopes, async (db, services) => await KeepingAWayInAsync(db, services, await SignInMethods.PrepareSaveAsync(services, cancellationToken), async () =>
         {
             var group = await CurrentGroupAsync(db, caller, Now(services), cancellationToken);
@@ -87,12 +89,7 @@ internal static class OidcAdminActions
             var stored = await store.GetAsync<OidcSettings>(OidcSettings.Section, cancellationToken);
             if (current == GroupLevels.Admin)
             {
-                if (loaded is not null && !stored.Damaged && !PrivilegeChanged(loaded, submitted))
-                {
-                    KeepAccess(stored, submitted);
-                }
-
-                return (await SaveGlobalAsync(AdminCall.ForPage(services, caller), stored, submitted, confirmation, cancellationToken))?.Message;
+                return (await SaveGlobalAsync(AdminCall.ForPage(services, caller), stored, SharedAsSaved(stored, submitted, loaded), confirmation, cancellationToken, agreed))?.Message;
             }
 
             if (GrantsAdminGroups(submitted) && !SameTargets(stored, submitted))
@@ -111,13 +108,31 @@ internal static class OidcAdminActions
             return null;
         }, cancellationToken));
 
+    /// <summary>What saving <paramref name="form"/> over <paramref name="stored"/> leaves: one that changes nothing about access since <paramref name="loaded"/> keeps it as it is now.</summary>
+    public static OidcSettings SharedAsSaved(OidcSettings stored, OidcSettings form, OidcSettings? loaded)
+    {
+        var saved = FormSnapshot.Copy(form);
+        if (loaded is not null && !stored.Damaged && !PrivilegeChanged(loaded, form))
+        {
+            KeepAccess(stored, saved);
+        }
+
+        return saved;
+    }
+
     /// <summary>
     /// The save itself, for an Admin: the pages and the admin API share it. In the caller's write transaction, where
     /// <paramref name="stored"/> was read, and under <see cref="SignInMethods.KeepAnAdminWayInAsync"/>.
     /// </summary>
+    /// <param name="agreed">The question the Admin said yes to, if there was one (<see cref="OidcAdminRights.NeedsAnotherYesAsync"/>).</param>
     public static async Task<AdminError?> SaveGlobalAsync(
-        AdminCall call, OidcSettings stored, OidcSettings submitted, Confirmation? confirmation, CancellationToken cancellationToken)
+        AdminCall call, OidcSettings stored, OidcSettings submitted, Confirmation? confirmation, CancellationToken cancellationToken, RightsQuestion? agreed = null)
     {
+        if (await OidcAdminRights.NeedsAnotherYesAsync(call.Db, call.Services.GetRequiredService<SettingsStore>(), now => OidcAdminRights.WithShared(now, submitted), agreed, cancellationToken))
+        {
+            return new(StatusCodes.Status409Conflict, HeldChanged);
+        }
+
         // What can't be read may have let in fewer.
         var privileged = stored.Damaged || PrivilegeChanged(stored, submitted);
         if (privileged && await SignInChanges.ConfirmAsync(call, confirmation, ConfirmPurpose, cancellationToken) is { } refused)
@@ -125,9 +140,29 @@ internal static class OidcAdminActions
             return refused;
         }
 
+        await StoreGlobalAsync(call, stored, submitted, cancellationToken);
+        return null;
+    }
+
+    private static async Task StoreGlobalAsync(AdminCall call, OidcSettings stored, OidcSettings submitted, CancellationToken cancellationToken)
+    {
+        var store = call.Services.GetRequiredService<SettingsStore>();
+        var before = await OidcConfig.LoadAsync(store, cancellationToken);
+        foreach (var (id, provider) in OidcAdminRights.WithShared(before with { Global = stored }, submitted).Providers.Where(p => p.Value != before.Providers[p.Key]))
+        {
+            if (before.Providers[id].Damaged)
+            {
+                // A copy no longer says that it only stands in.
+                throw new DamagedSettingsException($"The stored settings of '{id}' can't be read, so they can't be changed a bit at a time.");
+            }
+
+            await store.SaveAsync(OidcProviderSettings.SectionFor(id), provider, cancellationToken);
+            AuditHeldToo(call, id, provider.HeldGroups.Except(before.Providers[id].HeldGroups));
+        }
+
         SettingsRepair.Audit(call.Db, call.Caller, call.Time, OidcSettings.Section, stored);
-        await call.Services.GetRequiredService<SettingsStore>().SaveWholeAsync(OidcSettings.Section, submitted, cancellationToken);
-        if (privileged)
+        await store.SaveWholeAsync(OidcSettings.Section, submitted, cancellationToken);
+        if (stored.Damaged || PrivilegeChanged(stored, submitted))
         {
             AdminAudit.Add(call.Db, call.Caller, call.Time, GlobalAction, DescribeGlobal(submitted));
             if (GrantsAdminGroups(submitted) && !SameTargets(stored, submitted))
@@ -137,8 +172,6 @@ internal static class OidcAdminActions
 
             await call.Db.SaveChangesAsync(cancellationToken);
         }
-
-        return null;
     }
 
     /// <summary>
@@ -149,9 +182,11 @@ internal static class OidcAdminActions
     /// </summary>
     /// <param name="loaded">What the caller's form started from, when that may be older than what's saved now.</param>
     /// <param name="forgotten">Hears what was switched off with a new address, tenant or client (<see cref="OidcAdminRights.ForgetTrust"/>), if anything.</param>
+    /// <param name="agreed">As the other overload takes it.</param>
+    /// <param name="turnOn">As the other overload takes it.</param>
     public static async Task<string?> SaveProviderAsync(
         IServiceScopeFactory scopes, CurrentUser caller, string providerId, OidcProviderSettings submitted, string? secret, Confirmation confirmation,
-        CancellationToken cancellationToken, Action<IReadOnlyList<string>>? forgotten = null, OidcProviderSettings? loaded = null)
+        CancellationToken cancellationToken, Action<IReadOnlyList<string>>? forgotten = null, OidcProviderSettings? loaded = null, RightsQuestion? agreed = null, bool turnOn = false)
     {
         IReadOnlyList<string> off = [];
         var error = await InScopeAsync(scopes, async (db, services) => await KeepingAWayInAsync(db, services, await FileOfAsync(db, services, caller, providerId, submitted, cancellationToken), async () =>
@@ -161,7 +196,7 @@ internal static class OidcAdminActions
                 return AdminOnly;
             }
 
-            return (await SaveProviderAsync(AdminCall.ForPage(services, caller), providerId, submitted, secret, confirmation, cancellationToken, loaded, names => off = names))?.Message;
+            return (await SaveProviderAsync(AdminCall.ForPage(services, caller), providerId, submitted, secret, confirmation, cancellationToken, loaded, names => off = names, agreed: agreed, turnOn: turnOn))?.Message;
         }, cancellationToken));
         // Only now it's sure: the last-way-in check may still have taken the save back.
         if (error is null)
@@ -178,9 +213,17 @@ internal static class OidcAdminActions
     /// </summary>
     /// <param name="loaded">As the other overload takes it.</param>
     /// <param name="forgotten">Hears what this save switches off. It's only sure once the caller's transaction is committed.</param>
+    /// <param name="hold">Mapped groups to hold back from now on, besides those held already (<see cref="OidcProviderSettings.HeldGroups"/>).</param>
+    /// <param name="connected"><paramref name="secret"/> is one Connect SHIP got (<see cref="OidcProviderSettings.SecretConnected"/>).</param>
+    /// <param name="agreed">
+    /// The question the Admin said yes to, if there was one. Nothing is saved when this save would do anything else by now
+    /// (<see cref="OidcAdminRights.NeedsAnotherYesAsync"/>), and no mapping stops waiting that it didn't name.
+    /// </param>
+    /// <param name="turnOn">Turns single sign-on itself on in the same save, when it's off.</param>
     public static async Task<AdminError?> SaveProviderAsync(
         AdminCall call, string providerId, OidcProviderSettings submitted, string? secret, Confirmation? confirmation, CancellationToken cancellationToken,
-        OidcProviderSettings? loaded = null, Action<IReadOnlyList<string>>? forgotten = null)
+        OidcProviderSettings? loaded = null, Action<IReadOnlyList<string>>? forgotten = null, IReadOnlyList<string>? hold = null, RightsQuestion? agreed = null,
+        bool turnOn = false, bool connected = false)
     {
         if (!KnownClientAuth(providerId, submitted.ClientAuth))
         {
@@ -237,11 +280,46 @@ internal static class OidcAdminActions
         submitted.Attributes = stored.Attributes;
         // A copy: a refused save is tried again with the same form, which must still say what it's about to switch off.
         submitted = FormSnapshot.Copy(submitted);
+        // The form doesn't say what's held: one from before a connect would let it all go. A name stays held without its
+        // mapping too, so taking the mapping away and adding it again isn't a way around HeldMappings.
+        // Pointed at something else than the SHIP they were held for, a yes lets go of those its question named. Connecting lets none go.
+        var preset = OidcPresets.Find(providerId)!;
+        var shared = await store.GetAsync<OidcSettings>(OidcSettings.Section, cancellationToken);
+        var after = OidcAdminRights.HoldAfter(preset, stored, submitted, shared, g => agreed?.LetGo.Any(a => a.Is(providerId, g)) == true);
+        var letGo = hold is null ? after.LetGo : [];
+        submitted.HeldGroups = [.. (hold is null ? after.Groups : [.. stored.HeldGroups, .. hold, .. after.Too]).Distinct(StringComparer.OrdinalIgnoreCase)];
+        submitted.HeldFor = submitted.HeldGroups.Count == 0 ? null : hold is null ? after.For : OidcAdminRights.AddressText(preset, submitted);
+        // Only Connect gives what to hold, and there it's SHIP. A form can't say so.
+        submitted.ConnectedShip = hold is null ? stored.ConnectedShip : ShipSignIn.Origin(submitted.DiscoveryUrl);
+        // Nor does it say where the secret came from. Another client or address forgets it in ForgetTrust.
+        submitted.SecretConnected = submitted.ClientSecretFile == stored.ClientSecretFile && submitted.IsPublicClient == stored.IsPublicClient ? stored.SecretConnected : null;
         var off = OidcAdminRights.ForgetTrust(OidcPresets.Find(providerId)!, stored, submitted,
             await ProviderConnection.ChangedAtAsync(call.Db, section, call.Time.GetUtcNow().UtcDateTime, cancellationToken), loaded);
+        var on = shared;
+        if (turnOn && !shared.Enabled)
+        {
+            if (shared.Damaged)
+            {
+                return AdminWrite.Damaged;
+            }
+
+            on = FormSnapshot.Copy(shared);
+            on.Enabled = true;
+        }
+
+        if (await OidcAdminRights.NeedsAnotherYesAsync(call.Db, store, now => (now with { Global = on }).With(providerId, submitted), agreed, cancellationToken))
+        {
+            return new(StatusCodes.Status409Conflict, HeldChanged);
+        }
+
         secret = SecretStore.Cleaned(OidcProviderSettings.SecretName(providerId), secret);
         var secretChanged = !SecretStore.IsMasked(secret) && ((secret ?? string.Empty).Length > 0 || hadSecret);
-        if (!stored.Damaged && !secretChanged && JsonSerializer.Serialize(stored) == JsonSerializer.Serialize(submitted))
+        if (secretChanged)
+        {
+            submitted.SecretConnected = null;
+        }
+
+        if (!stored.Damaged && !secretChanged && on == shared && JsonSerializer.Serialize(stored) == JsonSerializer.Serialize(submitted))
         {
             return null;
         }
@@ -252,20 +330,91 @@ internal static class OidcAdminActions
         }
 
         SettingsRepair.Audit(call.Db, call.Caller, call.Time, section, stored);
-        await store.SaveWholeAsync(section, submitted, cancellationToken);
         await secrets.ApplyAsync(OidcProviderSettings.SecretName(providerId), secret ?? string.Empty, cancellationToken);
+        if (connected)
+        {
+            submitted.SecretConnected = await Connect.ConnectedSecrets.WrittenAsync(call.Db, providerId, cancellationToken);
+        }
+
+        await store.SaveWholeAsync(section, submitted, cancellationToken);
         AdminAudit.Add(call.Db, call.Caller, call.Time, ProviderAction, $"{providerId} settings saved" + (secretChanged ? ", with a new client secret" : string.Empty) +
             CredentialBindings.AuditWords(section, stored, submitted) +
             (off.Count > 0 ? "; switched off with it: " + OidcAdminRights.Listed(off) : string.Empty));
+        AuditHeldToo(call, providerId, after.Too);
+        if (letGo.Count > 0)
+        {
+            AdminAudit.Add(call.Db, call.Caller, call.Time, AdminGroupsAction, $"{providerId}: group mappings that waited count at the new address: {string.Join(", ", letGo.Select(g => $"{g} (level {agreed!.LetGo.First(a => a.Is(providerId, g)).Level})"))}");
+        }
+
         if (submitted.LinkAdmins && !stored.LinkAdmins)
         {
             AdminAudit.Add(call.Db, call.Caller, call.Time, LinkAdminsAction, $"{providerId} may link admin accounts automatically");
         }
 
         await call.Db.SaveChangesAsync(cancellationToken);
+        if (on != shared)
+        {
+            await StoreGlobalAsync(call, shared, on, cancellationToken);
+        }
+
         forgotten?.Invoke(off);
         return null;
     }
+
+    private static void AuditHeldToo(AdminCall call, string providerId, IEnumerable<string> names)
+    {
+        if (names.ToList() is { Count: > 0 } held)
+        {
+            AdminAudit.Add(call.Db, call.Caller, call.Time, AdminGroupsAction, HeldTooText(providerId, held));
+        }
+    }
+
+    /// <summary>
+    /// The import's side of it (<see cref="HoldBackMappings"/>): what it changes lets no mapping count that has to wait, whether single
+    /// sign-on is on or off now, and the report says where an Admin allows it.
+    /// </summary>
+    public static async Task<Func<CancellationToken, Task<IReadOnlyList<string>>>> HoldForImportAsync(IServiceProvider services, ImportOptions options, CancellationToken cancellationToken)
+    {
+        var store = services.GetRequiredService<SettingsStore>();
+        var before = await OidcConfig.LoadAsync(store, cancellationToken);
+        return async token =>
+        {
+            var saved = await OidcConfig.LoadAsync(store, token);
+            var notes = new List<string>();
+            foreach (var (id, provider) in OidcAdminRights.Holding(before, saved).Providers.Where(p => p.Value != saved.Providers[p.Key]))
+            {
+                var name = OidcPresets.Find(id)!.NameFor(provider);
+                if (saved.Providers[id].Damaged)
+                {
+                    // A copy no longer says that it only stands in.
+                    throw new ImportException($"HomePort can't read the sign-in settings of {name}, and a group mapping from Organizr may have to wait for an Admin there. Repair them under Admin > Single sign-on > {name}, then import again.");
+                }
+
+                await store.SaveAsync(OidcProviderSettings.SectionFor(id), provider, token);
+                var held = provider.HeldGroups.Except(saved.Providers[id].HeldGroups).ToList();
+                var detail = HeldTooText(id, held);
+                var db = services.GetRequiredService<HomePortDb>();
+                db.AuditLog.Add(new AuditEntry
+                {
+                    Time = Now(services),
+                    UserId = options.ActorUserId,
+                    Username = options.ActorUsername,
+                    Action = AdminGroupsAction,
+                    Detail = detail.Length > 2000 ? detail[..2000] : detail,
+                });
+                await db.SaveChangesAsync(token);
+                notes.Add($"oidc: held back for {name}: {string.Join(", ", held.Select(g => $"\"{DockRules.Text(g, 300) ?? "(a name that can't be shown)"}\""))}. " +
+                    $"It finds the same people as a group mapping that waits for an Admin, so it gives nobody its level until you allow it under Admin > Single sign-on > {name}.");
+            }
+
+            return notes;
+        };
+    }
+
+    private static string HeldTooText(string providerId, IEnumerable<string> held) =>
+        $"{providerId}: held back, because they match what a held-back group mapping matches: {string.Join(", ", held)}";
+
+    public const string HeldChanged = "Settings that decide who gets admin rights changed meanwhile, so nothing was saved. Try again to see what this would do now.";
 
     private static AdminError Invalid(string message) => new(StatusCodes.Status422UnprocessableEntity, message);
 

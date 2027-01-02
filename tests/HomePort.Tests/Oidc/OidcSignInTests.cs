@@ -573,6 +573,56 @@ public sealed class OidcSignInTests : IDisposable
         Assert.Null(moved.UserId);
     }
 
+    [Theory]
+    [InlineData(OidcSettings.ModeFirst, GroupLevels.PowerUser, GroupLevels.PowerUser, null)]
+    [InlineData(OidcSettings.ModeHighest, GroupLevels.PowerUser, GroupLevels.PowerUser, null)]
+    [InlineData(OidcSettings.ModeLowest, GroupLevels.PowerUser, GroupLevels.PowerUser, null)]
+    public void A_held_mapping_is_skipped_but_takes_no_admin_rights(string mode, int? fresh, int? user, int? admin)
+    {
+        var mapped = MappedLevel.Of([(GroupLevels.Admin, true), (GroupLevels.PowerUser, false)], mode);
+
+        Assert.Equal((fresh, user, admin), (mapped.Group, mapped.For(GroupLevels.User), mapped.For(GroupLevels.Admin)));
+        // On its own it gives nothing, and never more than it would have given itself.
+        Assert.Null(MappedLevel.Of([(GroupLevels.Admin, true)], mode).For(GroupLevels.User));
+        Assert.Equal(GroupLevels.CoAdmin, MappedLevel.Of([(GroupLevels.CoAdmin, true), (GroupLevels.Admin, false)], OidcSettings.ModeFirst).Group);
+        // Nor does anybody get less because another mapping decides meanwhile.
+        Assert.Null(mapped.For(GroupLevels.CoAdmin));
+        Assert.Null(MappedLevel.Of([(GroupLevels.CoAdmin, true)], mode).For(GroupLevels.Admin));
+        Assert.Null(MappedLevel.Of([(GroupLevels.Admin, true), (GroupLevels.User, false)], mode).For(GroupLevels.PowerUser));
+        // A Co-Admin whom it would have made an Admin stays a Co-Admin.
+        Assert.Null(MappedLevel.Of([(GroupLevels.Admin, true), (GroupLevels.PowerUser, false)], OidcSettings.ModeHighest).For(GroupLevels.CoAdmin));
+    }
+
+    [Fact]
+    public async Task A_held_mapping_gives_nothing_and_takes_nothing()
+    {
+        await _test.ConfigureAsync(provider: p =>
+        {
+            p.GroupMappings = new() { ["Ship/Keepers"] = GroupLevels.Admin, ["Keepers"] = GroupLevels.CoAdmin, ["Power"] = GroupLevels.PowerUser };
+            p.HeldGroups = ["ship/keepers"];
+            p.UpdateGroupsOnLogin = OidcProviderSettings.UpdateOn;
+            p.TwoFactor = OidcProviderSettings.TwoFactorNone;
+        });
+        using var client = _test.Client();
+        async Task<int> LevelAfterAsync(params string[] groups)
+        {
+            _test.Idp.Claims["groups"] = groups;
+            using var response = await _test.SignInAsync(client);
+            Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+            return (await _test.WithDbAsync(db => db.Users.AsNoTracking().SingleAsync(u => u.Username == "alice", Ct))).GroupId;
+        }
+
+        // A new account gets what the other groups give, and the held name isn't read as the shorter one.
+        Assert.Equal(GroupLevels.PowerUser, await LevelAfterAsync("Ship/Keepers", "Power"));
+
+        // Whoever is a Co-Admin or Admin already stays one, although their other group would give less.
+        await _test.AddUserAsync("another-admin", GroupLevels.Admin);
+        await _test.WithDbAsync(db => db.Users.Where(u => u.Username == "alice").ExecuteUpdateAsync(u => u.SetProperty(x => x.GroupId, GroupLevels.CoAdmin), Ct));
+        Assert.Equal(GroupLevels.CoAdmin, await LevelAfterAsync("Ship/Keepers", "Power"));
+
+        Assert.Equal(GroupLevels.PowerUser, await LevelAfterAsync("Power"));
+    }
+
     [Fact]
     public async Task A_mapping_that_makes_an_admin_drops_their_directory_password_copy_and_still_signs_them_in()
     {
