@@ -46,6 +46,26 @@ public sealed class CleanUpGuardTests : IDisposable
         Assert.Empty(_log.Written);
     }
 
+    /// <summary>However long it runs like that: what's old by it can be a real date, such as an imported chat message's.</summary>
+    [Theory]
+    [InlineData(1970)]
+    [InlineData(2025)]
+    public async Task Nothing_goes_while_the_clock_is_steady_but_before_HomePort(int year)
+    {
+        _clock.Now = new DateTime(year, 6, 1, 0, 0, 0, DateTimeKind.Utc);
+        for (var day = 0; day < 10; day++)
+        {
+            Assert.Null(await _guard.CountFromAsync(Ct));
+            _clock.Run(TimeSpan.FromDays(1));
+        }
+
+        // Put right: a day later it's as usual.
+        _clock.Now = Start;
+        Assert.Null(await _guard.CountFromAsync(Ct));
+        _clock.Run(TimeSpan.FromDays(1));
+        Assert.Equal(_clock.Now, await _guard.CountFromAsync(Ct));
+    }
+
     [Fact]
     public async Task After_a_week_switched_off_it_happens_a_day_later()
     {

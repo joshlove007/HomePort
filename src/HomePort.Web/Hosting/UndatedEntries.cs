@@ -23,16 +23,12 @@ internal static class UndatedEntries
     /// <summary>
     /// The highest id of the undated entries of this <paramref name="kind"/> whose period is over, so they can go with the old
     /// ones; 0 when none can. <paramref name="ids"/> are those of all its undated entries, and <paramref name="from"/> is what ages
-    /// count from (<see cref="CleanUpGuard.CountFromAsync"/>).
+    /// count from (<see cref="CleanUpGuard.CountFromAsync"/>, which says nothing while the clock is before <see cref="First"/>).
     /// </summary>
     public static async Task<long> UpToAsync(HomePortDb db, TimeProvider time, string kind, IQueryable<long> ids, DateTime from, TimeSpan keep, CancellationToken cancellationToken)
     {
-        // The clock still isn't right, so nothing can be said about when they were seen either.
-        if (from < First)
-        {
-            return 0;
-        }
-
+        // When they're seen is now, while from can be the start before this one, weeks ago.
+        var now = time.GetUtcNow().UtcDateTime;
         var store = new SettingsStore(db, time);
         var section = UndatedSeen.Section + kind;
         var seen = await store.GetAsync<UndatedSeen>(section, cancellationToken);
@@ -41,16 +37,16 @@ internal static class UndatedEntries
             // None seen yet, or those are gone: the period of the ones there are now begins.
             if (await ids.MaxAsync(id => (long?)id, cancellationToken) is { } last)
             {
-                await store.SaveAsync(section, new UndatedSeen { UpTo = last, Since = from }, cancellationToken);
+                await store.SaveAsync(section, new UndatedSeen { UpTo = last, Since = now }, cancellationToken);
             }
 
             return 0;
         }
 
-        if (ClockAhead.IsAhead(seen.Since, from))
+        if (ClockAhead.IsAhead(seen.Since, now))
         {
             // Noted by a clock that ran ahead.
-            seen.Since = from;
+            seen.Since = now;
             await store.SaveAsync(section, seen, cancellationToken);
         }
 

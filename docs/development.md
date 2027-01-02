@@ -1597,7 +1597,7 @@ never cleans up. Entries written while the clock was far behind keep that date. 
 that date could be real. From before HomePort existed it can't be (`Hosting/UndatedEntries.cs`: a server without a battery
 clock starts in 1970 until it gets the time), so those go a full retention period after the clean-up first saw them (settings
 sections `cleanup.undated.*`), or up to two when more came meanwhile. The day is fixed, not the version's build date, which
-every update would move past real entries. For chat messages it's before 2018, because imported ones keep their real dates.
+every update would move past real entries. While the clock itself is before it, nothing is deleted at all. For chat messages it's before 2018, because imported ones keep their real dates.
 A new job that deletes by age asks the guard and uses this too.
 
 The page shows each entry in words (`Components/Admin/Audit/AuditText.cs`): the action as a phrase ("Changed homepage

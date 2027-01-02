@@ -56,27 +56,33 @@ internal sealed partial class LogbookRetention(IServiceScopeFactory scopes, Clea
         var cutoff = from - keep;
         var undatedUpTo = await UndatedEntries.UpToAsync(db, time, "logbook",
             db.LogbookEntries.Where(e => e.Received < UndatedEntries.First && e.Time < UndatedEntries.First).Select(e => e.Id), from, keep, cancellationToken);
-        var total = 0;
-        int deleted;
-        do
+        // By Received, so its index bounds the search. Those received without a clock apart, so the batches don't read past all that stay.
+        var old = db.LogbookEntries.Where(e => e.Received >= UndatedEntries.First && e.Received < cutoff && e.Time < cutoff);
+        var receivedWithoutClock = db.LogbookEntries.Where(e => e.Received < UndatedEntries.First && e.Time < cutoff && (e.Time >= UndatedEntries.First || e.Id <= undatedUpTo));
+        var total = await DeleteAsync(old);
+        // Looked for first, outside a write.
+        return await receivedWithoutClock.AnyAsync(cancellationToken) ? total + await DeleteAsync(receivedWithoutClock) : total;
+
+        async Task<int> DeleteAsync(IQueryable<LogbookEntry> entries)
         {
-            await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-            // By Received, so its index bounds the search.
-            deleted = await db.LogbookEntries.Where(e => e.Received < cutoff && e.Time < cutoff)
-                .Where(e => e.Received >= UndatedEntries.First || e.Time >= UndatedEntries.First || e.Id <= undatedUpTo).OrderBy(e => e.Received).ThenBy(e => e.Id)
-                .Take(BatchSize).ExecuteDeleteAsync(cancellationToken);
-            if (deleted > 0)
+            var (all, deleted) = (0, 0);
+            do
             {
-                db.AuditLog.Add(new AuditEntry { Time = now, Action = "logbook.prune", Detail = $"{deleted} entry(ies) older than {days} day(s)" });
-                await db.SaveChangesAsync(cancellationToken);
+                await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+                deleted = await entries.OrderBy(e => e.Received).ThenBy(e => e.Id).Take(BatchSize).ExecuteDeleteAsync(cancellationToken);
+                if (deleted > 0)
+                {
+                    db.AuditLog.Add(new AuditEntry { Time = now, Action = "logbook.prune", Detail = $"{deleted} entry(ies) older than {days} day(s)" });
+                    await db.SaveChangesAsync(cancellationToken);
+                }
+
+                await transaction.CommitAsync(cancellationToken);
+                all += deleted;
             }
+            while (deleted == BatchSize);
 
-            await transaction.CommitAsync(cancellationToken);
-            total += deleted;
+            return all;
         }
-        while (deleted == BatchSize);
-
-        return total;
     }
 
     [LoggerMessage(EventId = 791, Level = LogLevel.Warning, Message = "Old Logbook entries couldn't be deleted ({Error}); it's tried again tomorrow")]

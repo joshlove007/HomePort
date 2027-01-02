@@ -49,18 +49,22 @@ public sealed class UndatedEntriesTests : IDisposable
         Assert.Empty(await LeftAsync(kind));
     }
 
+    /// <summary>A server that's off for long cleans up as of the start before. What it only sees now still gets its whole period.</summary>
     [Theory]
     [MemberData(nameof(Kinds))]
-    public async Task Nothing_goes_or_counts_as_seen_while_the_clock_is_still_wrong(string kind)
+    public async Task Their_period_begins_when_they_are_seen_also_when_ages_count_from_an_earlier_start(string kind)
     {
         await AddAsync(kind, "undated", NoClock);
 
-        await CleanUpAsync(kind, NoClock.AddDays(100));
-        await CleanUpAsync(kind, Start);
-        await CleanUpAsync(kind, NoClock.AddDays(200));
-        await CleanUpAsync(kind, Start.AddDays(29));
-
+        await CleanUpAsync(kind, Start.AddDays(60), from: Start);
+        await CleanUpAsync(kind, Start.AddDays(61));
+        await CleanUpAsync(kind, Start.AddDays(89));
+        // By the clock it's over, but not as of the start before.
+        await CleanUpAsync(kind, Start.AddDays(95), from: Start.AddDays(80));
         Assert.Equal(["undated"], await LeftAsync(kind));
+
+        await CleanUpAsync(kind, Start.AddDays(95));
+        Assert.Empty(await LeftAsync(kind));
     }
 
     [Fact]
@@ -124,19 +128,20 @@ public sealed class UndatedEntriesTests : IDisposable
     };
 
     // Everything is kept for 30 days here. Each time in a context of its own, as after a restart.
-    private Task CleanUpAsync(string kind, DateTime now) => _factory.UpdateAsync(async db =>
+    private Task CleanUpAsync(string kind, DateTime now, DateTime? from = null) => _factory.UpdateAsync(async db =>
     {
-        var time = TimeProvider.System;
+        var time = new At(now);
+        var since = from ?? now;
         var store = new SettingsStore(db, time);
         await store.SaveAsync(AuditSettings.Section, new AuditSettings { RetentionDays = 30 }, Ct);
         await store.SaveAsync(LogbookSettings.Section, new LogbookSettings { RetentionDays = 30 }, Ct);
         _ = kind switch
         {
-            "audit" => await AuditRetention.PruneAsync(db, time, now, Ct),
-            "logbook" => await LogbookRetention.PruneAsync(db, time, now, Ct),
-            "chat" => await ChatRules.PruneAsync(db, time, new ChatSettings { RetentionDays = 30 }, now, Ct),
-            "healthchecks" => await HealthChecksRunner.PruneAsync(db, time, now, Ct),
-            _ => await SecurityAlertSender.PruneAsync(db, time, now, Ct),
+            "audit" => await AuditRetention.PruneAsync(db, time, since, Ct),
+            "logbook" => await LogbookRetention.PruneAsync(db, time, since, Ct),
+            "chat" => await ChatRules.PruneAsync(db, time, new ChatSettings { RetentionDays = 30 }, since, Ct),
+            "healthchecks" => await HealthChecksRunner.PruneAsync(db, time, since, Ct),
+            _ => await SecurityAlertSender.PruneAsync(db, time, since, Ct),
         };
     });
 
@@ -148,4 +153,9 @@ public sealed class UndatedEntriesTests : IDisposable
         "healthchecks" => db.HealthCheckResults.Select(r => r.Detail),
         _ => db.SecurityAlertDeliveries.Select(d => d.Detail!),
     }).Order().ToListAsync(Ct));
+
+    private sealed class At(DateTime now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => new(now);
+    }
 }
