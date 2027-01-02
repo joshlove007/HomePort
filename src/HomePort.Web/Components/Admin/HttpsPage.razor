@@ -451,7 +451,7 @@
     private protected override async Task LoadAsync()
     {
         var (json, pending) = await ReadAsync(async db =>
-            ((await db.Settings.FindAsync(HttpsSettings.Section))?.Json, (await AddressSettings.ReadAsync(db, CancellationToken.None)).Settings.Pending));
+            ((await db.Settings.FindAsync(HttpsSettings.Section))?.Json, (await Changing.ReadAsync(db, CancellationToken.None)).Settings.Pending));
         _saved = HttpsSettings.Parse(json) ?? new HttpsSettings();
         _waiting = pending?.Sections.Exists(section => section.Section == HttpsSettings.Section) == true;
         (_state, _port, _redirectPort) = (_saved.State, _saved.Port, _saved.RedirectPort);

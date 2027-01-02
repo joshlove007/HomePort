@@ -262,10 +262,11 @@ internal static partial class CertificatesAdmin
 
     private static async Task<List<string>> DomainsAsync(AdminCall call, CancellationToken cancellationToken)
     {
-        var options = call.Services.GetRequiredService<HomePortOptions>();
+        // Without a change that's waiting: the certificate would stay when that's undone.
+        var address = (await Address.AddressInForce.ReadAsync(call.Db, call.Services.GetRequiredService<HomePortOptions>(), cancellationToken)).Settled;
         var gate = await call.Services.GetRequiredService<SettingsStore>().GetAsync<GateSettings>(GateSettings.Section, cancellationToken);
-        var host = Uri.TryCreate(options.PublicUrl, UriKind.Absolute, out var portal) ? portal.HostName() : null;
-        return [.. new[] { gate.AppDomain, options.CookieDomain?.Trim().TrimStart('.'), host }.Select(CertificateNames.Normalize).OfType<string>()];
+        var host = Uri.TryCreate(address.PublicUrl, UriKind.Absolute, out var portal) ? portal.HostName() : null;
+        return [.. new[] { gate.AppDomain, address.CookieDomain?.Trim().TrimStart('.'), host }.Select(CertificateNames.Normalize).OfType<string>()];
     }
 
     private static bool IsWithin(string name, string domain) => name == domain || name.EndsWith("." + domain, StringComparison.Ordinal);

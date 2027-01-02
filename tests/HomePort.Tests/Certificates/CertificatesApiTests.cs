@@ -532,7 +532,7 @@ public sealed class CertificatesApiTests : IDisposable
         Assert.Equal(HttpStatusCode.OK, (await GetAsync()).Status);
         Assert.Equal((HttpStatusCode.Forbidden, "auth.scope"), Of(await AskAsync("more")));
         _token = await TokenAsync([.. AgentScopes.Names.Except([AgentScopes.CertificatesRead, AgentScopes.CertificatesWrite, AgentScopes.AdminHigh, AgentScopes.LogbookWrite,
-            AgentScopes.SigninWrite])]);
+            AgentScopes.SigninWrite, AgentScopes.AddressWrite])]);
         Assert.Equal((HttpStatusCode.Forbidden, "auth.scope"), Of(await GetAsync()));
         Assert.Equal((HttpStatusCode.Forbidden, "auth.scope"), Of(await DeleteAsync("wildcard", "*")));
 

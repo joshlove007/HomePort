@@ -16,11 +16,10 @@ internal static class LinkedSignIns
         var config = await OidcConfig.LoadAsync(settings, cancellationToken);
         var links = await db.ExternalLogins.AsNoTracking().Where(l => l.UserId == userId).Select(l => new { l.Provider, l.Issuer, l.Linked }).ToListAsync(cancellationToken);
         // While HomePort follows SHIP, only that SHIP signs anyone in. A link to another one stays, unused.
-        var ship = await ShipMode.AddressAsync(db, cancellationToken) is { } address ? (Issuer: address, Providers: await ShipMode.ProviderIdsAsync(db, cancellationToken)) : default;
-        var following = await ShipMode.IsOnAsync(db, cancellationToken);
+        var ship = await ShipMode.NowAsync(db, cancellationToken, config);
         return [.. links.Where(l => ExternalLoginKinds.IsSso(l.Provider))
             .Select(l => new LinkedSignIn(l.Provider, OidcPresets.Find(l.Provider) is { } preset ? preset.NameFor(config.GetProvider(preset.Id)) : l.Provider, l.Linked,
-                config.IsUsable(l.Provider) && (!following || (l.Issuer == ship.Issuer && ship.Providers.Contains(l.Provider)))))
+                config.IsUsable(l.Provider) && (!ship.On || ship.IsShip(l.Provider, l.Issuer))))
             .OrderBy(l => l.Name, StringComparer.OrdinalIgnoreCase)];
     }
 

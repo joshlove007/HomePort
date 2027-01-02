@@ -37,8 +37,9 @@ internal static class HttpsAdmin
         }
 
         var store = call.Services.GetRequiredService<SettingsStore>();
+        await call.Services.GetRequiredService<AddressChanges>().SettleAsync(call.Services, call.Now, cancellationToken);
         var before = HttpsSettings.Parse((await call.Db.Settings.FindAsync([HttpsSettings.Section], cancellationToken))?.Json) ?? new HttpsSettings();
-        if ((await AddressSettings.ReadAsync(call.Db, cancellationToken)).Settings.Pending?.Sections.Exists(section => section.Section == HttpsSettings.Section) == true)
+        if ((await call.Services.GetRequiredService<AddressChanges>().ReadAsync(call.Db, cancellationToken)).Settings.Pending?.Sections.Exists(section => section.Section == HttpsSettings.Section) == true)
         {
             return new AdminError(StatusCodes.Status409Conflict, "The last change is still waiting. Confirm or undo it on Address and network first.", Code: "address.pending");
         }
@@ -205,11 +206,13 @@ internal static class HttpsAdmin
     /// <summary>
     /// For the <c>admin</c> command, when the settings lock everybody out: https off and on no address in particular, so the
     /// http port answers everywhere again, whatever is waiting. The ports stay written down. False when it was so already.
+    /// <see cref="HttpsSettings.ResetAt"/> is written even then: a running HomePort can know of a change that the address row
+    /// doesn't show any more, and undoing that would bring https back.
     /// </summary>
     public static async Task<bool> ResetAsync(AdminCall call, CancellationToken cancellationToken)
     {
         var store = call.Services.GetRequiredService<SettingsStore>();
-        var (addresses, _, _) = await AddressSettings.ReadAsync(call.Db, cancellationToken);
+        var (addresses, json, state) = await AddressSettings.ReadAsync(call.Db, cancellationToken);
         var waiting = addresses.Pending?.Sections.Exists(section => section.Section == HttpsSettings.Section) == true;
         if (waiting)
         {
@@ -219,17 +222,18 @@ internal static class HttpsAdmin
         }
 
         var saved = HttpsSettings.Parse((await call.Db.Settings.FindAsync([HttpsSettings.Section], cancellationToken))?.Json);
-        if (saved is { State: HttpsState.Off, Address: null } && !waiting)
+        // The address row stays as it is when nobody can tell here whether a change waits: HomePort goes back to the addresses it knows.
+        var already = saved is { State: HttpsState.Off, Address: null } && !waiting && state == AddressRowState.Readable && (json is null || !AddressSettings.EndsNoWait(json));
+        saved ??= new HttpsSettings();
+        (saved.State, saved.Address, saved.ResetAt) = (HttpsState.Off, null, call.Now);
+        await store.SaveAsync(HttpsSettings.Section, saved, cancellationToken);
+        if (!already)
         {
-            return false;
+            AdminAudit.Add(call, ResetAction, "HomePort's own HTTPS off, and its http port open on every address again");
+            await call.Db.SaveChangesAsync(cancellationToken);
         }
 
-        saved ??= new HttpsSettings();
-        (saved.State, saved.Address) = (HttpsState.Off, null);
-        await store.SaveAsync(HttpsSettings.Section, saved, cancellationToken);
-        AdminAudit.Add(call, ResetAction, "HomePort's own HTTPS off, and its http port open on every address again");
-        await call.Db.SaveChangesAsync(cancellationToken);
-        return true;
+        return !already;
     }
 
     /// <summary>This machine's own addresses that https could be limited to, for the page to offer.</summary>

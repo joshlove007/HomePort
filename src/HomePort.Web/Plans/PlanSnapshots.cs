@@ -1,9 +1,11 @@
 using System.Globalization;
 using System.Text.Json;
 using HomePort.Data;
+using HomePort.Web.Address;
 using HomePort.Web.Admin;
 using HomePort.Web.Gate;
 using HomePort.Web.Gate.Proxy;
+using HomePort.Web.Hosting;
 using HomePort.Web.Tabs;
 using Microsoft.EntityFrameworkCore;
 
@@ -15,7 +17,7 @@ internal sealed record FieldChange(string Label, string? Before, string? After);
 /// <summary>An item a step adds, changes or removes ("Tab", "Plex", "change"), with the fields that differ.</summary>
 internal sealed record ItemChange(string Kind, string Name, string Action, IReadOnlyList<FieldChange> Fields);
 
-/// <summary>An item a step touches: a tab, category or gated app by id, a menu order or the gate's LAN networks.</summary>
+/// <summary>An item a step touches: a tab, category or gated app by id, a menu order, the gate's LAN networks or HomePort's address settings.</summary>
 internal sealed record ItemRef(string Kind, int Id)
 {
     public const string Tab = "tab";
@@ -24,6 +26,7 @@ internal sealed record ItemRef(string Kind, int Id)
     public const string TabOrder = "tab-order";
     public const string CategoryOrder = "category-order";
     public const string GateLan = "gate-lan";
+    public const string Address = "address";
 }
 
 /// <summary>
@@ -139,6 +142,9 @@ internal static class PlanSnapshots
                 }
 
                 break;
+            case PlanOps.AddressUpdate:
+                refs.Add(new(ItemRef.Address, 0));
+                break;
             default:
                 var (file, _) = GateImport.Read(step.BodyText);
                 refs.AddRange((await ImportedAppsAsync(call, file, cancellationToken)).Select(n => n.Value).OfType<int>().Select(appId => new ItemRef(ItemRef.App, appId)));
@@ -219,10 +225,55 @@ internal static class PlanSnapshots
                     var lan = gate.LanNetworks.Count == 0 ? None : string.Join(", ", gate.LanNetworks);
                     found.Add(new(item, "Gate", "settings", [("LAN networks", lan)], lan));
                     break;
+                case ItemRef.Address:
+                    found.Add(new(item, HomePortItem, "address and network settings", await AddressFieldsAsync(call, cancellationToken), await AddressIdentityAsync(call, settled: false, cancellationToken)));
+                    break;
             }
         }
 
         return found;
+    }
+
+    // The values in use, with the page's labels.
+    private static async Task<List<(string, string)>> AddressFieldsAsync(AdminCall call, CancellationToken cancellationToken)
+    {
+        var settings = (await call.Services.GetRequiredService<AddressChanges>().ReadAsync(call.Db, cancellationToken)).Settings;
+        var values = AddressSnapshot.From(call.Services.GetRequiredService<HomePortOptions>().Compose, settings).Snapshot;
+        var saved = settings.Saved;
+        return
+        [
+            ("Public address", Value(values.PublicUrl, saved.PublicUrl)),
+            ("Trusted proxies", Value(string.Join("\n", values.TrustedProxyNetworks), saved.TrustedProxyNetworks)),
+            ("Sites that may show HomePort", Value(string.Join("\n", values.FrameAncestors), saved.FrameAncestors)),
+            ("Cookie domain", Value(values.CookieDomain, saved.CookieDomain)),
+            ("Additional names", Value(string.Join("\n", values.AdditionalHosts), saved.AdditionalHosts)),
+        ];
+
+        static string Value(string? value, object? saved) => (string.IsNullOrEmpty(value) ? None : value) + (saved is null ? FromCompose : string.Empty);
+    }
+
+    private const string HomePortItem = "HomePort";
+    private const string FromCompose = " (from Compose)";
+
+    /// <summary>For an address setting whose value stays and only comes from elsewhere: that value, and whether it's saved from now on.</summary>
+    public static (string Value, bool Saved)? OnlySource(ItemChange item, FieldChange field) =>
+        item.Kind != HomePortItem || field is not { Before: { } before, After: { } after } ? null
+        : before == after + FromCompose ? (after, true)
+        : after == before + FromCompose ? (before, false)
+        : null;
+
+    /// <summary>What a change is about: "tab", or "HomePort's" before "address and network settings".</summary>
+    public static string KindWords(ItemChange item) => item.Kind == HomePortItem ? "HomePort's" : item.Kind.ToLowerInvariant();
+
+    /// <summary>
+    /// The address settings as they are saved, over the Compose values: never the waiting change's own id or end, which a
+    /// second run wouldn't repeat.
+    /// </summary>
+    /// <param name="settled">Without a change that's waiting, which isn't what a plan starts from.</param>
+    public static async Task<string> AddressIdentityAsync(AdminCall call, bool settled, CancellationToken cancellationToken)
+    {
+        var settings = (await call.Services.GetRequiredService<AddressChanges>().ReadAsync(call.Db, cancellationToken)).Settings;
+        return AdminApi.ETags.For(new { saved = settled ? settings.Settled : settings.Saved, compose = call.Services.GetRequiredService<HomePortOptions>().Compose });
     }
 
     /// <summary>

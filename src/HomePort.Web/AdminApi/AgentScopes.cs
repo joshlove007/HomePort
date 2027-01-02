@@ -47,6 +47,12 @@ internal static class AgentScopes
     public const string SigninWrite = "signin:write";
 
     /// <summary>
+    /// Changing HomePort's address and network settings directly (<c>PATCH /address</c>), which takes <see cref="AdminHigh"/>
+    /// too. Given and limited like <see cref="SigninWrite"/>. Agents and services make a plan (<c>address.update</c>).
+    /// </summary>
+    public const string AddressWrite = "address:write";
+
+    /// <summary>
     /// The interim scope for High-risk changes until plans can be approved: only an Admin confirming with a two-factor
     /// code can put it on a token, for at most <see cref="HighMaxLifetime"/>, and never a token or the setup call.
     /// </summary>
@@ -75,6 +81,7 @@ internal static class AgentScopes
         (CertificatesRead, "Read HomePort's certificates: names, dates, issuer and state. Never a private key."),
         (CertificatesWrite, "Get certificates for HomePort and remove its own, for Rigging's service token only. HomePort makes the keys and never gives them out; you confirm it's you."),
         (SigninWrite, "Change how people sign in: the sign-in page, the directory, single sign-on, recovery and sign-up. Nearly all of it needs admin:high too. For a script's token only; you confirm it's you."),
+        (AddressWrite, "Change HomePort's address and network settings without a plan, which needs read and admin:high too. A change undoes itself unless an Admin keeps it. For a script's token only; you confirm it's you."),
         (LogbookWrite, "Send signed Logbook events, for Rigging's or SHIP's service token only, and on its own."),
         (AdminHigh, "High-risk changes (sign-in, Admins, the gate's doors) without a plan approval. At most 24 hours; you confirm it's you."),
     ];

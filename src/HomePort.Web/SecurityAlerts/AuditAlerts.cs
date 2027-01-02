@@ -277,9 +277,11 @@ internal static partial class AuditAlerts
                     "the gate) without anyone approving them. Revoke it on the API tokens page if this wasn't planned.",
                     entry.Time, "protection-off:admin-high:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username));
                 break;
+            // One alert each: a token waits before its next one (AddressSettings.TokenPause), and a plan's is approved by an Admin. What
+            // comes of a change on trial (kept, undone, or given up for an Admin's) says nothing new.
             case Address.AddressChanges.UpdateAction:
                 scan.Raise(new SecurityAlert(SecurityEvent.ProtectionOff, "Address or network settings changed",
-                    $"{By(entry)} changed HomePort's address and network settings (public address, trusted proxies, frames, cookies or names). " +
+                    $"{await WhoAsync(scan, entry, cancellationToken)} changed HomePort's address and network settings (public address, trusted proxies, frames, cookies or names). " +
                     "The audit log says what. Change it back on Admin > Address and network if this wasn't planned.",
                     entry.Time, "protection-off:address:" + entry.Id.ToString(CultureInfo.InvariantCulture), entry.Username)
                 { Always = true });
@@ -860,6 +862,19 @@ internal static partial class AuditAlerts
 
     // As the alerts about it say: the number, never the name somebody gave it.
     private static string? ByToken(AuditEntry entry) => IsByToken(entry) ? $"API token {entry.Via!.Split(':')[^1]} of {Name(entry.Username)}" : null;
+
+    /// <summary>Who changed it: a person, a token by itself, or the Admin who approved a token's plan. The token is named.</summary>
+    private static async Task<string> WhoAsync(ScanContext scan, AuditEntry entry, CancellationToken cancellationToken)
+    {
+        var (kind, id) = entry.Via?.Split(':') is [var before, var after] ? (before, after) : (null, null);
+        var planned = kind == Admin.AdminVia.Plan;
+        var tokenId = planned ? await scan.Db.AgentPlans.AsNoTracking().Where(p => p.Id == id).Select(p => p.CreatedByTokenId).FirstOrDefaultAsync(cancellationToken)
+            : int.TryParse(id, NumberStyles.None, CultureInfo.InvariantCulture, out var number) ? number : null;
+        var name = tokenId is null ? null : await scan.Db.ApiTokens.AsNoTracking().Where(t => t.Id == tokenId).Select(t => t.Name).FirstOrDefaultAsync(cancellationToken);
+        var token = tokenId is null ? null : string.Create(CultureInfo.InvariantCulture, $"API token {tokenId}") + (name is null ? string.Empty : $" (\"{Name(name)}\")");
+        return planned ? $"{By(entry)} approved a plan{(token is null ? string.Empty : $" of {token}")}, which"
+            : token is null ? By(entry) : $"{token} of {By(entry)}";
+    }
 
     private static string By(AuditEntry entry) => entry.Username is null ? "Someone" : Name(entry.Username);
 

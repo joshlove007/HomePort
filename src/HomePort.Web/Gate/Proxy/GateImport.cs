@@ -257,6 +257,7 @@ internal static class GateImport
         var gateLan = GateRules.ParseNetworks((await settings.GetAsync<GateSettings>(GateSettings.Section)).LanNetworks?.OfType<string>() ?? []).Networks;
         var userIds = users.Select(u => u.Id).ToHashSet();
         var groupIds = groups.Select(g => g.Id).ToHashSet();
+        var address = await Address.AddressInForce.ReadAsync(db, options, CancellationToken.None);
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var (item, index) in (file.Apps ?? []).Select((item, index) => (item, index)))
         {
@@ -276,7 +277,7 @@ internal static class GateImport
             }
 
             // HomePort's own host is never an app of the file's (path-mode apps live there; the form refuses it).
-            if (Uri.TryCreate(options.PublicUrl, UriKind.Absolute, out var portal) && host == GateSettings.NormalizeHostName(portal.HostName()))
+            if (address.IsPortalHost(host))
             {
                 errors.Add($"{host}: that is HomePort's own host; it can't be gated.");
                 continue;

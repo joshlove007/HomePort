@@ -160,6 +160,9 @@ internal sealed record AdminCall(IServiceProvider Services, CurrentUser Caller, 
     /// </summary>
     public List<Gate.Proxy.GateLoosened>? LoosenedNotes { get; init; }
 
+    /// <summary>The name the person's browser has HomePort open at, when the page says so: a plan's address change is checked against it.</summary>
+    public string? RequestHost { get; init; }
+
     /// <summary>
     /// Hears that the save asked for something to be confirmed as a loosening: who gets admin rights, or who says who
     /// somebody is. For the alert about a token's change (<see cref="TokenFields.After"/>). Null where nobody needs to know.

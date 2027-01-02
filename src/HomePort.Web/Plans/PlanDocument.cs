@@ -7,7 +7,7 @@ namespace HomePort.Web.Plans;
 
 /// <summary>
 /// What a plan's step does. Each is one of the admin API's own writes, run by the same code
-/// (docs/admin-api.md "Plans"): tabs, categories and the gate.
+/// (docs/admin-api.md "Plans"): tabs, categories, the gate, and HomePort's address and network settings.
 /// </summary>
 internal static class PlanOps
 {
@@ -23,8 +23,14 @@ internal static class PlanOps
     public const string GateAppDelete = "gate.app.delete";
     public const string GateImport = "gate.import";
 
+    /// <summary>
+    /// Tries new address and network settings, which undo themselves unless an Admin keeps them. Always the plan's only step:
+    /// the undo would leave what the others did.
+    /// </summary>
+    public const string AddressUpdate = "address.update";
+
     public static readonly IReadOnlyList<string> All =
-        [TabCreate, TabUpdate, TabDelete, TabOrder, CategoryCreate, CategoryUpdate, CategoryDelete, CategoryOrder, GateAppUpdate, GateAppDelete, GateImport];
+        [TabCreate, TabUpdate, TabDelete, TabOrder, CategoryCreate, CategoryUpdate, CategoryDelete, CategoryOrder, GateAppUpdate, GateAppDelete, GateImport, AddressUpdate];
 
     /// <summary>Steps that name an existing item by <c>id</c>.</summary>
     public static bool HasId(string op) => op is TabUpdate or TabDelete or CategoryUpdate or CategoryDelete or GateAppUpdate or GateAppDelete;
@@ -74,6 +80,10 @@ internal sealed class PlanRequest
 internal sealed record PlanStep(
     string Op, int? Id, string? Category, JsonElement? Body, string Precondition, string Risk, IReadOnlyList<string> Reasons, string? Outcome = null)
 {
+    /// <summary>For <c>address.update</c>: what HomePort warned about when the plan was made. Approving accepts exactly these.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? Warnings { get; init; }
+
     /// <summary>The body as JSON text (a <c>gate.import</c> step's import file).</summary>
     [JsonIgnore]
     public string BodyText => Body is { } body ? body.GetRawText() : "{}";

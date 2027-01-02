@@ -1381,6 +1381,44 @@ public sealed partial class SettingsApiTests
         }
     }
 
+    /// <summary>
+    /// A change of the address settings or of HomePort's own HTTPS alerts each time and is never held back, whoever made it, and nothing
+    /// of the kind holds another back. What happens to one on trial afterwards (kept, undone, back to the Compose values) is no alert.
+    /// </summary>
+    [Theory]
+    [InlineData(Web.Address.AddressChanges.UpdateAction, null, true)]
+    [InlineData(Web.Address.AddressChanges.UpdateAction, "api:9411", true)]
+    [InlineData(Web.Address.AddressChanges.UpdateAction, "plan:summary", true)]
+    [InlineData(Web.Https.HttpsAdmin.UpdateAction, null, true)]
+    [InlineData(Web.Https.HttpsAdmin.ResetAction, null, true)]
+    [InlineData(Web.Address.AddressChanges.ConfirmAction, null, false)]
+    [InlineData(Web.Address.AddressChanges.UndoAction, null, false)]
+    [InlineData(Web.Address.AddressChanges.UndoAction, "api:9411", false)]
+    [InlineData(Web.Address.AddressChanges.ResetAction, null, false)]
+    public async Task Each_change_of_the_address_or_https_alerts_by_itself(string action, string? via, bool alerts)
+    {
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+        var now = DateTime.UtcNow;
+        var throttle = new SecurityAlertThrottle();
+        var raised = new List<SecurityAlert>();
+        var scan = new ScanContext(db, new SecurityAlertSettings(), new FailedSignInCounter(), raised.Add, new SecurityAlertState { GateOn = true });
+        const int Changes = SecurityAlertThrottle.OrdinaryPlaces + 2;
+        for (var i = 0; i < Changes; i++)
+        {
+            await AuditAlerts.ClassifyAsync(scan, new AuditEntry { Id = 9_500_000_000 + i, Action = action, Detail = "Trusted proxies", Username = "somebody", Via = via, Time = now }, Cancel);
+        }
+
+        Assert.Equal(alerts ? Changes : 0, raised.Count);
+        Assert.All(raised, alert =>
+        {
+            Assert.True(alert.Always);
+            Assert.Contains("somebody", alert.Text, StringComparison.Ordinal);
+            Assert.True(via != "api:9411" || alert.Text.Contains("API token 9411 of somebody", StringComparison.Ordinal), alert.Text);
+            Assert.True(throttle.TryPass(alert, now, out var extra) && extra.Count == 0);
+        });
+    }
+
     private sealed record DirectoryView(bool Enabled, string Mode, string Host, string BaseDn, string Suffix)
     {
         public Web.Settings.SettingsApiEndpoints.DirectoryArea Area => new() { Enabled = Enabled, Mode = Mode, Hosts = [Host + ".example.com"], BaseDn = BaseDn, UserSuffix = Suffix };

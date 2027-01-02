@@ -24,6 +24,7 @@ internal static class ApiTokenScopeWords
         AgentScopes.CertificatesRead => "See HomePort's certificates",
         AgentScopes.CertificatesWrite => "Get certificates for HomePort",
         AgentScopes.SigninWrite => "Change how people sign in",
+        AgentScopes.AddressWrite => "Change HomePort's address and network settings",
         AgentScopes.LogbookWrite => "Send Logbook events",
         ApiTokenScopes.ConfigRead => "Read the settings",
         ApiTokenScopes.ConfigWrite => "Change app passwords and keys",
