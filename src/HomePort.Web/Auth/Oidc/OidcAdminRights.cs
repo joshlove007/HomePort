@@ -50,7 +50,7 @@ internal static class OidcAdminRights
         // While HomePort follows SHIP, SHIP's groups decide and none of this counts until that stops. A mapping that waits is only
         // let go by an answer, so that's asked now too.
         if (!whileFollowing && await ShipMode.IsOnAsync(db, cancellationToken) &&
-            OidcPresets.All.All(p => before.GetProvider(p.Id).HeldGroups is not { Count: > 0 } held || held.All(after.GetProvider(p.Id).Holds)))
+            OidcPresets.All.All(p => before.GetProvider(p.Id).HeldGroups.All(after.GetProvider(p.Id).Holds)))
         {
             return null;
         }
@@ -83,7 +83,7 @@ internal static class OidcAdminRights
             }
 
             var was = before.GetProvider(preset.Id);
-            foreach (var (group, level) in was.HeldGroups is { Count: > 0 } ? AllMappings(after, preset.Id, groups).Where(m => was.Holds(m.Group) && !provider.Holds(m.Group)) : [])
+            foreach (var (group, level) in was.HeldGroups.Count > 0 ? AllMappings(after, preset.Id, groups).Where(m => was.Holds(m.Group) && !provider.Holds(m.Group)) : [])
             {
                 letGo.Add(new(preset.Id, group, level));
                 if (asked.Count == 0 || asked[^1].Rules != next || !next.Mapped.Contains((group, level)))
@@ -361,7 +361,7 @@ internal static class OidcAdminRights
         // As the save does: User attributes is a page of its own.
         (saved.Attributes, saved.PinnedKeys) = (stored.Attributes, OidcKeyPins.Normalize(form.PinnedKeys));
         var hold = HoldAfter(preset, stored, form, shared, _ => true);
-        saved.HeldGroups = stored.HeldGroups is null ? null : [.. hold.Groups];
+        saved.HeldGroups = [.. hold.Groups];
         saved.HeldFor = hold.For;
         saved.SecretConnected = stored.SecretConnected;
         ForgetTrust(preset, stored, saved, default, loaded);
@@ -384,7 +384,7 @@ internal static class OidcAdminRights
     /// <param name="named">Whether the question named this mapping; before the question, whether it will.</param>
     public static HoldChange HoldAfter(OidcPreset preset, OidcProviderSettings stored, OidcProviderSettings form, OidcSettings shared, Func<string, bool> named)
     {
-        var (held, over) = (stored.HeldGroups ?? [], LetGo(preset, stored, form));
+        var (held, over) = (stored.HeldGroups, LetGo(preset, stored, form));
         var mapped = form.MappingTable(shared);
         var letGo = over.Where(g => mapped.ContainsKey(g.Trim()) && named(g)).ToList();
         var left = over.Count == 0 ? held : [.. held.Where(g => mapped.ContainsKey(g.Trim()) && !named(g))];
@@ -420,7 +420,7 @@ internal static class OidcAdminRights
             if (HeldToo(stored, stored.HeldGroups, before.Global, after.GetProvider(id), after.Global) is { Count: > 0 } more)
             {
                 var provider = FormSnapshot.Copy(after.GetProvider(id));
-                provider.HeldGroups = [.. stored.HeldGroups!, .. more];
+                provider.HeldGroups = [.. stored.HeldGroups, .. more];
                 after = after.With(id, provider);
             }
         }

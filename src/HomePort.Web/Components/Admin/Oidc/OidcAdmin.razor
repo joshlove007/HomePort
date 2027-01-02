@@ -282,7 +282,7 @@ else
         _stored = await ReadStoredAsync();
         // Providers with mappings of their own don't use these.
         var holding = OidcPresets.All.Select(p => (Preset: p, Provider: _config.GetProvider(p.Id))).Where(p => p.Provider is { HeldGroups.Count: > 0, GroupMappings: not { Count: > 0 } }).ToList();
-        _held = [.. holding.SelectMany(p => p.Provider.HeldGroups!)];
+        _held = [.. holding.SelectMany(p => p.Provider.HeldGroups)];
         _heldAt = string.Join(" or ", holding.Select(p => p.Preset.NameFor(p.Provider)));
         _mappingRows = GroupMappingRows.From(_settings.GroupMappings);
         _expiry = OidcExpiry.All(_config, Certificates.Current, Time.GetUtcNow().UtcDateTime);

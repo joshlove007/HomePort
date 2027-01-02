@@ -63,7 +63,7 @@ public sealed partial class ShipConnectTests
         Assert.Null(held.People);
         Assert.Contains(sends is null ? "doesn't say yet" : "doesn't show HomePort a group with this name", held.Unknown, StringComparison.Ordinal);
         Assert.NotNull(await HeldMappings.AllowAsync(_app.Scopes, admin.User, held with { People = new Dictionary<Guid, string>(), Unknown = null }, Confirmed.Passed, Ct));
-        Assert.Equal(["Crew"], (await ProviderAsync()).HeldGroups!);
+        Assert.Equal(["Crew"], (await ProviderAsync()).HeldGroups);
     }
 
     [Fact]
@@ -115,7 +115,7 @@ public sealed partial class ShipConnectTests
         };
 
         Assert.Equal(HeldMappings.Changed, (await HeldMappings.AllowAsync(_app.Scopes, admin.User, seen, Confirmed.Passed, Ct))?.Message);
-        Assert.Equal(["Crew"], (await ProviderAsync()).HeldGroups!);
+        Assert.Equal(["Crew"], (await ProviderAsync()).HeldGroups);
     }
 
     [Fact]
@@ -130,7 +130,7 @@ public sealed partial class ShipConnectTests
 
         Assert.Contains("preferred_username", held.Unknown, StringComparison.Ordinal);
         Assert.NotNull(await HeldMappings.AllowAsync(_app.Scopes, admin.User, seen, Confirmed.Passed, Ct));
-        Assert.Equal(["Crew"], (await ProviderAsync()).HeldGroups!);
+        Assert.Equal(["Crew"], (await ProviderAsync()).HeldGroups);
     }
 
     [Theory]
@@ -153,7 +153,7 @@ public sealed partial class ShipConnectTests
         };
 
         Assert.Equal(HeldMappings.Changed, (await HeldMappings.AllowAsync(_app.Scopes, admin.User, seen, Confirmed.Passed, Ct))?.Message);
-        Assert.Equal(["Crew"], (await ProviderAsync()).HeldGroups!);
+        Assert.Equal(["Crew"], (await ProviderAsync()).HeldGroups);
     }
 
     [Fact]
@@ -208,12 +208,12 @@ public sealed partial class ShipConnectTests
         // About another group, or nobody was asked: it stays.
         Assert.Equal(OidcAdminActions.HeldChanged, await SaveFormAsync(admin, form, question with { LetGo = [new(OidcPresets.Ship, "Others", level)] }));
         Assert.Null(await SaveFormAsync(admin, form, null));
-        Assert.Equal(("other-client", "Crew"), ((await ProviderAsync()).ClientId, Assert.Single((await ProviderAsync()).HeldGroups!)));
+        Assert.Equal(("other-client", "Crew"), ((await ProviderAsync()).ClientId, Assert.Single((await ProviderAsync()).HeldGroups)));
 
         // What was asked is about the settings as they are now.
         question = await AskAsync(form);
         Assert.Null(await SaveFormAsync(admin, form, question));
-        Assert.Empty((await ProviderAsync()).HeldGroups!);
+        Assert.Empty((await ProviderAsync()).HeldGroups);
         Assert.Null((await ProviderAsync()).HeldFor);
     }
 
@@ -235,7 +235,7 @@ public sealed partial class ShipConnectTests
         var question = await AskAsync(form);
         Assert.Empty(question?.LetGo ?? []);
         Assert.Null(await SaveFormAsync(admin, form, question is null ? null : question with { LetGo = [new(OidcPresets.Ship, "Crew", GroupLevels.Admin)] }));
-        Assert.Equal(("other-client", "Crew"), ((await ProviderAsync()).ClientId, Assert.Single((await ProviderAsync()).HeldGroups!)));
+        Assert.Equal(("other-client", "Crew"), ((await ProviderAsync()).ClientId, Assert.Single((await ProviderAsync()).HeldGroups)));
         Assert.False((await HeldAsync(admin)).Elsewhere);
     }
 
@@ -266,7 +266,7 @@ public sealed partial class ShipConnectTests
 
         Assert.Equal(OidcAdminActions.HeldChanged, await SaveFormAsync(admin, form, question));
 
-        Assert.Equal(["Crew"], (await ProviderAsync()).HeldGroups!);
+        Assert.Equal(["Crew"], (await ProviderAsync()).HeldGroups);
     }
 
     /// <summary>What another Admin may save while the question is open.</summary>
@@ -327,10 +327,10 @@ public sealed partial class ShipConnectTests
         await MeanwhileAsync(what);
 
         Assert.Equal(OidcAdminActions.HeldChanged, await SaveFormAsync(admin, form, asked));
-        Assert.Equal((FakeShip.Origin, "Crew"), (ShipSignIn.Origin((await ProviderAsync()).DiscoveryUrl), Assert.Single((await ProviderAsync()).HeldGroups!)));
+        Assert.Equal((FakeShip.Origin, "Crew"), (ShipSignIn.Origin((await ProviderAsync()).DiscoveryUrl), Assert.Single((await ProviderAsync()).HeldGroups)));
         // Asked again, it goes by what's true now.
         Assert.Null(await SaveFormAsync(admin, form, await AskAsync(form)));
-        Assert.Empty((await ProviderAsync()).HeldGroups!);
+        Assert.Empty((await ProviderAsync()).HeldGroups);
     }
 
     [Theory]
@@ -350,7 +350,7 @@ public sealed partial class ShipConnectTests
         await MeanwhileAsync(what);
 
         Assert.Equal(OidcAdminActions.HeldChanged, (await HeldMappings.LetGoAsync(_app.Scopes, admin.User, OidcPresets.Ship, asked, Confirmed.Passed, Ct))?.Message);
-        Assert.Equal(["Crew"], (await ProviderAsync()).HeldGroups!);
+        Assert.Equal(["Crew"], (await ProviderAsync()).HeldGroups);
         var again = (await HeldMappings.QuestionAsync(_app.Scopes, OidcPresets.Ship, Ct))!;
         Assert.Equal(what == "updates", again.Text.Contains("everyone in \"Crew\" becomes an Admin", StringComparison.Ordinal));
         Assert.Null(await HeldMappings.LetGoAsync(_app.Scopes, admin.User, OidcPresets.Ship, again, Confirmed.Passed, Ct));
@@ -461,12 +461,12 @@ public sealed partial class ShipConnectTests
             Assert.Null(await OidcAdminActions.SaveGlobalAsync(_app.Scopes, admin.User, shared, Confirmed.Passed, Ct));
         }
 
-        Assert.Equal(["Crew"], (await ProviderAsync()).HeldGroups!);
+        Assert.Equal(["Crew"], (await ProviderAsync()).HeldGroups);
         // Nor does saving the provider after that, without a yes that names it.
         var form = FormSnapshot.Copy(await ProviderAsync());
         form.Name = "Our SHIP";
         Assert.Null(await SaveFormAsync(admin, form, null));
-        Assert.Equal(("Our SHIP", "Crew"), ((await ProviderAsync()).Name, Assert.Single((await ProviderAsync()).HeldGroups!)));
+        Assert.Equal(("Our SHIP", "Crew"), ((await ProviderAsync()).Name, Assert.Single((await ProviderAsync()).HeldGroups)));
         Assert.Contains("\"Crew\"", (await AskAsync(form))!.Text, StringComparison.Ordinal);
     }
 
@@ -529,14 +529,14 @@ public sealed partial class ShipConnectTests
         var form = FormSnapshot.Copy(await ProviderAsync());
         form.GroupMappings = new() { ["Crew"] = GroupLevels.Admin, ["/Crew"] = GroupLevels.CoAdmin };
         Assert.Null(await SaveFormAsync(admin, form, await AskAsync(form)));
-        Assert.Equal(["Crew", "/Crew"], (await ProviderAsync()).HeldGroups!);
+        Assert.Equal(["Crew", "/Crew"], (await ProviderAsync()).HeldGroups);
         Assert.Contains(await _app.WithDbAsync(db => db.AuditLog.Where(a => a.Action == OidcAdminActions.AdminGroupsAction).ToListAsync(Ct)), a => a.Detail!.Contains("/Crew", StringComparison.Ordinal));
 
         form = await FormElsewhereAsync();
         var asked = (await AskAsync(form))!;
         Assert.Equal(["/Crew", "Crew"], asked.LetGo.Select(m => m.Group).Order(StringComparer.Ordinal));
         Assert.Null(await SaveFormAsync(admin, form, asked));
-        Assert.Empty((await ProviderAsync()).HeldGroups!);
+        Assert.Empty((await ProviderAsync()).HeldGroups);
     }
 
     [Fact]
@@ -552,7 +552,7 @@ public sealed partial class ShipConnectTests
         var asked = await OidcAdminRights.QuestionAsync(_app.Scopes, now => now.With(OidcPresets.Ship, OidcAdminRights.AsSaved(Ship, now.GetProvider(OidcPresets.Ship), form, now.Global, loaded)), Ct);
 
         Assert.Null(await OidcAdminActions.SaveProviderAsync(_app.Scopes, admin.User, OidcPresets.Ship, form, "another-secret", Confirmed.Passed, Ct, loaded: loaded, agreed: asked));
-        Assert.Empty((await ProviderAsync()).HeldGroups!);
+        Assert.Empty((await ProviderAsync()).HeldGroups);
     }
 
     [Theory]
@@ -579,7 +579,7 @@ public sealed partial class ShipConnectTests
         }
 
         Assert.Equal(changed ? OidcAdminActions.HeldChanged : null, await ShipSignIn.SaveAsync(_app.Scopes, admin.User, request, Ct, Confirmed.Passed, loaded: loaded, agreed: asked));
-        Assert.Equal((!changed, changed ? 1 : 0), ((await ConfigAsync()).Global.Enabled, (await ProviderAsync()).HeldGroups!.Count));
+        Assert.Equal((!changed, changed ? 1 : 0), ((await ConfigAsync()).Global.Enabled, (await ProviderAsync()).HeldGroups.Count));
     }
 
     [Fact]
@@ -599,10 +599,10 @@ public sealed partial class ShipConnectTests
         await ChangeAsync(p => p.DiscoveryUrl = Elsewhere);
         Assert.Equal(StatusCodes.Status403Forbidden, (await HeldMappings.LetGoAsync(_app.Scopes, (await SignInAsync(GroupLevels.CoAdmin)).User, OidcPresets.Ship, question, Confirmed.Passed, Ct))?.Status);
         Assert.NotNull((await HeldMappings.LetGoAsync(_app.Scopes, admin.User, OidcPresets.Ship, question, new Confirmation(null), Ct))?.Ask);
-        Assert.Equal(["Crew"], (await ProviderAsync()).HeldGroups!);
+        Assert.Equal(["Crew"], (await ProviderAsync()).HeldGroups);
 
         Assert.Null(await HeldMappings.LetGoAsync(_app.Scopes, admin.User, OidcPresets.Ship, question, Confirmed.Passed, Ct));
-        Assert.Empty((await ProviderAsync()).HeldGroups!);
+        Assert.Empty((await ProviderAsync()).HeldGroups);
     }
 
     [Theory]
@@ -685,12 +685,12 @@ public sealed partial class ShipConnectTests
             _app.Ship.Group("Crew", [_app.Ship.Person("anna"), _app.Ship.Person("eve")]);
             await panel.AllowAsync(held);
             await panel.AllowAsync(await HeldAsync(admin));
-            Assert.Equal(["Crew"], (await ProviderAsync()).HeldGroups!);
+            Assert.Equal(["Crew"], (await ProviderAsync()).HeldGroups);
 
             held = await HeldAsync(admin);
             panel.Tick(held, true);
             await panel.AllowAsync(held);
-            Assert.Empty((await ProviderAsync()).HeldGroups!);
+            Assert.Empty((await ProviderAsync()).HeldGroups);
             ((IHandleEvent)panel).HandleEventAsync(new EventCallbackWorkItem(() => { }), null).GetAwaiter().GetResult();
             var html = root.ToHtmlString();
             Assert.Contains("Allowed: Crew gives", html, StringComparison.Ordinal);
@@ -796,7 +796,7 @@ public sealed partial class ShipConnectTests
                 _app.Scopes, admin.User, OidcPresets.Ship, form, SecretStore.Masked, Confirmed.Passed, Ct, agreed: await AskAsync(form)));
         }
 
-        Assert.Equal(["Crew"], (await ProviderAsync()).HeldGroups!);
+        Assert.Equal(["Crew"], (await ProviderAsync()).HeldGroups);
         // A mapping that's gone holds nobody back: nothing would say so, and the Admin said yes to "Owners" by name.
         Assert.Equal(without ? GroupLevels.Admin : before, await LevelAsync(Sent));
 
@@ -822,7 +822,7 @@ public sealed partial class ShipConnectTests
 
         // As the question said: both count.
         var saved = await ProviderAsync();
-        Assert.Equal((0, null), (saved.HeldGroups!.Count, saved.HeldFor));
+        Assert.Equal((0, null), (saved.HeldGroups.Count, saved.HeldFor));
     }
 
     [Theory]
@@ -966,7 +966,7 @@ public sealed partial class ShipConnectTests
         var attempt = await FinishAsync(admin, _ship.Allow(url));
 
         Assert.True(attempt[ConnectPart.SignIn].State == ConnectState.Done, attempt[ConnectPart.SignIn].Message);
-        var held = (await ProviderAsync()).HeldGroups!;
+        var held = (await ProviderAsync()).HeldGroups;
         var mapping = attempt.CountAgain?.SingleOrDefault();
         Assert.Equal((counts, counts || what == "worked"), (mapping is { Group: "Crew", Level: GroupLevels.Admin, Updates: true }, held.Count == 0));
         var audit = await _app.WithDbAsync(db => db.AuditLog.AsNoTracking().Where(a => a.Action == OidcAdminActions.AdminGroupsAction && a.Detail!.Contains("count")).Select(a => a.Detail!).ToListAsync(Ct));

@@ -1325,7 +1325,7 @@ internal sealed partial class ShipConnect(IServiceScopeFactory scopes, ShipConne
                 var was = now.GetProvider(attempt.ProviderId);
                 var next = OidcAdminRights.AsSaved(OidcPresets.Find(attempt.ProviderId)!, was, Submitted(was, attempt, registration), now.Global);
                 // Connecting lets none go, also from an address before this one.
-                next.HeldGroups = [.. was.HeldGroups ?? [], .. held];
+                next.HeldGroups = [.. was.HeldGroups, .. held];
                 return (now with { Global = global }).With(attempt.ProviderId, next);
             }
         }, CancellationToken.None) ?? (rehearse ? Rehearsed : null), CancellationToken.None);

@@ -125,9 +125,10 @@ internal sealed class OidcProviderSettings : ReadableWhenDamaged
     /// <summary>
     /// HomePort's own: mapped groups (the provider's or the shared mappings') that count for nothing here until an Admin
     /// allows each after seeing who it makes an Admin or Co-Admin (<see cref="HeldMappings"/>). Connecting SHIP fills it.
-    /// Somebody in one of them keeps the level they have, and a new account gets what their other groups give.
+    /// Somebody in one of them keeps the level they have, and a new account gets what their other groups give. A stored
+    /// <c>null</c> can't be read: nobody could tell what waited.
     /// </summary>
-    public List<string>? HeldGroups { get; set; } = [];
+    public List<string> HeldGroups { get; set => field = value ?? []; } = [];
 
     /// <summary>
     /// HomePort's own: the address <see cref="HeldGroups"/> were held for (<see cref="OidcAdminRights.AddressText"/>). At any
@@ -326,7 +327,7 @@ internal sealed class OidcProviderSettings : ReadableWhenDamaged
     public Dictionary<string, int> MappingTable(OidcSettings global) => GroupMapper.Table(GroupMappings is { Count: > 0 } own ? own : global.GroupMappings ?? []);
 
     /// <summary>Whether the mapping for <paramref name="key"/> waits for an Admin (<see cref="HeldGroups"/>).</summary>
-    public bool Holds(string key) => HeldGroups?.Contains(key, StringComparer.OrdinalIgnoreCase) == true;
+    public bool Holds(string key) => HeldGroups.Contains(key, StringComparer.OrdinalIgnoreCase);
 
     public bool ShouldUpdateGroups(OidcSettings global) => UpdateGroupsOnLogin switch
     {

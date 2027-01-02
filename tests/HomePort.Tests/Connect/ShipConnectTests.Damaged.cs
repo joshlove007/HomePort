@@ -216,10 +216,10 @@ public sealed partial class ShipConnectTests
         _app.WithDbAsync(db => db.Users.Where(u => u.Id == admin.User.Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.PasswordHash, LocalPasswords.Hash(new User { Username = "x" }, "Correct-horse-1")), Ct));
 
     /// <summary>The provider with a field of somebody's that can't be read, and its held-back mapping still there.</summary>
-    private async Task<string> DamageProviderAsync(string field = "scopes")
+    private async Task<string> DamageProviderAsync(string field = "scopes", string value = "5")
     {
         var row = JsonNode.Parse((await RowAsync(ShipSection))!)!.AsObject();
-        row[field] = 5;
+        row[field] = JsonNode.Parse(value);
         await StoreAsync(ShipSection, row.ToJsonString());
         return row.ToJsonString();
     }
@@ -252,7 +252,7 @@ public sealed partial class ShipConnectTests
         await CanSignInAsync(admin);
         var address = (await ProviderAsync()).DiscoveryUrl;
         await DamageProviderAsync(lost);
-        Assert.Equal(["Crew"], (await ProviderAsync()).HeldGroups!);
+        Assert.Equal(["Crew"], (await ProviderAsync()).HeldGroups);
 
         // As the provider's page does it.
         var (loaded, _) = await OidcAdminActions.SavedProviderAsync(_app.Scopes, OidcPresets.Ship, Ct);
@@ -266,17 +266,64 @@ public sealed partial class ShipConnectTests
 
         var saved = await ProviderAsync();
         Assert.False(saved.Damaged);
-        Assert.Equal(yes ? [] : ["Crew"], saved.HeldGroups!);
+        Assert.Equal(yes ? [] : ["Crew"], saved.HeldGroups);
         Assert.Contains(await _app.WithDbAsync(db => db.AuditLog.AsNoTracking().ToListAsync(Ct)), a => a.Action == SettingsRepair.Action);
     }
 
+    /// <summary>From before anything could wait: nothing waits, and sign-in goes on.</summary>
     [Fact]
-    public async Task When_what_waits_cant_be_read_the_provider_is_off_and_turning_it_on_asks()
+    public async Task A_provider_that_never_had_anything_waiting_is_read_as_before()
     {
         await ConnectedWithLeftoversAsync();
-        await DamageProviderAsync("heldGroups");
+        var row = JsonNode.Parse((await RowAsync(ShipSection))!)!.AsObject();
+        Assert.True(row.Remove("heldGroups") & row.Remove("heldFor") & row.Remove("connectedShip"));
+        await StoreAsync(ShipSection, row.ToJsonString());
+
+        var provider = await ProviderAsync();
+
+        Assert.Equal((false, true), (provider.Damaged, provider.Enabled));
+        Assert.Empty(provider.HeldGroups);
+    }
+
+    /// <summary>Without the address it was held for, nobody can tell that it's another one now, so it goes on waiting.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task What_waits_without_an_address_waits_everywhere(bool missing)
+    {
+        var admin = await ConnectedWithLeftoversAsync();
+        await CanSignInAsync(admin);
+        var row = JsonNode.Parse((await RowAsync(ShipSection))!)!.AsObject();
+        row.Remove("heldFor");
+        if (!missing)
+        {
+            row["heldFor"] = null;
+        }
+
+        await StoreAsync(ShipSection, row.ToJsonString());
+        var (loaded, _) = await OidcAdminActions.SavedProviderAsync(_app.Scopes, OidcPresets.Ship, Ct);
+        Assert.False(loaded.Damaged);
+        Assert.True(loaded.Holds("Crew"));
+        var form = FormSnapshot.Copy(loaded);
+        form.DiscoveryUrl = "https://new.example.test/.well-known/openid-configuration";
+
+        Assert.Null(await OidcAdminActions.SaveProviderAsync(_app.Scopes, admin.User, OidcPresets.Ship, form, "a-new-secret", Confirmed.Passed, Ct, loaded: loaded));
+
+        Assert.Equal(["Crew"], (await ProviderAsync()).HeldGroups);
+    }
+
+    [Theory]
+    [InlineData("5")]
+    [InlineData("null")]
+    [InlineData("[null]")]
+    [InlineData("[\"Crew\",null]")]
+    public async Task When_what_waits_cant_be_read_the_provider_is_off_and_turning_it_on_asks(string value)
+    {
+        await ConnectedWithLeftoversAsync();
+        await DamageProviderAsync("heldGroups", value);
 
         var (loaded, _) = await OidcAdminActions.SavedProviderAsync(_app.Scopes, OidcPresets.Ship, Ct);
+        Assert.True(loaded.Damaged);
         Assert.False((await ProviderAsync()).Enabled);
         Assert.False(loaded.Enabled);
 
