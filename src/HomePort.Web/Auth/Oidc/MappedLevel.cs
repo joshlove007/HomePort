@@ -7,6 +7,12 @@ namespace HomePort.Web.Auth.Oidc;
 /// <param name="WithHeld">What it would be with the waiting ones, set only when one of their groups has such a mapping.</param>
 internal readonly record struct MappedLevel(int? Group, int? WithHeld = null)
 {
+    /// <summary>The mappings it came from, so what waits by the time it's saved can be looked at again (<see cref="Holding"/>).</summary>
+    public IReadOnlyList<MappedMatch>? Matches { get; init; }
+
+    /// <summary>Which of <see cref="Matches"/> counts (<see cref="OidcSettings.GroupMappingMode"/>).</summary>
+    public string? Mode { get; init; }
+
     public static implicit operator MappedLevel(int? group) => new(group);
 
     public static MappedLevel Of(IEnumerable<(int Group, bool Held)> matches, string mode)
@@ -21,6 +27,16 @@ internal readonly record struct MappedLevel(int? Group, int? WithHeld = null)
         // Leaving one out never gives more than it would have given (the first match may be the lower one).
         return new(group is { } other ? Math.Max(other, full) : null, full);
     }
+
+    public static MappedLevel Of(IReadOnlyList<MappedMatch> matches, string mode) =>
+        Of(matches.Select(m => (m.Group, m.Held)), mode) with { Matches = matches, Mode = mode };
+
+    /// <summary>
+    /// The same with the mappings that wait now: a sign-in can take minutes (the two-factor code), and one held meanwhile doesn't
+    /// count for it. One that waited when it began goes on waiting for it.
+    /// </summary>
+    public MappedLevel Holding(Func<string, bool> holds) =>
+        Matches is null || Mode is null ? this : Of([.. Matches.Select(m => m with { Held = m.Held || holds(m.Key) })], Mode);
 
     /// <summary>
     /// The group for an account that's in <paramref name="current"/> now, or null to leave it there. A waiting mapping changes
@@ -37,3 +53,6 @@ internal readonly record struct MappedLevel(int? Group, int? WithHeld = null)
         return !GroupLevels.Allows(current, GroupLevels.CoAdmin) && Group < current ? Group : null;
     }
 }
+
+/// <summary>A mapping one of somebody's groups matches: its key, the group it gives, and whether it waited for an Admin.</summary>
+internal sealed record MappedMatch(string Key, int Group, bool Held);
