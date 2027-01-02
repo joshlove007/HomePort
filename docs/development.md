@@ -759,6 +759,10 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   twice, in px and in rem: `@media (max-width: 960px), (max-width: 60rem)`, `@media (min-width: 960px) and (min-width:
   60rem)`. At 100% they're the same. `LargeTextTests` fails when one is missing. A host, address or scope that may run
   out of room goes through `<BreakableName Value="..." />`, so it breaks after a dot before it breaks inside a word.
+- **A label longer than 30 characters** gets `Class="hp-long-label"` on its field: on a small screen the label then stands
+  above the field instead of being cut off. `LargeTextTests` finds one without it; `CopyField` does it by itself.
+- **Something to press is at least 24 px high.** A link or a name that is a line of text gets there with padding it gives
+  back as a negative margin (`admin.css`, "A link or a name to press"), so the page looks the same.
 - **Labels say what, helper text says why.** The label is short; `HelperText` (shown below the field) explains it.
 - **Choices that need explaining** are a `MudRadioGroup` with `Class="hp-radio-stack"`: one per row, each `MudRadio`
   holding a `.hp-radio-title` and a one-line `.hp-radio-hint` (Recovery's self-registration).

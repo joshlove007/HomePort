@@ -140,7 +140,7 @@ else if (_provider is not null)
             <GroupMappingEditor Rows="_mappingRows" RowsChanged="StateHasChanged" Groups="_groups" Mode="@_mappingMode" ReadOnly="@(!_isAdmin)" Inherited="_globalMappings"
                                 DefaultGroupId="_global.DefaultGroupId" UpdateGroups="_provider.ShouldUpdateGroups(_global)"
                                 EmptyText="None of its own: the global mappings apply." />
-            <MudSelect Variant="Variant.Outlined" Margin="Margin.Dense" T="string" @bind-Value="_provider.UpdateGroupsOnLogin" Label="Update the group on every sign-in" Class="mt-4">
+            <MudSelect Variant="Variant.Outlined" Margin="Margin.Dense" T="string" @bind-Value="_provider.UpdateGroupsOnLogin" Label="Update the group on every sign-in" Class="mt-4 hp-long-label">
                 <MudSelectItem Value="@OidcProviderSettings.UpdateGlobal">As the global setting says</MudSelectItem>
                 <MudSelectItem Value="@OidcProviderSettings.UpdateOn">Yes</MudSelectItem>
                 <MudSelectItem Value="@OidcProviderSettings.UpdateOff">No</MudSelectItem>

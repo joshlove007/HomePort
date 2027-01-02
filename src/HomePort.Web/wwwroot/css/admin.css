@@ -91,9 +91,9 @@
   align-items: center;
   justify-content: space-between;
   width: calc(100% + 16px);
-  min-height: 20px;
-  margin: 0 -8px;
-  padding: 2px 8px;
+  min-height: 24px;
+  margin: -2px -8px;
+  padding: 4px 8px;
   border: 0;
   border-radius: 8px;
   background: none;
@@ -209,6 +209,10 @@
 
   .hp-admin-nav .mud-nav-link .mud-nav-link-text {
     margin-inline-start: 0;
+  }
+
+  .hp-admin-nav {
+    padding-inline: .25rem;
   }
 
   .hp-admin .hp-admin-nav .mud-nav-link {
@@ -369,10 +373,69 @@
   }
 }
 
+/* A link or a name to press is a line of text, 17 to 20px high. It takes 4px more above and below, and gives them back, so
+   nothing moves: a thumb (and WCAG 2.2) needs 24px. */
+.hp-admin :is(.mud-link, .hp-health-link, .hp-access-open, .hp-list-title),
+.hp-admin :is(.hp-page-more, .hp-confirm-list, .hp-logbook-raw, .hp-certificate-more, .hp-plan-note) > summary {
+  margin-block: -4px;
+  padding-block: 4px;
+}
+
+.hp-admin .hp-health-link {
+  margin-inline: -4px;
+  padding-inline: 4px;
+}
+
+/* Next to the menu, before there's room for a desktop page, two fields beside each other are too narrow for their labels. */
+@media (min-width: 600px) and (max-width: 959.98px), (min-width: 600px) and (max-width: 59.99875rem) {
+  #hp-admin-main .mud-grid-item-sm-6 {
+    flex-basis: 100%;
+    max-width: 100%;
+  }
+}
+
 /* A field's label sits on its border, half a line up: half of its own line, so it stays clear of the value in large text. */
 .hp-admin .mud-shrink ~ label.mud-input-label.mud-input-label-inputcontrol.mud-input-label-outlined,
 .hp-admin .mud-input:focus-within ~ label.mud-input-label.mud-input-label-inputcontrol.mud-input-label-outlined {
   transform: translate(14px, -.375rem) scale(.75);
+}
+
+/* A label over about 30 characters (Class="hp-long-label") is cut off in a narrow field. On a small screen it then stands above
+   the field, where it can take two lines. LargeTextTests finds a field that needs the class. */
+.hp-long-label {
+  container: hp-field / inline-size;
+}
+
+@media (max-width: 960px), (max-width: 60rem) {
+  @container hp-field (max-width: 400px) or (max-width: 25rem) {
+    .hp-admin .mud-input-control-input-container:has(> .mud-input-label-outlined) {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .hp-admin .mud-input-control-input-container > label.mud-input-label.mud-input-label-inputcontrol.mud-input-label-outlined,
+    .hp-admin .mud-input-control-input-container > .mud-input:focus-within ~ label.mud-input-label.mud-input-label-inputcontrol.mud-input-label-outlined {
+      position: static;
+      order: -1;
+      max-width: 100%;
+      padding: 0 !important;
+      font-size: .75rem;
+      line-height: 1.4;
+      white-space: normal;
+      transform: none;
+    }
+
+    .hp-admin .mud-input-control-input-container > .mud-input .mud-input-outlined-border > legend {
+      width: 0;
+      padding: 0;
+    }
+
+    /* Beside the field, not beside its label. */
+    .hp-copy-field > .hp-copy-icon {
+      align-self: flex-end;
+      margin-bottom: 10px;
+    }
+  }
 }
 
 /* About 300px of room at 100%, or 600px at 200%: a table shown as cards puts each label above its value. */

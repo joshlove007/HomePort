@@ -26,7 +26,7 @@ public sealed partial class LargeTextTests
         // What App.razor links for the admin pages, and what the pages there link themselves. announcements.css is the portal's too.
         var linked = Directory.EnumerateFiles(Path.Combine(Web, "Components", "Admin"), "*.razor", SearchOption.AllDirectories).Select(File.ReadAllText)
             .SelectMany(text => Link().Matches(text)).Select(link => link.Groups[1].Value)
-            .Concat(["admin.css", "admin-pages.css", "admin-lists.css", "admin-access.css", "ship-lists.css"]).Except(["announcements.css"]).Distinct().ToList();
+            .Concat(["admin.css", "admin-pages.css", "admin-lists.css", "admin-access.css", "ship-lists.css", "../account.css"]).Except(["announcements.css"]).Distinct().ToList();
         Assert.True(linked.Count > 10);
 
         var wrong = new List<string>();
@@ -119,6 +119,18 @@ public sealed partial class LargeTextTests
     [GeneratedRegex("grid-template-rows: ([^;]+);")]
     private static partial Regex Rows();
 
+    /// <summary>About 30 characters fit in a field on a phone. A longer label goes above the field there, when the field says so.</summary>
+    [Fact]
+    public void A_field_with_a_long_label_says_so()
+    {
+        var fields = Directory.EnumerateFiles(Path.Combine(Web, "Components", "Admin"), "*.razor", SearchOption.AllDirectories)
+            .SelectMany(file => Field().Matches(File.ReadAllText(file)).Select(tag => (File: Path.GetFileName(file), Tag: tag.Value, Label: Label().Match(tag.Value).Groups[1].Value)))
+            .Where(field => field.Label.Length > 30).ToList();
+
+        Assert.NotEmpty(fields);
+        Assert.Empty(fields.Where(field => !field.Tag.Contains("hp-long-label", StringComparison.Ordinal)).Select(field => $"{field.File}: {field.Label}"));
+    }
+
     [GeneratedRegex("css/([a-z-]+\\.css)")]
     private static partial Regex Link();
 
@@ -130,6 +142,13 @@ public sealed partial class LargeTextTests
 
     [GeneratedRegex("<MudTable\\b[^>]*>")]
     private static partial Regex Table();
+
+    // CopyField sees to its own label. Text in code ("@...") isn't known here.
+    [GeneratedRegex("<Mud(?:TextField|NumericField|Select|Autocomplete|DatePicker|TimePicker)\\b(?:\"[^\"]*\"|[^\">])*>")]
+    private static partial Regex Field();
+
+    [GeneratedRegex("\\bLabel=\"([^\"@]*)\"")]
+    private static partial Regex Label();
 
     private static string RepositoryRoot()
     {

@@ -56,12 +56,12 @@ else
 @if (_sources is { Count: > 0 })
 {
     <MudStack Row="true" Spacing="3" Class="mt-4" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap">
-        <MudNumericField T="int" @bind-Value="_silence" Label="Warn when a source is silent for (minutes)" Min="20" Max="10080"
+        <MudNumericField T="int" @bind-Value="_silence" Label="Warn when a source is silent for (minutes)" Class="hp-long-label" Min="20" Max="10080"
                          Margin="Margin.Dense" Style="max-width: 22rem" />
         <MudButton Variant="Variant.Outlined" OnClick="SaveSilenceAsync">Save</MudButton>
     </MudStack>
     <MudStack Row="true" Spacing="3" Class="mt-2" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap">
-        <MudNumericField T="int" @bind-Value="_retention" Label="Keep Logbook entries for (days)" Min="LogbookSettings.MinRetentionDays"
+        <MudNumericField T="int" @bind-Value="_retention" Label="Keep Logbook entries for (days)" Class="hp-long-label" Min="LogbookSettings.MinRetentionDays"
                          Max="LogbookSettings.MaxRetentionDays" HelperText="Older entries are deleted for good." Margin="Margin.Dense" Style="max-width: 22rem" />
         <MudButton Variant="Variant.Outlined" OnClick="SaveRetentionAsync" aria-label="Save how long entries are kept">Save</MudButton>
     </MudStack>

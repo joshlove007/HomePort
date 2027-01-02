@@ -646,7 +646,7 @@ a.hp-list-title {
 @container hp-list (max-width: 519.98px) or (max-width: 32.49875rem) {
   .hp-tab-list .hp-list-columns,
   .hp-tab-list .hp-list-row {
-    --hp-list-grid: 32px minmax(0, 1fr) 52px 2.5rem;
+    --hp-list-grid: 32px minmax(0, 1fr) 58px 2.5rem;
   }
 
   .hp-category-list .hp-list-columns,
@@ -686,7 +686,7 @@ a.hp-list-title {
 /* About 300px of room at 100%, or 600px at 200%: the names get the logo's place, and more lines. */
 @media (max-width: 19rem) {
   .hp-tab-list .hp-list-row {
-    --hp-list-grid: minmax(0, 1fr) 52px 2.5rem;
+    --hp-list-grid: minmax(0, 1fr) 58px 2.5rem;
   }
 
   :is(.hp-category-list, .hp-group-list) .hp-list-row {
@@ -818,7 +818,7 @@ a.hp-list-title {
   padding-left: 1.25rem;
 }
 
-@media (max-width: 599.98px), (max-width: 37.49875rem) {
+@media (max-width: 719.98px), (max-width: 44.99875rem) {
   .hp-confirm-group {
     grid-template-columns: minmax(0, 1fr);
   }

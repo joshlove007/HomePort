@@ -164,6 +164,21 @@
   font-size: .875rem;
 }
 
+/* Beside the menu there's no room for two fields yet. */
+@media (max-width: 959.98px), (max-width: 59.99875rem) {
+  .hp-backup-schedule {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .hp-backup-open {
+    flex-wrap: wrap;
+  }
+
+  .hp-backup-open > .mud-input-control {
+    flex-basis: 12rem;
+  }
+}
+
 @media (max-width: 599.98px), (max-width: 37.49875rem) {
   .hp-backup-schedule,
   .hp-backup-facts {

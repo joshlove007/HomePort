@@ -210,7 +210,7 @@ else
                 }
 
                 <div class="hp-plan-reject">
-                    <MudTextField T="string" @bind-Value="_reason" Label="Reason for the agent (optional)" MaxLength="@PlansAdmin.ReasonLimit"
+                    <MudTextField T="string" @bind-Value="_reason" Label="Reason for the agent (optional)" Class="hp-long-label" MaxLength="@PlansAdmin.ReasonLimit"
                                   HelperText="Say what to change, or ask it to split the plan." />
                     <MudButton Variant="Variant.Outlined" OnClick="RejectAsync" Disabled="_busy" id="hp-plan-reject">Reject</MudButton>
                 </div>

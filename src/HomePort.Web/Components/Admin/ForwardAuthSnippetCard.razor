@@ -50,7 +50,7 @@
                 }
             }
             <MudItem xs="12" sm="6">
-                <MudTextField T="string" Immediate="true" @bind-Value="_homePort" Label="HomePort's address for the proxy" Placeholder="@ForwardAuthSnippet.DefaultHomePort" MaxLength="2000"
+                <MudTextField T="string" Immediate="true" @bind-Value="_homePort" Label="HomePort's address for the proxy" Class="hp-long-label" Placeholder="@ForwardAuthSnippet.DefaultHomePort" MaxLength="2000"
                               HelperText="As the proxy reaches it, not the public address." />
             </MudItem>
         </MudGrid>

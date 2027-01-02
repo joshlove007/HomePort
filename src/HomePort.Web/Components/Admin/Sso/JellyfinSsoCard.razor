@@ -54,13 +54,13 @@
                                   HelperText="The address browsers use. Leave empty to use the API URL." />
                     <MudTextField Immediate="true" @bind-Value="_apiKey" Label="API key" InputType="InputType.Password" Class="mt-4"
                                   HelperText="Write-only. Needed for Quick Connect and the plugin install. Leave as is to keep the stored key, clear it to remove it." />
-                    <MudTextField Immediate="true" @bind-Value="_settings.ApiKeyFile" Label="Or read the API key from a file" Placeholder="file:/run/secrets/jellyfin_api_key" Class="mt-4" />
+                    <MudTextField Immediate="true" @bind-Value="_settings.ApiKeyFile" Label="Or read the API key from a file" Placeholder="file:/run/secrets/jellyfin_api_key" Class="mt-4 hp-long-label" />
                     <SecretFileNote Reference="@_settings.ApiKeyFile" />
                     <MudSwitch @bind-Value="_settings.QuickConnectForOidc" Color="Color.Primary" Class="mt-4"
                                Label="Sign single sign-on users in to Jellyfin and Seerr with Quick Connect (their Jellyfin account is found by the names their identity provider or an admin confirmed)" />
                     <MudSwitch @bind-Value="_settings.DisableCertCheck" Color="Color.Warning" Class="mt-2" Label="Accept any TLS certificate from the API URL" />
                     <MudSwitch @bind-Value="_settings.UseCustomCertificate" Color="Color.Primary" Class="mt-2" Label="Check the API URL's certificate against the CA uploaded in the homepage settings" />
-                    <MudNumericField T="int" Immediate="true" @bind-Value="_settings.CookieMinutes" Label="Shared cookie lifetime (minutes)" Min="0" Max="JellyfinSsoSettings.MaxCookieMinutes" Class="mt-4"
+                    <MudNumericField T="int" Immediate="true" @bind-Value="_settings.CookieMinutes" Label="Shared cookie lifetime (minutes)" Min="0" Max="JellyfinSsoSettings.MaxCookieMinutes" Class="mt-4 hp-long-label"
                                      HelperText="jellyfin_credentials sits on the parent domain, where every app's scripts can read it, so Jellyfin reached directly can sign people in. A lifetime here (0: as long as the HomePort session) limits how long it stays there; behind the gate a few minutes is enough, since the gate hands Jellyfin a host-only copy after that. It isn't a Jellyfin session timeout: an open Jellyfin tab stays signed in, and the handed-over session is cleared at the next Jellyfin page load after the cookie expires." />
                     <MudTextField Immediate="true" @bind-Value="_settings.PluginRepository" Label="Plugin repository" Class="mt-4"
                                   HelperText="The manifest the plugin install adds to Jellyfin. Jellyfin runs code from it, so only use one you trust." />
