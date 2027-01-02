@@ -186,7 +186,7 @@ internal static class CompatRequest
         }
         else if (request.HasFormContentType)
         {
-            foreach (var (key, value) in await request.ReadFormAsync(cancellationToken))
+            foreach (var (key, value) in await CompatBody.ReadFormAsync(request))
             {
                 values[key] = value.ToString();
             }

@@ -72,18 +72,18 @@ internal sealed class RequestBody(HttpContext http, Stream inner, TimeSpan? limi
         }
     }
 
-    /// <summary>How much <see cref="PeekAsync"/> looks at.</summary>
-    public const int MaxPeek = 4096;
-
-    /// <summary>The start of the body, as far as <paramref name="more"/> asks for it. It's still there for whoever reads the body after this.</summary>
-    public async Task<ReadOnlyMemory<byte>> PeekAsync(Func<ReadOnlySpan<byte>, bool> more, CancellationToken cancellationToken)
+    /// <summary>
+    /// The start of the body up to where something else than <paramref name="blanks"/> comes, or all of it when nothing does. It's still
+    /// there for whoever reads the body after this, except for blanks that fill the buffer: those are dropped, so any number may come first.
+    /// </summary>
+    public async Task<ReadOnlyMemory<byte>> PeekAsync(ReadOnlyMemory<byte> blanks, CancellationToken cancellationToken)
     {
-        var start = new byte[MaxPeek];
+        var start = new byte[4096];
         var length = 0;
         int read;
-        while (length < MaxPeek && more(start.AsSpan(0, length)) && (read = await ReadAsync(start.AsMemory(length), cancellationToken)) > 0)
+        while (!start.AsSpan(0, length).ContainsAnyExcept(blanks.Span) && (read = await ReadAsync(start.AsMemory(length == start.Length ? 0 : length), cancellationToken)) > 0)
         {
-            length += read;
+            length = length == start.Length ? read : length + read;
         }
 
         return _ahead = start.AsMemory(0, length);
