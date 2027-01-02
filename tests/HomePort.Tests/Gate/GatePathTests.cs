@@ -300,22 +300,35 @@ public sealed class GatePathTests(GatePathFixture fixture) : IClassFixture<GateP
         }
     }
 
+    /// <summary>
+    /// A closed app with only /public open. Every row is still under /public when it gets to the gate, so it's the way it's
+    /// written that asks for a sign-in; the app then gets it as it was sent.
+    /// </summary>
     [Theory]
-    [InlineData("/public%2Fa")]
     [InlineData("/PUBLIC/a")]
+    [InlineData("/public/a%2Fb")]
+    [InlineData("/public/..%2Fadmin")]
+    [InlineData("/public/a%252Fb")]
     [InlineData("/public/..%5Cadmin")]
     [InlineData("/public/%252e%252e/admin")]
-    [InlineData("/public%252Fa")]
-    [InlineData("/public;/../admin")]
-    [InlineData("/public/%2e%2e/admin")]
+    [InlineData("/public/..;/admin")]
+    [InlineData("/public/a;b=c")]
+    [InlineData("/public//admin")]
+    [InlineData("/public/a.")]
+    [InlineData("/public/a%20")]
+    [InlineData("/public/a%09b")]
     public async Task Another_spelling_of_an_open_path_opens_nothing(string sent)
     {
+        const string Host = "ruled.example.com";
+        var cookie = await SignInAsync();
         using var http2 = Client(http2: true);
         foreach (var client in new[] { null, http2 })
         {
-            Assert.Equal((HttpStatusCode.Unauthorized, null), await SendAsync("ruled.example.com", sent, http2: client is not null));
-            Assert.Equal(HttpStatusCode.Unauthorized, await RefusedAsync("ruled.example.com", sent, client));
+            Assert.Equal((HttpStatusCode.Unauthorized, null), await SendAsync(Host, sent, http2: client is not null));
+            Assert.Equal(HttpStatusCode.Unauthorized, await RefusedAsync(Host, sent, client));
             Assert.Empty(fixture.Got);
+            Assert.Equal((HttpStatusCode.OK, sent), await SendAsync(Host, sent, http2: client is not null, cookie));
+            Assert.Equal(sent, await ConnectAsync(Host, sent, client, cookie));
         }
     }
 
